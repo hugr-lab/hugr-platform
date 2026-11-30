@@ -73,9 +73,9 @@ global:
   etcdEncryptionAtRest: false
 
   # The node's DuckDB version (the platform's hugr-node image's): the channel serves extensions for it - a release
-  # (v2.0.0) or the commit a node was built on (a dev version, which no upstream mirrors). The release pins the node
+  # (v2.0.1) or the commit a node was built on (a dev version, which no upstream mirrors). The release pins the node
   # image and its DuckDB together (spec 008): change one, change the other
-  duckdbVersion: v2.0.0
+  duckdbVersion: v2.0.1
 
 # --- the platform (hugr-platform's values, as its chart documents them) -------------------------------------------
 hugr-platform:
@@ -86,7 +86,7 @@ hugr-platform:
       node:
         # the node the release pins, its DuckDB global.duckdbVersion (hugr-node v0.4.0: DuckDB v2.0.0); its catalog
         # schema (catalogSchema, catalogMinReader) is hugr-platform's value of the same release
-        image: ghcr.io/hugr-lab/hugr-node:v0.4.3
+        image: ghcr.io/hugr-lab/hugr-node:v0.4.4
         duckdbVersion: "{{ .Values.global.duckdbVersion }}"
       idp:
         issuer: "{{ .Values.global.idp.issuer }}"
