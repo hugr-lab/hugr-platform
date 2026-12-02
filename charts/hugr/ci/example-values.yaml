@@ -14,7 +14,7 @@ global:
     tresorScope: api://tresor/.default
   clusterIssuer:
     url: https://kubernetes.default.svc.cluster.local
-  duckdbVersion: v2.0.0
+  duckdbVersion: v2.0.1
 hugr-platform:
   console:
     dnsNames: [console.hugr.example]
@@ -22,7 +22,7 @@ hugr-platform:
     dnsNames: [hugr.example]
   platform:
     spec:
-      node: {image: ghcr.io/hugr-lab/hugr-node:v0.4.3}
+      node: {image: ghcr.io/hugr-lab/hugr-node:v0.4.4}
       front: {replicas: 2}
       console:
         clientID: hugr-console

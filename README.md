@@ -173,8 +173,8 @@ there. For anything wider (several replicas, a vault or a KMS, another database)
 and give its address.
 
 The IdP and the cluster's issuer are `global.idp` (its private CA, if any, in `caCert`) and `global.clusterIssuer`,
-whose URL `kubectl get --raw /.well-known/openid-configuration` gives. The chart pins `hugr-node:v0.4.3`, whose DuckDB
-is v2.0.0 (`global.duckdbVersion`'s default); the two change together.
+whose URL `kubectl get --raw /.well-known/openid-configuration` gives. The chart pins `hugr-node:v0.4.4`, whose DuckDB
+is v2.0.1 (`global.duckdbVersion`'s default); the two change together.
 
 ```sh
 helm dependency build charts/hugr
