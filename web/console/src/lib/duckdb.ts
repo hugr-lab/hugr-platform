@@ -107,10 +107,16 @@ export const literal = (s: string) => `'${s.replaceAll("'", "''")}'`
  * table, a transaction stay with it; the text runs as written, its ACL NATIVE markers the person's own */
 export const DOOR = 'hugr_door'
 
+/** how long the node keeps the session between two runs: the page's quack sends no heartbeat (no thread in wasm), so
+ * its lease is renewed only by a run - quack's default of 60 s ended a session a person thought over a minute about.
+ * The node's own idle rule (acl_session_idle_timeout, 900 s by default) ends it instead */
+export const DOOR_LEASE_SECONDS = 900
+
 /** the door's ATTACH: TLS as the page's own (quack goes without it to a local address by default, and the console's
  * origin is https); the token is the door's secret's, found by its scope */
 export const attachDoor = (uri: string, https: boolean) =>
-  `ATTACH IF NOT EXISTS ${literal(uri)} AS ${DOOR} (TYPE quack, disable_ssl ${!https})`
+  `ATTACH IF NOT EXISTS ${literal(uri)} AS ${DOOR} (TYPE quack, disable_ssl ${!https}, ` +
+  `heartbeat_timeout ${DOOR_LEASE_SECONDS})`
 
 /** a session the node no longer knows (ended, idle past its lease, moved): quack says so at PREPARE, before running
  * anything - so the run attaches again and asks once more */
