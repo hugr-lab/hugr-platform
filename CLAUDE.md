@@ -25,6 +25,7 @@ specs in `specs/`.
 - **One lightweight spec per feature**, `specs/NNN-slug/spec.md` from `specs/TEMPLATE.md`. The owner accepts a spec
   before its code is written. One branch per spec (`NNN-slug`), and push only when asked.
 - **Every change lands with tests**, and three adversarial self-review passes come before a PR.
+- **An outside contribution needs a signed CLA** (`CONTRIBUTING.md`, `CLA-*.md`); the maintainer's own PRs need none.
 - **PR flow**: CI green, then squash-merge, then check the main runs.
 - **Never a credential at rest**: nothing in the resources, the documents or the logs.
   - A bootstrap document holds pointers only, and a secret is named, never carried.

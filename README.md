@@ -187,5 +187,8 @@ itself. The values hold no credential. A node restarts until the channel holds t
 (postgres_scanner for a PostgreSQL catalog). The demo (`test/demo`) installs tresor-server and kista by their own
 charts on its PostgreSQL and its OpenBao, and the platform through this chart with their addresses.
 
+Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md) - issues first for larger changes, and a signed CLA before a
+first merge.
+
 Business Source License 1.1 (see `LICENSE`): production use is allowed, except offering it to third parties as a
 hosted or managed service. Each version changes to Apache-2.0 four years after its release.
