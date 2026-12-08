@@ -157,7 +157,8 @@ test('an admin reads the policy: a catalog, a role and what it reads (spec 007)'
   await expect(tables.getByRole('button', { name: 't', exact: true })).toBeVisible()
   await tables.getByRole('button', { name: 't', exact: true }).click()
   await expect(admin.getByRole('region', { name: 'Declared columns of t' })).toBeVisible() // an alias: none declared
-  await expect(admin.getByRole('region', { name: 'Catalog grants' }).getByRole('cell', { name: 'analyst', exact: true })).toBeVisible()
+  // the role's cell is the grant editor's button (spec 007 stage 2c)
+  await expect(admin.getByRole('region', { name: 'Catalog grants' }).getByRole('button', { name: 'Edit the grant of analyst' })).toBeVisible()
   await shot(admin, 'policy-catalog')
 
   await admin.getByRole('link', { name: 'Roles', exact: true }).click()
