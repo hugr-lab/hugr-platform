@@ -22,6 +22,8 @@ interface Opened {
   conn: AsyncDuckDBConnection
   /** tresor attached on this DuckDB, once */
   attached?: Promise<unknown>
+  /** the door attached on this DuckDB: the person's session on a node, kept between runs */
+  door?: Promise<unknown>
 }
 
 let opened: Promise<Opened> | undefined
@@ -101,8 +103,18 @@ export function doorSecret(uri: string, storages: string[]): string {
 /** a value as an SQL string literal of the page's own DuckDB */
 export const literal = (s: string) => `'${s.replaceAll("'", "''")}'`
 
-/** the statement the door runs: the person's text, behind ACL NATIVE in the break-glass mode */
-export const statementOf = (sql: string, native: boolean) => (native ? `ACL NATIVE ${sql}` : sql)
+/** the catalog the page attaches the door as: the person's session on a node, kept between runs - a USE, a SET, a temp
+ * table, a transaction stay with it; the text runs as written, its ACL NATIVE markers the person's own */
+export const DOOR = 'hugr_door'
+
+/** the door's ATTACH: TLS as the page's own (quack goes without it to a local address by default, and the console's
+ * origin is https); the token is the door's secret's, found by its scope */
+export const attachDoor = (uri: string, https: boolean) =>
+  `ATTACH IF NOT EXISTS ${literal(uri)} AS ${DOOR} (TYPE quack, disable_ssl ${!https})`
+
+/** a session the node no longer knows (ended, idle past its lease, moved): quack says so at PREPARE, before running
+ * anything - so the run attaches again and asks once more */
+export const sessionGone = (e: unknown) => /connect again/i.test(String((e as Error)?.message ?? e))
 
 /** the text's size in bytes, as UTF-8 */
 const encoder = new TextEncoder()
@@ -134,7 +146,7 @@ export function bounded(columns: string[], rows: Iterable<(string | null)[]>): A
 /** what enter() asks of a connection: its prepared statements and its queries */
 export type Conn = Pick<AsyncDuckDBConnection, 'prepare' | 'query'>
 /** a DuckDB of the page's as enter() needs it: its connection, and whether tresor is attached there */
-export type Seat = { conn: Conn; attached?: Promise<unknown> }
+export type Seat = { conn: Conn; attached?: Promise<unknown>; door?: Promise<unknown> }
 
 /** hands tresor the person's token (each run: tresor takes the newest at its next call), attaches it once, and finds the
  * door's secret there. The token is a parameter, never in a statement's text (tresor spec 043); the issuer is named,
@@ -165,10 +177,34 @@ export async function enter(seat: Seat, token: string, issuer: string, location:
   }
 }
 
+/** the door attached once (the person's session), then `send`; a session the node no longer knows is attached again
+ * and asked once more - never a statement that ran */
+export async function sessionRun<T>(seat: Seat, send: () => Promise<T>,
+  location: { hostname: string; port: string; protocol: string } = window.location): Promise<T> {
+  const attach = () => {
+    seat.door ??= seat.conn.query(attachDoor(doorURI(location), location.protocol === 'https:'))
+      .catch((e) => {
+        seat.door = undefined
+        throw e
+      })
+    return seat.door
+  }
+  await attach()
+  try {
+    return await send()
+  } catch (e) {
+    if (!sessionGone(e)) throw e
+    seat.door = undefined
+    await seat.conn.query(`DETACH DATABASE IF EXISTS ${DOOR}`)
+    await attach()
+    return await send()
+  }
+}
+
 /** runs the statement through the platform's door, as the person: the door's secret is tresor's, a token tresor mints
  * for the person (spec 009). DuckDB writes every value as text (a DECIMAL's scale, a date, a list, a 64-bit integer as
  * they are); the answer is read batch by batch and the read stops at the page's bounds. */
-export async function run(sql: string, tresorToken: string, issuer: string, native: boolean): Promise<Answer> {
+export async function run(sql: string, tresorToken: string, issuer: string): Promise<Answer> {
   const who = personOf(tresorToken)
   if (changes(holder, who)) close()
   opened ??= open().catch((e) => {
@@ -178,13 +214,11 @@ export async function run(sql: string, tresorToken: string, issuer: string, nati
   const seat = await opened
   const { conn } = seat
   holder = who
-  const uri = doorURI(window.location)
   await enter(seat, tresorToken, issuer, window.location)
-  // TLS as the page's own: quack goes without it to a local address by default, and the console's origin is https
   const statement = await conn.prepare('SELECT COLUMNS(*)::VARCHAR FROM ' +
-    `(FROM quack_query(?, ?, disable_ssl := ?) LIMIT ${ROWS_MAX + 1})`)
+    `(FROM quack_query_by_name(?, ?) LIMIT ${ROWS_MAX + 1})`)
   try {
-    const reader = await statement.send(uri, statementOf(sql, native), window.location.protocol !== 'https:')
+    const reader = await sessionRun(seat, () => statement.send(DOOR, sql))
     let columns: string[] = []
     const rows = async function* () {
       for await (const batch of reader) {

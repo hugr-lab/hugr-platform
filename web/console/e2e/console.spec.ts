@@ -186,13 +186,21 @@ test('a statement through the platform\'s quack door, from DuckDB in the page, i
   for (const v of ['1.5', '2020-01-01', '[0, 1, 2]', '12561829011207016135'])
     await expect(answer.getByRole('cell', { name: v, exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(answer.getByRole('columnheader', { name: 'toJSON', exact: true })).toBeVisible()
-  // the break-glass door: plain SQL on the node's physical databases
-  await admin.getByText('ACL NATIVE', { exact: true }).click()
-  await admin.getByLabel('Statement').fill('SELECT count(*) AS n FROM phys.main.t')
+  // the break-glass door: plain SQL on the node's physical databases - the person's marker, before a statement
+  await expect(admin.getByRole('note').getByText('ACL NATIVE', { exact: true })).toBeVisible()
+  await admin.getByLabel('Statement').fill('ACL NATIVE SELECT count(*) AS n FROM phys.main.t')
   await admin.getByRole('button', { name: 'Run' }).click()
   await expect(answer.getByRole('columnheader', { name: 'n' })).toBeVisible({ timeout: 30_000 })
   await expect(answer.getByRole('cell', { name: '1', exact: true })).toBeVisible()
   await shot(admin, 'sql')
+  // the session is kept between runs: a temp table one run makes, the next reads
+  await admin.getByLabel('Statement').fill('ACL NATIVE CREATE TEMP TABLE kept AS SELECT 7 AS v')
+  await admin.getByRole('button', { name: 'Run' }).click()
+  await expect(admin.getByRole('button', { name: 'Run' })).toBeEnabled({ timeout: 30_000 })
+  await admin.getByLabel('Statement').fill('ACL NATIVE SELECT v AS kept_v FROM kept')
+  await admin.getByRole('button', { name: 'Run' }).click()
+  await expect(answer.getByRole('columnheader', { name: 'kept_v' })).toBeVisible({ timeout: 30_000 })
+  await expect(answer.getByRole('cell', { name: '7', exact: true })).toBeVisible()
 
   // ops: as itself only - no NATIVE offered; and no use of the doors' secret in tresor (spec 009), so the page runs
   // nothing and says what is missing - no other way in
