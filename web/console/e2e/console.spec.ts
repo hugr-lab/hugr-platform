@@ -174,7 +174,7 @@ test('an admin reads the policy: a catalog, a role and what it reads (spec 007)'
 })
 
 test('a statement through the platform\'s quack door, from DuckDB in the page, its secret tresor\'s (specs 007, 009)', async ({ browser }) => {
-  test.setTimeout(120_000) // the page loads DuckDB, quack and tresor the first time
+  test.setTimeout(240_000) // the page loads DuckDB, quack and tresor the first time; the session waits past a lease
   const admin = await signIn(browser, 'admin', env('E2E_ADMIN_PW'))
   await admin.getByRole('link', { name: 'SQL', exact: true }).click()
   await admin.getByLabel('Statement').fill('SELECT 42 AS answer')
@@ -194,10 +194,12 @@ test('a statement through the platform\'s quack door, from DuckDB in the page, i
   await expect(answer.getByRole('columnheader', { name: 'n' })).toBeVisible({ timeout: 30_000 })
   await expect(answer.getByRole('cell', { name: '1', exact: true })).toBeVisible()
   await shot(admin, 'sql')
-  // the session is kept between runs: a temp table one run makes, the next reads
+  // the session is kept between runs: a temp table one run makes, the next reads - after a pause past quack's default
+  // 60 s lease, which the page (no heartbeat in wasm) asks to be the node's idle time
   await admin.getByLabel('Statement').fill('ACL NATIVE CREATE TEMP TABLE kept AS SELECT 7 AS v')
   await admin.getByRole('button', { name: 'Run' }).click()
   await expect(admin.getByRole('button', { name: 'Run' })).toBeEnabled({ timeout: 30_000 })
+  await admin.waitForTimeout(65_000)
   await admin.getByLabel('Statement').fill('ACL NATIVE SELECT v AS kept_v FROM kept')
   await admin.getByRole('button', { name: 'Run' }).click()
   await expect(answer.getByRole('columnheader', { name: 'kept_v' })).toBeVisible({ timeout: 30_000 })

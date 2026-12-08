@@ -212,8 +212,9 @@ describe('the SQL page (spec 007)', () => {
   })
   it("attaches the door once, as the person's session, TLS as the page's", () => {
     expect(attachDoor('quack:console.example.org:443', true))
-      .toBe(`ATTACH IF NOT EXISTS 'quack:console.example.org:443' AS ${DOOR} (TYPE quack, disable_ssl false)`)
-    expect(attachDoor('quack:127.0.0.1:18644', false)).toMatch(/disable_ssl true\)$/)
+      .toBe(`ATTACH IF NOT EXISTS 'quack:console.example.org:443' AS ${DOOR} (TYPE quack, disable_ssl false, ` +
+        'heartbeat_timeout 900)')
+    expect(attachDoor('quack:127.0.0.1:18644', false)).toMatch(/disable_ssl true, heartbeat_timeout 900\)$/)
     expect(literal("o'hara")).toBe("'o''hara'")
   })
   it('runs on the kept session; one the node no longer knows is attached again, and asked once more', async () => {
