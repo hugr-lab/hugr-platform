@@ -1,18 +1,17 @@
 // The SQL page (spec 007 stage 1): a statement run through the platform's quack door by DuckDB in this page, as the
-// person - or, with passthrough, under ACL NATIVE, the break-glass door where nothing is refused. The door's secret is
-// tresor's (spec 009): the page gives tresor the person's token for tresor, nothing else.
+// person, on a session of theirs the page keeps (a USE, a SET, a transaction stay with it). The text runs as written:
+// with passthrough, `ACL NATIVE` before a statement runs it on the node's physical databases - the break-glass door
+// where nothing is refused. The door's secret is tresor's (spec 009): the page gives tresor the person's token for
+// tresor, nothing else.
 import { useState } from 'react'
-import { Header, Problem, Segmented } from '../components/ui'
+import { Header, Problem } from '../components/ui'
 import { useApp } from '../lib/context'
 import { ROWS_MAX, run, type Answer } from '../lib/duckdb'
-
-type Mode = 'you' | 'native'
 
 export function Sql() {
   const { session, config, rights } = useApp()
   const native = rights.bundles.includes('passthrough')
   const [sql, setSql] = useState('')
-  const [mode, setMode] = useState<Mode>('you')
   const [busy, setBusy] = useState(false)
   const [answer, setAnswer] = useState<Answer>()
   const [error, setError] = useState<unknown>()
@@ -22,7 +21,7 @@ export function Sql() {
     setError(undefined)
     try {
       const token = await session.getToken(config.audiences.tresor)
-      setAnswer(await run(sql, token, config.issuer, native && mode === 'native'))
+      setAnswer(await run(sql, token, config.issuer))
     } catch (e) {
       setError(e)
       setAnswer(undefined)
@@ -37,12 +36,8 @@ export function Sql() {
         lead="A statement runs on a node of your group through the platform's quack door, by DuckDB in this page, under your sign-in. The node judges it as any client's." />
       <div className="flex flex-col gap-4">
         {native && (
-          <Segmented legend="Run" name="mode" value={mode} onChange={setMode}
-            options={[{ value: 'you', label: 'As you' }, { value: 'native', label: 'ACL NATIVE' }]} />
-        )}
-        {native && mode === 'native' && (
           <p role="note" className="rounded-md border border-line px-4 py-3 text-sm">
-            ACL NATIVE is the break-glass door: plain SQL outside the virtual catalog, refused nothing, on the node's physical databases. The node's audit names you.
+            <span className="mono">ACL NATIVE</span> before a statement is the break-glass door: that statement runs as plain SQL outside the virtual catalog, refused nothing, on the node's physical databases. Each statement takes its own. The node's audit names you.
           </p>
         )}
         <label htmlFor="sql" className="text-sm font-semibold">Statement</label>

@@ -6,7 +6,7 @@ import { changesOf, drainOK, freeNodes, groupName, newGroupProblem } from '../sc
 import { caps, cell, grantColumns, grantMasks, readsPolicy } from './policy'
 import { behind, documentParts, documentTitle } from './bootstrap'
 import { changeOf, changeProblem, maxScriptBytes, policiesOf, reachOf } from './profile'
-import { BYTES_MAX, ROWS_MAX, TRESOR, bounded, changes, doorSecret, doorURI, enter, literal, personOf, statementOf, tresorService, type Conn } from './duckdb'
+import { BYTES_MAX, DOOR, ROWS_MAX, TRESOR, attachDoor, bounded, changes, doorSecret, doorURI, enter, literal, personOf, sessionGone, sessionRun, tresorService, type Conn } from './duckdb'
 import type { Fleet, Group } from './types'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -210,10 +210,38 @@ describe('the SQL page (spec 007)', () => {
     expect(doorURI({ hostname: 'console.example.org', port: '', protocol: 'https:' })).toBe('quack:console.example.org:443')
     expect(doorURI({ hostname: '127.0.0.1', port: '18644', protocol: 'https:' })).toBe('quack:127.0.0.1:18644')
   })
-  it('runs the text as written, or behind ACL NATIVE', () => {
-    expect(statementOf('SELECT 1', false)).toBe('SELECT 1')
-    expect(statementOf('SELECT 1', true)).toBe('ACL NATIVE SELECT 1')
+  it("attaches the door once, as the person's session, TLS as the page's", () => {
+    expect(attachDoor('quack:console.example.org:443', true))
+      .toBe(`ATTACH IF NOT EXISTS 'quack:console.example.org:443' AS ${DOOR} (TYPE quack, disable_ssl false)`)
+    expect(attachDoor('quack:127.0.0.1:18644', false)).toMatch(/disable_ssl true\)$/)
     expect(literal("o'hara")).toBe("'o''hara'")
+  })
+  it('runs on the kept session; one the node no longer knows is attached again, and asked once more', async () => {
+    const queries: string[] = []
+    const conn = { query: async (sql: string) => { queries.push(sql); return undefined } } as unknown as Conn
+    const seat = { conn }
+    const at = { hostname: '127.0.0.1', port: '18644', protocol: 'https:' }
+    let sends = 0
+    expect(await sessionRun(seat, async () => ++sends, at)).toBe(1)
+    expect(await sessionRun(seat, async () => ++sends, at)).toBe(2)
+    expect(queries.filter((q) => q.startsWith('ATTACH')).length).toBe(1) // kept between runs
+    let failed = false
+    const gone = async () => {
+      if (!failed) {
+        failed = true
+        throw new Error('quack: connection is not known - connect again')
+      }
+      return 'answered'
+    }
+    expect(await sessionRun(seat, gone, at)).toBe('answered')
+    expect(queries).toContain(`DETACH DATABASE IF EXISTS ${DOOR}`)
+    expect(queries.filter((q) => q.startsWith('ATTACH')).length).toBe(2)
+    // any other error is the statement's: never run twice
+    let tries = 0
+    await expect(sessionRun(seat, async () => { tries++; throw new Error('Binder Error: no access') }, at)).rejects.toThrow('no access')
+    expect(tries).toBe(1)
+    expect(sessionGone(new Error('x - connect again'))).toBe(true)
+    expect(sessionGone(new Error('syntax error'))).toBe(false)
   })
   it('cuts an answer at its rows or its bytes, whole rows only, and says so', () => {
     const many = Array.from({ length: ROWS_MAX + 1 }, (_, i) => [String(i)])
