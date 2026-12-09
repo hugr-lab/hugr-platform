@@ -93,7 +93,7 @@ SET GLOBAL acl_allow_anonymous_admin = true;
 -- the first policy's issuer (the first node wrote it); the demo's client for the checks' principals, whose tokens
 -- name no console (the console's client is the first policy's)
 ACL ADMIN CREATE ISSUER IF NOT EXISTS idp URL '$IDP_ISSUER';
-ACL ADMIN CREATE CLIENT IF NOT EXISTS demo ISSUER idp AUDIENCES ('$HUGR_AUDIENCE') ROLES FROM ('$HUGR_ROLES_CLAIM') UNMAPPED AS ROLE;
+ACL ADMIN CREATE CLIENT IF NOT EXISTS demo ISSUER idp AUDIENCES ('$HUGR_AUDIENCE') ROLES FROM ('$HUGR_ROLES_CLAIM') UNMAPPED AS ROLE${DEMO_DESKTOP_CLIENT:+ CLIENT ID '$DEMO_DESKTOP_CLIENT' FLOWS (password, authcode, device)};
 ACL ADMIN CREATE ROLE IF NOT EXISTS analyst_a;
 ACL ADMIN CREATE ROLE IF NOT EXISTS analyst_b;
 ACL ADMIN CREATE ROLE IF NOT EXISTS node_breakglass;

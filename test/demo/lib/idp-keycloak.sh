@@ -27,6 +27,10 @@ TRESOR_SERVICE_CLAIM=client_id
 NODES_PRINCIPAL=group:hugr-nodes
 HUGR_AUDIENCE=hugr
 HUGR_ROLES_CLAIM=realm_access.roles
+# a person's desktop tool (the DBeaver plugin, the JDBC driver - acl-clients specs 014/015): the public client the
+# nodes' issuer names for a password sign-in through the front, which the node runs in the cluster (duckdb-acl spec
+# 064), and for the browser and the device code, which need keycloak.idp.svc reachable from the person's machine
+DEMO_DESKTOP_CLIENT=hugr-desktop
 # tresor's exchange client (spec 009): the doors' token tresor mints carries it as its azp - the policy's client tresor
 TRESOR_EXCHANGE_CLIENT=duckdb-secrets
 KC_PORT=""
@@ -105,6 +109,12 @@ realm = {
         # ... and administers platform B (spec 014): B's first policy's platform_admin, by B's audience
         caller("demo-admin", secret("admin"), "hugr", "duckdb-secrets", "hugr-b"),
         caller("demo-breakglass", secret("breakglass"), "hugr"),
+        # the desktop tool's public client: the password grant the node runs, the browser's PKCE on a loopback port,
+        # the device code; its tokens are for the nodes
+        {"clientId": "hugr-desktop", "publicClient": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": True,
+         "redirectUris": ["http://127.0.0.1/*"],
+         "attributes": {"pkce.code.challenge.method": "S256", "oauth2.device.authorization.grant.enabled": "true"},
+         "protocolMappers": [aud("hugr")]},
         {"clientId": "hugr-console", "publicClient": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
          "redirectUris": [console + "/*"], "webOrigins": [console],
          "attributes": {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": console + "/*"},
