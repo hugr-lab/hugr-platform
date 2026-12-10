@@ -70,6 +70,12 @@ No check of the demo covered it: nothing a check reads needed a grant.
   scopes give: its audience mapper names tresor's audience, `duckdb-secrets`. Keycloak caps the exchanged token's
   expiry at the person's token's. tresor then decides whether a node acts for anyone at all, by its actor rule on the
   nodes' role (`role:hugr_node`).
+- **What the grant passes on.** tresor-server 0.10.1 or later (its spec 043, tresor specs/059): under the grant a
+  session uses only what its user may - the user's grants and the use-by-type rules naming the user's principals, by
+  the roles of the exchanged token. 0.10.0 also passed on what was granted to the nodes, so a session used what its
+  node may. The umbrella pins 0.10.1 (2026-12-10). A secret read for a user is granted to that user or their roles,
+  never to the nodes, and the exchanged token must keep the person's roles: the demo's realm does (scenario (c) on
+  minikube, 2026-12-10: analyst_a reads with its own secret, analyst_b gets tresor's refusal, never the node's).
 - **acl is unchanged.** acl's clients still check the audience they name, `hugr`. A token naming a node's client
   gains nothing at acl.
 - **No secret is involved.** The node clients authenticate by their ServiceAccount tokens, as before.
