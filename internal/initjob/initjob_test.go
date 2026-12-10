@@ -18,7 +18,8 @@ import (
 
 func testConfig() *Config {
 	return &Config{
-		Tresor: TresorConfig{URL: "https://tresor.example", TokenFile: "/t", Grants: []string{"group:hugr-nodes", "role:Seeder"}},
+		Tresor: TresorConfig{URL: "https://tresor.example", TokenFile: "/t", Grants: []string{"group:hugr-nodes", "role:Seeder"},
+			NodesPrincipal: "group:hugr-nodes"},
 		Catalog: CatalogConfig{Secret: "hugr_policy_catalog", Engine: "postgres", Host: "pg.db.svc", Port: 5432,
 			Database: "hugr", Login: "hugr_catalog", SSLMode: "disable",
 			Admin: AdminConfig{SecretName: "hugr-init-db-admin", Dir: "/a", Database: "postgres"}},
@@ -34,8 +35,10 @@ type fakeTresor struct {
 	door      *Descriptor // the doors' secret, if there is one
 	createErr error
 	grantErr  error
+	ruleErr   error
 	created   map[string]*Secret
 	grants    map[string]map[string]string // secret -> id -> principal
+	rules     map[string]map[string]string // type -> id -> principal
 	calls     []string
 }
 
@@ -83,6 +86,21 @@ func (f *fakeTresor) Grant(_ context.Context, name, id, principal string) error 
 		f.grants[name] = map[string]string{}
 	}
 	f.grants[name][id] = principal
+	return nil
+}
+
+func (f *fakeTresor) UseRule(_ context.Context, secretType, id, principal string) error {
+	f.calls = append(f.calls, "rule")
+	if f.ruleErr != nil {
+		return f.ruleErr
+	}
+	if f.rules == nil {
+		f.rules = map[string]map[string]string{}
+	}
+	if f.rules[secretType] == nil {
+		f.rules[secretType] = map[string]string{}
+	}
+	f.rules[secretType][id] = principal
 	return nil
 }
 
@@ -149,7 +167,11 @@ func TestRunFresh(t *testing.T) {
 	if !admin.deleted {
 		t.Error("the administrator's Secret was kept")
 	}
-	if strings.Join(tr.calls, ",") != "discover,exists,create,grant,grant,describe,create,grant" {
+	// spec 017: the nodes use every native user, by the type's rule
+	if r := tr.rules["acl_user"]; len(r) != 1 || r[grantID("group:hugr-nodes")] != "group:hugr-nodes" || len(tr.rules) != 1 {
+		t.Errorf("the native users' rule: %v", tr.rules)
+	}
+	if strings.Join(tr.calls, ",") != "discover,exists,create,grant,grant,describe,create,grant,rule" {
 		t.Errorf("the order: %v", tr.calls)
 	}
 	// a verified connection: the node's CA bundle is the secret's root
@@ -171,8 +193,9 @@ func TestRunAgain(t *testing.T) {
 	if made || len(tr.created) != 0 {
 		t.Error("a run after the secrets exist made one again")
 	}
-	if len(tr.grants["hugr_policy_catalog"]) != 2 || len(tr.grants["hugr_door"]) != 1 || !admin.deleted {
-		t.Errorf("a run again: grants %v, admin deleted %v", tr.grants, admin.deleted)
+	if len(tr.grants["hugr_policy_catalog"]) != 2 || len(tr.grants["hugr_door"]) != 1 || !admin.deleted ||
+		len(tr.rules["acl_user"]) != 1 {
+		t.Errorf("a run again: grants %v, rules %v, admin deleted %v", tr.grants, tr.rules, admin.deleted)
 	}
 	// the doors' secret an administrator wrote (or changed) is theirs: a run with the catalog's made writes only that
 	tr = &fakeTresor{door: &Descriptor{Name: "hugr_door", Type: "quack", Dynamic: true,
@@ -274,10 +297,34 @@ func (f *failingDoor) Create(ctx context.Context, name string, s Secret) error {
 	return f.fakeTresor.Create(ctx, name, s)
 }
 
+// TestRunNativeUsers: no nodes' principal, no rule; a refused rule fails the run, after the catalog's and the doors'
+// work (a run again writes it)
+func TestRunNativeUsers(t *testing.T) {
+	c := testConfig()
+	c.Tresor.NodesPrincipal = ""
+	tr := &fakeTresor{}
+	if err := Run(context.Background(), c, tr, func() (Database, error) { return &fakeDatabase{}, nil }, &fakeAdmin{},
+		quiet()); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.rules) != 0 || strings.Contains(strings.Join(tr.calls, ","), "rule") {
+		t.Errorf("a rule without the nodes' principal: %v", tr.calls)
+	}
+	tr = &fakeTresor{ruleErr: errors.New("tresor answered 403 no_verb")}
+	err := Run(context.Background(), testConfig(), tr, func() (Database, error) { return &fakeDatabase{}, nil },
+		&fakeAdmin{}, quiet())
+	if err == nil || !strings.Contains(err.Error(), "403 no_verb") {
+		t.Errorf("a refused rule: %v", err)
+	}
+	if tr.created["hugr_policy_catalog"] == nil || len(tr.grants["hugr_door"]) != 1 {
+		t.Errorf("a refused rule: the catalog's and the doors' work not done first: %v", tr.calls)
+	}
+}
+
 // TestLoadDefaults: the doors' secret is hugr_door unless named
 func TestLoadDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	raw := `tresor: {url: "https://tresor.example", tokenFile: /t, grants: ["group:hugr-nodes"]}
+	raw := `tresor: {url: "https://tresor.example", tokenFile: /t, grants: ["group:hugr-nodes"], nodesPrincipal: "group:hugr-nodes"}
 catalog: {secret: hugr_policy_catalog, engine: postgres, host: pg.db.svc, database: hugr, login: hugr_catalog,
   admin: {secretName: hugr-init-db-admin, dir: /a}}
 door: {audience: "api://hugr", scopes: ["quack:console.example.org:443"], grants: ["role:platform_admin"]}
@@ -286,7 +333,7 @@ door: {audience: "api://hugr", scopes: ["quack:console.example.org:443"], grants
 		t.Fatal(err)
 	}
 	c, err := Load(path)
-	if err != nil || c.Door.Secret != "hugr_door" {
+	if err != nil || c.Door.Secret != "hugr_door" || c.Tresor.NodesPrincipal != "group:hugr-nodes" {
 		t.Fatalf("the doors' default name: %v %+v", err, c)
 	}
 }
@@ -368,6 +415,12 @@ func TestConfigValidate(t *testing.T) {
 		"an audience with query":  func(c *Config) { c.Door.Audience = "api://hugr?scope=x" },
 		"the door as the catalog": func(c *Config) { c.Door.Secret = c.Catalog.Secret },
 		"a grant to a subject":    func(c *Config) { c.Tresor.Grants = []string{"subject:x|y"} },
+		"the nodes as a subject":  func(c *Config) { c.Tresor.NodesPrincipal = "subject:x|y" },
+		"the nodes as a client":   func(c *Config) { c.Tresor.NodesPrincipal = "client:hugr-node" },
+		"the nodes with a space":  func(c *Config) { c.Tresor.NodesPrincipal = "group:hugr nodes" },
+		"the nodes' principal at the doors": func(c *Config) {
+			c.Tresor.NodesPrincipal, c.Door.Grants = "group:n2", []string{"group:n2"}
+		},
 		"another engine":          func(c *Config) { c.Catalog.Engine = "mssql" },
 		"a host with a space":     func(c *Config) { c.Catalog.Host = "pg db" },
 		"a database with a quote": func(c *Config) { c.Catalog.Database = `hugr"x` },
@@ -422,6 +475,16 @@ func TestTresorClient(t *testing.T) {
 				return
 			}
 			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "PUT" && r.URL.Path == "/admin/v1/types/acl_user/grants/r1":
+			var g map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&g)
+			verbs, _ := g["verbs"].([]any)
+			if g["principal"] != "group:nodes" || len(verbs) != 1 || verbs[0] != "use" || len(g) != 2 {
+				w.WriteHeader(422)
+				_, _ = io.WriteString(w, `{"type":"invalid_secret","detail":"a grant gives use, and only use"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"type":"acl_user","grants":[]}`)
 		case r.URL.Path == "/v1/secrets/moved":
 			http.Redirect(w, r, "https://elsewhere.example/", http.StatusFound)
 		default:
@@ -467,6 +530,21 @@ func TestTresorClient(t *testing.T) {
 	err = tr.Grant(ctx, "new", "g1", "group:other")
 	if err == nil || !strings.Contains(err.Error(), "422 invalid_secret: a principal") {
 		t.Errorf("a refused grant: %v", err)
+	}
+	// spec 017: the native users' rule, and a service before 0.10.0 (no such route) named as the cause
+	if err := tr.UseRule(ctx, "acl_user", "r1", "group:nodes"); err != nil {
+		t.Errorf("a use rule: %v", err)
+	}
+	if !strings.HasSuffix(seen[len(seen)-1], "Bearer tok-1 ") || !strings.HasPrefix(seen[len(seen)-1], "PUT /admin/v1/") {
+		t.Errorf("the rule's request: %q", seen[len(seen)-1])
+	}
+	err = tr.UseRule(ctx, "acl_user", "r1", "group:other")
+	if err == nil || !strings.Contains(err.Error(), "422 invalid_secret") || strings.Contains(err.Error(), "0.10.0") {
+		t.Errorf("a refused rule: %v", err)
+	}
+	if err := tr.UseRule(ctx, "acl_user", "r2", "group:nodes"); err == nil ||
+		!strings.Contains(err.Error(), "tresor-server before 0.10.0") {
+		t.Errorf("an older service's 404: %v", err)
 	}
 	if err := tr.do(ctx, "GET", tr.api+"/v1/secrets/moved", nil, nil, true, nil); err == nil {
 		t.Error("a redirect was followed with the bearer")

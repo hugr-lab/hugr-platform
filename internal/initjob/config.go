@@ -1,6 +1,7 @@
 // Package initjob is the platform's install Job, hugr-init (spec 005): it makes the policy catalog's database and its
 // login, writes the login into tresor as hugr_policy_catalog, and grants it to the groups' identities; and the doors'
-// secret people reach the nodes with, hugr_door (spec 009), granted to them. It holds no
+// secret people reach the nodes with, hugr_door (spec 009), granted to them; and the nodes' use of every native user
+// (spec 017: a use rule on the type acl_user). It holds no
 // credential beyond its run: the database administrator's comes once in a Secret it deletes after use, the login's
 // password is made here and goes to tresor only, and tresor takes the Job's projected ServiceAccount token.
 package initjob
@@ -57,6 +58,10 @@ type TresorConfig struct {
 	CAFile string `json:"caFile,omitempty"`
 	// Grants are the principals given use of the secret: the groups' identities in tresor (role:… or group:…).
 	Grants []string `json:"grants"`
+	// NodesPrincipal is the principal every node carries in tresor (role:… or group:…): given use of every native
+	// user (spec 017: a use rule on the type acl_user, which tresor-server's configuration lets it administer). Empty:
+	// no rule, and the platform keeps no native user.
+	NodesPrincipal string `json:"nodesPrincipal,omitempty"`
 }
 
 // CatalogConfig is the policy catalog's database and its login.
@@ -147,6 +152,9 @@ func (c *Config) Validate() error {
 			add("tresor.grants: %q is not a role:… or group:… principal", p)
 		}
 	}
+	if c.Tresor.NodesPrincipal != "" && !principal.MatchString(c.Tresor.NodesPrincipal) {
+		add("tresor.nodesPrincipal: %q is not a role:… or group:… principal", c.Tresor.NodesPrincipal)
+	}
 	if c.Door.Secret == "" || len(c.Door.Secret) > 200 || strings.TrimSpace(c.Door.Secret) != c.Door.Secret ||
 		c.Door.Secret == c.Catalog.Secret {
 		add("door.secret is a name of at most 200 characters, not the catalog's")
@@ -179,6 +187,9 @@ func (c *Config) Validate() error {
 			if p == node {
 				add("door.grants: %q is the nodes' (tresor.grants): a node must not mint a person's token", p)
 			}
+		}
+		if p == c.Tresor.NodesPrincipal {
+			add("door.grants: %q is the nodes' (tresor.nodesPrincipal): a node must not mint a person's token", p)
 		}
 	}
 	if c.Catalog.Secret == "" || len(c.Catalog.Secret) > 200 || strings.TrimSpace(c.Catalog.Secret) != c.Catalog.Secret {

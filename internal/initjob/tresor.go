@@ -145,6 +145,24 @@ func (t *Tresor) Grant(ctx context.Context, name, id, principal string) error {
 	return nil
 }
 
+// UseRule gives principal use of every secret of the type, under an id of the Job's (a replace of the same rule is the
+// same): a use-by-type rule of tresor-server 0.10.0 (its spec 042), an administrator's of every secret. An older
+// service has no such route: its 404 says so.
+func (t *Tresor) UseRule(ctx context.Context, secretType, id, principal string) error {
+	body, _ := json.Marshal(map[string]any{"principal": principal, "verbs": []string{"use"}})
+	err := t.do(ctx, http.MethodPut, t.api+"/admin/v1/types/"+url.PathEscape(secretType)+"/grants/"+url.PathEscape(id),
+		body, nil, true, nil)
+	var refused statusError
+	switch {
+	case errors.As(err, &refused) && refused.code == http.StatusNotFound:
+		return fmt.Errorf("the use rule of type %s: tresor-server before 0.10.0 keeps no use-by-type rules (%w)",
+			secretType, err)
+	case err != nil:
+		return fmt.Errorf("the use rule of type %s for %s: %w", secretType, principal, err)
+	}
+	return nil
+}
+
 // statusError is a refusal: the status and the problem's type, never the body's text beyond its detail.
 type statusError struct {
 	code   int

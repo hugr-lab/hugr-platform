@@ -23,7 +23,9 @@ global:
 
   # An external tresor-server: its host:port (the platform's spec.tresor.host; https). It must trust the cluster's
   # ServiceAccount issuer for hugr-init and list hugr-init among its administrators (hugr-init writes the catalog's
-  # secret there): subject:<clusterIssuer.url>|system:serviceaccount:<this release's namespace>:hugr-init
+  # secret there): subject:<clusterIssuer.url>|system:serviceaccount:<this release's namespace>:hugr-init. For native
+  # users (spec 017) it is 0.10.0 or later and lists the nodes as the administrators of the type acl_user:
+  # {principal: <global.idp.nodesPrincipal>, issuer: <global.idp.issuer>, types: [acl_user]}
   tresor:
     host: "" # or install.tresor
     caCert: "" # its CA when private, PEM: the platform's bundle takes it
@@ -60,6 +62,12 @@ global:
     tresorServiceClaim: azp
     # the scope a node asks for tresor's token, if the IdP needs one (Entra: api://<tresor>/.default)
     tresorScope: ""
+    # native users (spec 017): the principal every node carries in tresor, role:... or group:... (Keycloak: the
+    # nodes' group; Entra: the nodes' app role). It administers the type acl_user in tresor and uses every secret of
+    # it, by a rule hugr-init writes: give it to the nodes' accounts only. A type is given whole: in a tresor-server
+    # shared by several platforms, to one platform's nodes - or to platforms meant to share their users. Required with
+    # install.tresor; empty with an external one: the platform keeps no native user
+    nodesPrincipal: ""
 
   # The cluster's ServiceAccount issuer (kubectl get --raw /.well-known/openid-configuration): hugr-init logs in to
   # tresor with its projected token. private: the API server's own issuer (kind, a self-managed cluster) - an own tresor
@@ -118,6 +126,7 @@ hugr-platform:
       url: >-
         https://{{ default (printf "tresor.%s.svc" .Values.global.namespaces.tresor) .Values.global.tresor.host }}
       grants: [] # required: the groups' identities in tresor (role:… or group:…)
+      nodesPrincipal: "{{ .Values.global.idp.nodesPrincipal }}"
     # the doors' secret (spec 009): how people pass the platform's quack doors through tresor - a token it mints for
     # them. Required: the doors' public addresses, quack:<host>:<port> (the console's, the front's), and who uses them
     door:
@@ -170,6 +179,11 @@ tresor:
       # a list of your own keeps this entry (checked)
       admins:
         - "subject:{{ .Values.global.clusterIssuer.url }}|system:serviceaccount:{{ .Release.Namespace }}:hugr-init"
+        # the nodes write native users as themselves (spec 017; tresor-server 0.10.0, its spec 042): the type
+        # acl_user's administrators - plain material, no grant; they read them by hugr-init's use rule (checked)
+        - principal: "{{ .Values.global.idp.nodesPrincipal }}"
+          issuer: "{{ .Values.global.idp.issuer }}"
+          types: [acl_user]
       # the nodes act for their sessions: one rule by the role every group's identity carries, so a group made later
       # needs nothing here (tresor-server 0.7.5, its spec 031):
       #   - {principal: "role:<the nodes' role>", issuer: "<global.idp.issuer>", verbs: [use]}

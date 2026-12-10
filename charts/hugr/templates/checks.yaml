@@ -27,12 +27,25 @@ computed from the parent's, so they are written twice there - checked here). */}
 {{- fail "tresor.clusterIssuer.enabled must be global.clusterIssuer.private" }}
 {{- end }}
 {{- $init := printf "subject:%s|system:serviceaccount:%s:hugr-init" $g.clusterIssuer.url .Release.Namespace }}
+{{- if not (regexMatch "^(role|group):[^\\s]+$" (default "" $g.idp.nodesPrincipal)) }}
+{{- fail "install.tresor: global.idp.nodesPrincipal is the nodes' role:... or group:... in tresor, the administrators of the native users (spec 017)" }}
+{{- end }}
+{{- $nodes := printf "%s|%s|acl_user" $g.idp.nodesPrincipal $g.idp.issuer }}
 {{- $admins := list }}
 {{- range .Values.tresor.config.policy.admins }}
+{{- if kindIs "map" . }}
+{{- $types := list }}
+{{- range (default list .types) }}{{- $types = append $types (tpl (toString .) $) }}{{- end }}
+{{- $admins = append $admins (printf "%s|%s|%s" (tpl (toString .principal) $) (tpl (toString (default "" .issuer)) $) (join "," $types)) }}
+{{- else }}
 {{- $admins = append $admins (tpl . $) }}
+{{- end }}
 {{- end }}
 {{- if not (has $init $admins) }}
 {{- fail (printf "tresor.config.policy.admins must keep hugr-init's entry %q: it writes the catalog's secret" $init) }}
+{{- end }}
+{{- if not (has $nodes $admins) }}
+{{- fail (printf "tresor.config.policy.admins must keep the nodes' entry {principal: %s, issuer: %s, types: [acl_user]}: they write the native users (spec 017)" $g.idp.nodesPrincipal $g.idp.issuer) }}
 {{- end }}
 {{- end }}
 {{- if .Values.install.kista }}

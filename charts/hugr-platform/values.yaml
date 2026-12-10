@@ -96,6 +96,11 @@ hugrInit:
     url: "" # tresor-server's base, https (its discovery is <url>/.well-known/duckdb-secrets)
     audience: duckdb-secrets # the audience of the cluster issuer's entry in tresor-server's config
     grants: [] # the groups' identities in tresor, given use of the secret: role:... or group:...
+    # native users (spec 017): the principal every node carries in tresor (role:... or group:...), given use of every
+    # native user by a use rule on the type acl_user, written at every run. tresor-server 0.10.0 or later, whose
+    # configuration lists it as the type's administrator: {principal: <it>, issuer: <the IdP>, types: [acl_user]}.
+    # Empty: no rule - the platform keeps no native user (CREATE USER is refused)
+    nodesPrincipal: ""
   # the doors' secret (spec 009): a quack secret whose token tresor mints for its reader, for the nodes - how people
   # (the console's SQL page, DBeaver, the CLI) pass the platform's quack doors with no credential of their own.
   # Written once, granted at every run; an existing one is left as it is.
