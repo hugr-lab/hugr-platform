@@ -220,7 +220,8 @@ HCL
 # --- kista: the node's extensions in the channel its bootstrap made -------------------------------------------------
 # A node built on a commit of DuckDB's runs a dev version, which no upstream mirrors: its release's extensions are
 # published by hand, as the platform's maintainers do. Until they are, a node's catalog step fails and the node
-# restarts (its bootstrap stops at the first failing step).
+# restarts (its bootstrap stops at the first failing step). A release from hugr-node spec 054 on carries no third-party
+# extension: its nodes and the seed take the scanners from duckdb's own repositories, and nothing is published here.
 publish_extensions() {
 	step "kista: the node's extensions into hugr/platform (kista's bootstrap made the channel, its version and key)"
 	# kista's own failure stands (pipefail) and is shown
@@ -237,5 +238,5 @@ publish_extensions() {
 			grep -q 'already exists' <<<"$out" || fail "kista: the release $name: $(redact <<<"$out")"
 		published="$published $name"
 	done
-	ok "kista at $KISTA_PREFIX: the release's extensions ($published ) for $DUCKDB_VERSION, signed by hugr-channel"
+	ok "kista at $KISTA_PREFIX: the release's extensions (${published:- none} ) for $DUCKDB_VERSION, signed by hugr-channel"
 }
