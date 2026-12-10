@@ -58,6 +58,22 @@ type Class struct {
 	ErrorContains string `json:"error_contains,omitempty"`
 	// CancelAfterFirst: read the first batch, then cancel the call (a client that stops reading)
 	CancelAfterFirst bool `json:"cancel_after_first,omitempty"`
+	// RetryContains: an error with these words is tried again, up to Retries times (3 by default) - a writer's
+	// transaction conflict, as an ETL job retries it
+	RetryContains string `json:"retry_contains,omitempty"`
+	Retries       int    `json:"retries,omitempty"`
+}
+
+// Retry: whether a statement that failed with err is tried again, after tried retries
+func (c *Class) Retry(err error, tried int) bool {
+	if err == nil || c.RetryContains == "" || !strings.Contains(err.Error(), c.RetryContains) {
+		return false
+	}
+	limit := c.Retries
+	if limit <= 0 {
+		limit = 3
+	}
+	return tried < limit
 }
 
 // Outcome of one statement
@@ -80,6 +96,7 @@ type Sample struct {
 	First     time.Duration // to the first batch; 0 when none came
 	Rows      int64
 	Detail    string // a wrong or failed statement's reason, redacted
+	Retries   int    // the tries again before its outcome
 }
 
 var param = regexp.MustCompile(`\{rand:(-?\d+):(-?\d+)\}|\{pick:([^}]*)\}`)
@@ -171,6 +188,7 @@ type ClassReport struct {
 	Latency  map[string]float64 `json:"latency_ms"`
 	First    map[string]float64 `json:"first_batch_ms"`
 	Rows     int64              `json:"rows"`
+	Retries  int                `json:"retries"`
 	Details  []string           `json:"details,omitempty"` // up to ten reasons of wrong or failed statements
 }
 
@@ -187,6 +205,7 @@ func Summarize(samples []Sample) []ClassReport {
 		for _, s := range list {
 			report.Outcomes[s.Outcome]++
 			report.Rows += s.Rows
+			report.Retries += s.Retries
 			if s.Outcome == OutcomeOK || s.Outcome == OutcomeCancelled {
 				totals = append(totals, s.Total)
 				if s.First > 0 {
@@ -334,7 +353,7 @@ func main() {
 		tokenHost    = flag.String("token-host", "", "the IdP's TLS name, when reached by another one")
 		duration     = flag.Duration("duration", 2*time.Minute, "how long the load runs")
 		wait         = flag.Duration("timeout", 2*time.Minute, "how long one statement may take")
-		out          = flag.String("out", "", "the report's JSON file")
+		out          = flag.String("out", "", "the report's JSON file; - prints it after the table, past a line ---")
 	)
 	flag.Parse()
 	if err := runLoad(*workloadFile, *node, *serverName, *caFile, *tokenURL, *tokenHost, *duration, *wait, *out); err != nil {
@@ -398,14 +417,20 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 					name := Pick(p.Classes, workload.Classes, u.rand)
 					class := workload.Classes[name]
 					started := time.Now()
-					rows, first, cancelled, err := u.statement(ctx, class, Render(class.SQL, u.rand), wait)
+					sql := Render(class.SQL, u.rand)
+					rows, first, cancelled, err := u.statement(ctx, class, sql, wait)
+					retries := 0
+					for class.Retry(err, retries) && ctx.Err() == nil {
+						retries++
+						rows, first, cancelled, err = u.statement(ctx, class, sql, wait)
+					}
 					if ctx.Err() != nil && err != nil {
 						return // the run ended under it: not the statement's outcome
 					}
 					outcome, detail := Judge(class, rows, err, cancelled)
 					mu.Lock()
 					samples = append(samples, Sample{Class: name, Principal: p.Name, Outcome: outcome,
-						Total: time.Since(started), First: first, Rows: rows, Detail: detail})
+						Total: time.Since(started), First: first, Rows: rows, Detail: detail, Retries: retries})
 					mu.Unlock()
 					if p.ThinkMs > 0 {
 						select {
@@ -423,12 +448,12 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 	for _, c := range report.Classes {
 		report.Failures += c.Outcomes[OutcomeWrong] + c.Outcomes[OutcomeError]
 	}
-	fmt.Printf("%-22s %7s %5s %5s %6s %9s %9s %9s %9s\n", "class", "count", "ok", "fail", "refusd", "p50 ms",
-		"p95 ms", "p99 ms", "1st p95")
+	fmt.Printf("%-22s %7s %5s %5s %6s %5s %9s %9s %9s %9s\n", "class", "count", "ok", "fail", "refusd", "retry",
+		"p50 ms", "p95 ms", "p99 ms", "1st p95")
 	for _, c := range report.Classes {
-		fmt.Printf("%-22s %7d %5d %5d %6d %9.1f %9.1f %9.1f %9.1f\n", c.Class, c.Count,
+		fmt.Printf("%-22s %7d %5d %5d %6d %5d %9.1f %9.1f %9.1f %9.1f\n", c.Class, c.Count,
 			c.Outcomes[OutcomeOK]+c.Outcomes[OutcomeCancelled], c.Outcomes[OutcomeWrong]+c.Outcomes[OutcomeError],
-			c.Outcomes[OutcomeRefused], c.Latency["p50"], c.Latency["p95"], c.Latency["p99"], c.First["p95"])
+			c.Outcomes[OutcomeRefused], c.Retries, c.Latency["p50"], c.Latency["p95"], c.Latency["p99"], c.First["p95"])
 		for _, d := range c.Details {
 			fmt.Println("    " + d)
 		}
@@ -438,7 +463,10 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(out, data, 0o644); err != nil {
+		if out == "-" {
+			// a Job's log carries it: the table, then the JSON past a line of its own
+			fmt.Printf("---\n%s\n", data)
+		} else if err := os.WriteFile(out, data, 0o644); err != nil {
 			return err
 		}
 	}

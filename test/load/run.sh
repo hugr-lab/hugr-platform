@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# The load test (spec 020): many clients at once over real sources, the resource groups users and etl - etl scaling
+# from zero - on the demo's cluster (test/demo/run.sh), whose libraries it reuses.
+#
+#   test/load/run.sh minikube [up | sources | policy | groups | load | all]
+#     up        the demo's up, with the load's principals and groups' identities in its realm (no platform B, no checks)
+#     sources   the sources in the namespace sources, and their data (lib/sources.sh)
+#     policy    the sources' secrets, the profile, the roles, groups and catalogs (lib/policy.sh)
+#     groups    the node groups users (auto 1..3) and etl (auto 0..2) (lib/groups.sh)
+#     load      the clients (lib/clients.sh) and their report, in the run's state (load/)
+#     all       every step in this order (the default)
+#
+# The run's state is the demo's: ~/.cache/hugr-platform-demo/<provider> (its CA, its secrets, the logs, the report).
+#   LOAD_MSSQL=0         no SQL Server (its image is amd64 only: emulated on an arm64 machine)
+#   LOAD_TAXI_MONTHS     the months of 2024's taxi trips in the DuckLake (default 2)
+#   HUGR_DEMO_*          as the demo reads them (HUGR_NODE_DIST, NODE_IMAGE, ...)
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+HERE="$ROOT/test/demo"
+LOAD="$ROOT/test/load"
+export GOWORK=off
+PROVIDER="${1:-}"
+COMMAND="${2:-all}"
+case "$PROVIDER" in
+minikube) ;;
+*)
+	sed -n '5,12p' "$0" >&2
+	exit 2
+	;;
+esac
+
+. "$LOAD/lib/policy.sh"
+# the realm's additions (the demo's IdP library reads them at its up): the load's principals and its groups' identities
+export HUGR_DEMO_EXTRA_PRINCIPALS="$LOAD_PRINCIPALS"
+export HUGR_DEMO_EXTRA_GROUPS="users etl"
+# a laptop: a node asks a quarter of a CPU (the node rounds it up to one thread)
+export HUGR_DEMO_NODE_CPU="${HUGR_DEMO_NODE_CPU:-250m}"
+
+CACHE="${HUGR_DEMO_CACHE:-$HOME/.cache/hugr-platform-demo}"
+WORK="$CACHE/$PROVIDER"
+mkdir -p "$WORK" && chmod 700 "$WORK"
+trap 'stop_forwards' EXIT
+. "$HERE/lib/common.sh"
+. "$HERE/lib/images.sh"
+. "$HERE/lib/stack.sh"
+. "$HERE/lib/services.sh"
+. "$HERE/lib/seed.sh"
+. "$HERE/lib/platform.sh"
+. "$HERE/lib/checks.sh"
+. "$HERE/lib/provider-$PROVIDER.sh"
+. "$HERE/lib/idp-keycloak.sh"
+. "$LOAD/lib/sources.sh"
+. "$LOAD/lib/groups.sh"
+. "$LOAD/lib/clients.sh"
+need docker kubectl helm go curl shasum openssl python3 git
+provider_need
+
+# a step after the up: the cluster's context (the node's image is the demo's, $(img hugr-node))
+context() { provider_context; }
+
+up() { HUGR_DEMO_ONLY=seed "$HERE/run.sh" "$PROVIDER" up; }
+
+case "$COMMAND" in
+up) up ;;
+sources)
+	context
+	install_sources
+	load_sources
+	;;
+policy)
+	context
+	install_policy
+	;;
+groups)
+	context
+	install_groups
+	;;
+load)
+	context
+	run_load
+	;;
+all)
+	up
+	context
+	install_sources
+	load_sources
+	install_policy
+	install_groups
+	run_load
+	;;
+*)
+	sed -n '5,12p' "$0" >&2
+	exit 2
+	;;
+esac

@@ -41,24 +41,37 @@ In a namespace `sources`, each made by the run and its credentials put into tres
 
 | Source | Data | Reached as |
 | --- | --- | --- |
-| PostgreSQL + PostGIS | northwind, sales | `postgres_scanner` |
-| SQL Server | AdventureWorks LT | `mssql` |
-| DuckLake | NYC yellow taxi (catalog in PostgreSQL, data in MinIO) | `ducklake` + S3 |
-| Iceberg | weather observations (Polaris REST catalog, data in MinIO) | `iceberg` + `avro` |
-| Files | open-payments (1.3 GB DuckDB), parquet in MinIO | httpfs, S3 |
-| HTTP service | a small JSON service in the cluster | `read_json` over https |
+| PostgreSQL (`pg.sources.svc`) | northwind (examples' get-started) | `postgres_scanner` |
+| SQL Server (`mssql.sources.svc`) | Adventure Works (examples' mssql scripts) | `mssql` (community) |
+| DuckLake | NYC yellow taxi, `LOAD_TAXI_MONTHS` months of 2024 from the TLC's files; catalog in PostgreSQL, data in S3 | `ducklake` + S3 |
+| Iceberg (`iceberg.sources.svc`, the REST fixture) | weather: 50 stations (the JSON service's), hourly observations | `iceberg` + `avro` |
+| Files | payments: 1M rows as parquet in S3, partitioned by month | httpfs, S3 |
+| HTTP service (`api.sources.svc`, https) | the stations and daily exchange rates as JSON | `read_json` over https |
 
-- MySQL (hr-crm) is left out: the node ships no MySQL scanner.
-- Iceberg needs the `iceberg` and `avro` extensions in the node (duckdb-acl spec 209 tests them under the ACL, then
-  hugr-node ships them). The source is added to the run when they are released; until then it is skipped.
-- A virtual catalog per subject area over them (`sales`, `hr` from AdventureWorks, `taxi`, `weather`, `payments`), with
-  row filters on a claim (region, vendor) so that a principal's slice can be checked.
+- The S3 store is seaweedfs and the Iceberg catalog the REST fixture, as duckdb-acl spec 209 tests them; Polaris and
+  MinIO of hugr-lab/examples are left out. examples' 1.3 GB open-payments file is left out for a generated set of the
+  same shape. MySQL (hr-crm) is left out: the node ships no MySQL scanner.
+- Every extension comes from duckdb's repositories (hugr-node spec 054): profile items `CLUSTER INSTALL EXTENSION …
+  FROM core` (`mssql` FROM community).
+- Each source's credential is a secret in tresor (granted to the nodes); a source is a profile item that names it - a
+  DuckLake by its `ducklake` secret (`ATTACH 'load_taxi' AS taxi (TYPE ducklake)`), Iceberg without credentials (the
+  fixture asks none; its data through the S3 secret).
+- A virtual catalog per subject area: `sales` (northwind), `hr` (Adventure Works), `taxi`, `weather`, `files`. A
+  reader's slice is its token's `region` claim: the orders of its region's countries, the trips of its region's vendor,
+  its region's observations and payments; a customer's phone is masked, an employee's national id hidden.
 - Once a user's own secret works through the platform (duckdb-acl spec 207's addendum released, hugr-platform spec 019),
   the HTTP service also serves a per-user credential, read through `acl_user_call`.
+- SQL Server's image is amd64 only: on an arm64 laptop it runs emulated, and `LOAD_MSSQL=0` leaves it out.
 
 ### The resource groups
 
-- `users`: the people. `auto`, 1..3 nodes, the default group.
+- The groups are HugrNodeGroups the run applies (group `a`'s spec with its own identity and scaling); their identities
+  and the load's principals are in the demo's realm through two hooks it reads at its up, `HUGR_DEMO_EXTRA_GROUPS` and
+  `HUGR_DEMO_EXTRA_PRINCIPALS` (`name:role[,role][:claim=value,…]`). The demo's own groups `a` and `b` stay.
+- `users`: the people. `auto`, 1..3 nodes. The autoscaler adds a node when a resource saturates (working memory,
+  sessions, quack seats, streams waiting), never on CPU; a laptop's light statements saturate none. So `users` takes
+  60 sessions a node (`CLUSTER SET acl_max_sessions = 60 IN GROUP users`), a node is added at half of them for 30 s,
+  and one goes only when the load fits in one node fewer at 40 % - it grows under the load and holds until it ends.
 - `etl`: the ETL service account. `auto`, **0..2**: it stays at zero until its first statement, and goes back to zero
   after its sessions end (spec 011). Its sources are the ones it writes and reads (`SET SOURCES`: DuckLake, PostgreSQL).
 - The groups' limits (`max_result_rows`, `queue_priority`, `max_sessions`) set so that a limit is reached at least once.
@@ -71,11 +84,15 @@ them. Each takes its principal's client credentials from a Secret.
 - **Flight SQL through the front**: a load generator in Go (`test/load/gen`, arrow-go's Flight SQL client), N virtual
   users per role, each with its own session (a cookie) or none (per call), mixing the query classes below.
 - **JDBC**: acl-clients' driver in a small Java worker, M users.
-- **quack**: duckdb CLIs attaching through quack's door, K users.
+- **quack**: duckdb CLIs attaching through quack's door, K users - later: a node's doors take the front and the
+  operator only (the group's NetworkPolicy), and the front serves Flight; a quack client reaches a node by a
+  port-forward.
 - **A metadata browser**: listings as DBeaver makes them (GetTables with schemas, `information_schema.columns`) every
   few seconds.
 - **ETL**: one service account; starts when `etl` is at zero, then loads into DuckLake through Flight bulk ingest
-  (append, and `acl.mode=merge` by key) and runs transforms (`INSERT … SELECT` from PostgreSQL into DuckLake).
+  (append, and `acl.mode=merge` by key) and runs transforms (`INSERT … SELECT` from PostgreSQL into DuckLake). Two ETL
+  users merge into one DuckLake table at once: a commit that loses to another is a transaction conflict, which the
+  class tries again (`retry_contains`, up to three times, counted in the report) as a job does.
 
 The query classes, each with an expected answer checked on a sample:
 

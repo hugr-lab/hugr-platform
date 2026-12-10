@@ -88,3 +88,20 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("outcomes %v details %v", r.Outcomes, r.Details)
 	}
 }
+
+func TestRetry(t *testing.T) {
+	conflict := errors.New("rpc error: Transaction conflict - attempting to insert")
+	c := &Class{RetryContains: "Transaction conflict"}
+	if !c.Retry(conflict, 0) || !c.Retry(conflict, 2) || c.Retry(conflict, 3) {
+		t.Fatal("a conflict is tried again three times by default, then judged")
+	}
+	if c.Retry(errors.New("Binder Error: no such column"), 0) || c.Retry(nil, 0) {
+		t.Fatal("another error, or none, is not tried again")
+	}
+	if (&Class{}).Retry(conflict, 0) {
+		t.Fatal("a class without retry_contains never retries")
+	}
+	if one := (&Class{RetryContains: "conflict", Retries: 1}); !one.Retry(conflict, 0) || one.Retry(conflict, 1) {
+		t.Fatal("retries bounds the tries again")
+	}
+}
