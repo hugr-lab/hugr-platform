@@ -142,5 +142,10 @@ SQL
 			eventually 120 "node $pod applies the profile's version $VERSION" lease_is "$pod" profile-applied "$VERSION"
 		done
 	done
+	# spec 018: the telemetry's items are of the restart class (a node's configuration is locked after its bootstrap):
+	# each group rolls once, so its nodes start with the collector as their destination
+	for g in "${GROUPS_[@]}"; do
+		restart_group "$g"
+	done
 	ok "the demo's data: the source sales, the analysts, the catalog demo; every node at profile v$VERSION"
 }

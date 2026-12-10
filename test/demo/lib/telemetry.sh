@@ -196,6 +196,8 @@ check_telemetry() {
 	step "the audit through OpenTelemetry (spec 018): decisions as logs, acl's and tresor's counters as metrics"
 	local got
 	got="$(via_front analyst-a "SELECT count(*) FROM orders")" || fail "analyst_a's read through the front: $got"
+	# a session on a node of b too: its counters move only once one opens there
+	got="$(via_front analyst-b "SELECT count(*) FROM orders")" || fail "analyst_b's read through the front: $got"
 	if got="$(via_front analyst-a "DELETE FROM orders" 2>&1)"; then
 		fail "analyst_a deleted from demo.orders: $got"
 	fi
