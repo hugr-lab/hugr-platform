@@ -77,8 +77,10 @@ spec:
   selector: {app: otel-collector}
   ports: [{name: otlp-http, port: 4318, targetPort: 4318}]
 YAML
-	# a new certificate or configuration is served only by a new pod
-	[ -z "$cert" ] || k -n "$OTEL_NS" rollout restart deploy/otel-collector >/dev/null
+	# every up starts the collector afresh, as it installs the chart afresh: its files (an emptyDir) are this run's only,
+	# so a check never reads an earlier run's records (and a new certificate is served)
+	: "$cert"
+	k -n "$OTEL_NS" rollout restart deploy/otel-collector >/dev/null
 	rollout "$OTEL_NS" otel-collector
 	ok "the collector receives OTLP at $OTEL_ENDPOINT"
 }
@@ -210,8 +212,9 @@ check_telemetry() {
 	ok "acl's counters arrive from the nodes of a and b; acl-otel is healthy and exports without errors"
 	eventually 90 "tresor's events counted" otel_metric_from tresor.events 1
 	# spec 019: the IdP exchanges a session's token for every node, so no session goes without its delegation grant -
-	# a refusal is one session_grant error record of tresor's per session, whatever the run did before
-	! otel_has_log 'r["scope"] == "tresor" and r["attrs"].get("tresor.kind") == "session_grant" and r["attrs"].get("tresor.outcome") == "error"' ||
+	# a refusal is one session_grant error record of tresor's per session (detail "failed"); a grant whose revocation
+	# the service did not answer (detail "revoked", the grant ending with its ttl) was obtained
+	! otel_has_log 'r["scope"] == "tresor" and r["attrs"].get("tresor.kind") == "session_grant" and r["attrs"].get("tresor.outcome") == "error" and r["attrs"].get("tresor.detail") == "failed"' ||
 		fail "tresor refused a session's delegation grant (a session_grant error reached the collector)"
 	ok "tresor's events arrive as tresor.events, and no session went without its delegation grant"
 }
