@@ -608,19 +608,25 @@ check_network() {
 
 # check_session_delegation: spec 019 - a node acts for its session at tresor (ACT_FOR_SESSIONS): it exchanges the
 # session's token at the IdP with its own client (Keycloak: the client's switch on, its name in the person's token), and
-# tresor grants it the delegation. Keycloak only, as the federation checks: the AKS demo sets up no On-Behalf-Of for it
+# tresor grants it the delegation. Keycloak only, as the federation checks: the AKS demo sets up no On-Behalf-Of for it.
+# The session is held open (-hold): tresor's actor drops a session that closes before its exchange runs, so a session
+# of one statement may never be exchanged
 check_session_delegation() {
 	step "4b2. a node acts for its session at tresor: the session's token exchanged, tresor's grant (spec 019)"
-	local since got
+	local since a got
+	a="$(first_pod a)"
 	since="$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
-	got="$(via_front analyst-a "SELECT 1")" || fail "analyst_a through the front: $got"
-	eventually 60 "tresor's delegation for analyst_a's session on a node of a" delegation_granted "$since" a
-	ok "analyst_a's session on a node of a: the IdP exchanged its token for the node, tresor granted the delegation"
+	got="$(as analyst-a "$a" "SELECT 1" -hold)" || fail "analyst_a's own session on $a: $got"
+	eventually 60 "tresor's delegation for analyst_a's session on $a" delegation_granted "$since" a
+	ok "analyst_a's session on $a: the IdP exchanged its token for the node, tresor granted the delegation"
 }
-# delegation_granted <since> <group>: tresor (either replica) logged a delegation granted to the group's node client
+# delegation_granted <since> <group>: tresor (either replica) logged a delegation granted to the group's node client. The
+# logs are read whole first: grep -q leaving early would break kubectl's pipe, and pipefail would make a match a failure
 delegation_granted() {
-	k -n "$TRESOR_NS" logs -l app.kubernetes.io/name=tresor-server --since-time="$1" --tail=-1 2>/dev/null |
-		grep -Fq "msg=\"delegation granted\" actor=client:$(group_client_id "$2") "
+	local logs
+	logs="$(k -n "$TRESOR_NS" logs -l app.kubernetes.io/name=tresor-server --since-time="$1" --tail=-1 2>/dev/null)" ||
+		return 1
+	grep -Fq "msg=\"delegation granted\" actor=client:$(group_client_id "$2") " <<<"$logs"
 }
 
 check_policy() {

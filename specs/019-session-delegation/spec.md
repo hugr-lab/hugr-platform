@@ -58,7 +58,9 @@ No check of the demo covered it: nothing a check reads needed a grant.
   - Entra's way is On-Behalf-Of and is not covered here.
 - **The demo check** (`check_session_delegation`, step 4b2 after the front's, Keycloak only as the federation checks
   are):
-  - analyst_a's statement through the front opens a session on a node of group a;
+  - analyst_a's own session on a node of group a, held open after its statement (the checker's `-hold`). tresor's
+    actor drops a session that closes before its exchange runs, so a session of one statement may never be exchanged.
+    Main's first demo run after the merge failed that way: its `SELECT 1` through the front closed first;
   - within 60 s, tresor's logs (both replicas, since the statement) show `delegation granted` with the actor
     `client:system:serviceaccount:hugr:hugr-node-a`.
 
