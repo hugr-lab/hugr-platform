@@ -606,6 +606,23 @@ check_network() {
 	ok "a pod of no group is refused at the node API, a group's pod admitted; a node's door admits the front, refuses others"
 }
 
+# check_session_delegation: spec 019 - a node acts for its session at tresor (ACT_FOR_SESSIONS): it exchanges the
+# session's token at the IdP with its own client (Keycloak: the client's switch on, its name in the person's token), and
+# tresor grants it the delegation. Keycloak only, as the federation checks: the AKS demo sets up no On-Behalf-Of for it
+check_session_delegation() {
+	step "4b2. a node acts for its session at tresor: the session's token exchanged, tresor's grant (spec 019)"
+	local since got
+	since="$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+	got="$(via_front analyst-a "SELECT 1")" || fail "analyst_a through the front: $got"
+	eventually 60 "tresor's delegation for analyst_a's session on a node of a" delegation_granted "$since" a
+	ok "analyst_a's session on a node of a: the IdP exchanged its token for the node, tresor granted the delegation"
+}
+# delegation_granted <since> <group>: tresor (either replica) logged a delegation granted to the group's node client
+delegation_granted() {
+	k -n "$TRESOR_NS" logs -l app.kubernetes.io/name=tresor-server --since-time="$1" --tail=-1 2>/dev/null |
+		grep -Fq "msg=\"delegation granted\" actor=client:$(group_client_id "$2") "
+}
+
 check_policy() {
 	step "10. the optional admission policy: a group's pods come only from its own chain"
 	k apply -k "$ROOT/config/policy" >/dev/null || fail "the policy did not apply"
@@ -1266,6 +1283,7 @@ run_checks() {
 	check_engine
 	check_placement
 	check_front
+	[ "$IDP_NAME" != Keycloak ] || check_session_delegation
 	check_console
 	check_hot
 	check_restart
