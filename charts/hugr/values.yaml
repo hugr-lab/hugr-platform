@@ -148,6 +148,9 @@ tresor:
   configTemplate: true
   namespaceOverride: hugr-tresor # = global.namespaces.tresor (checked)
   fullnameOverride: tresor
+  # SQLite serves with one writer: tresor-server's chart keeps it at one replica whatever is asked, so more is refused
+  # here (checked). For fault tolerance install tresor-server by its own recipe (README: tresor-server in production)
+  replicas: 1
   tlsSecret: tresor-tls
   service: {port: 443}
   clusterIssuer: {enabled: true} # = global.clusterIssuer.private (checked)

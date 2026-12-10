@@ -105,6 +105,8 @@ refuses "the nodes given more than acl_user" "must keep the nodes' entry" -f "$O
 	--set-json "tresor.config.policy.admins=[\"$init_entry\",${nodes_entry/\"acl_user\"/\"acl_user\",\"http\"}]"
 refuses "a tresor namespace other than global's" "tresor.namespaceOverride must be global.namespaces.tresor" -f "$OWN" \
 	--set tresor.namespaceOverride=elsewhere
+# its own tresor is SQLite's one writer: more replicas are refused, never rendered as one
+refuses "its own tresor on SQLite with two replicas" "which serves with one replica" -f "$OWN" --set tresor.replicas=2
 # the secrets phase's right: each part's own Secret by name, and the database's administrator copy
 render -f "$OWN" >"$OUT" || fail "the own parts: the render failed"
 python3 - "$OUT" <<'PY2' || fail "the secrets phase's rights"

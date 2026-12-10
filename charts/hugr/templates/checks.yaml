@@ -23,6 +23,10 @@ computed from the parent's, so they are written twice there - checked here). */}
 {{- if ne .Values.tresor.namespaceOverride $g.namespaces.tresor }}
 {{- fail "tresor.namespaceOverride must be global.namespaces.tresor" }}
 {{- end }}
+{{- $state := toString ((.Values.tresor.config).state).kind }}
+{{- if and (has $state (list "sqlite" "memory")) (gt (int (default 1 .Values.tresor.replicas)) 1) }}
+{{- fail (printf "tresor.replicas %v: its own tresor keeps its state on %s, which serves with one replica (tresor-server's chart renders one whatever is asked) - for more, install tresor-server by its own recipe (README: tresor-server in production) and give global.tresor.host" .Values.tresor.replicas $state) }}
+{{- end }}
 {{- if ne (toString .Values.tresor.clusterIssuer.enabled) (toString $g.clusterIssuer.private) }}
 {{- fail "tresor.clusterIssuer.enabled must be global.clusterIssuer.private" }}
 {{- end }}

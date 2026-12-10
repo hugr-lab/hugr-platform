@@ -206,6 +206,23 @@ part with neither an address nor its flag refuses the render. The chart's own pa
 there. For anything wider (several replicas, a vault or a KMS, another database), install the product by its own recipe
 and give its address.
 
+**tresor-server in production.** The chart's own tresor is one replica on SQLite, which takes one writer: the chart
+refuses more (`tresor.replicas`). Every node reads its catalog's login from tresor when it starts, and revokes its
+sessions' delegation grants there when it stops. While tresor cannot answer, a node does not start, and the grants of a
+node stopping are left to expire with their ttl (tresor logs `session_grant` errors with the detail `revoked`). So an
+installation runs tresor-server by its own chart (`oci://ghcr.io/hugr-lab/charts/tresor-server`, the version this
+chart pins) and gives `global.tresor.host`. The demo installs it that way (`tresor_values` in
+`test/demo/lib/services.sh`), and that shape is the one to start from:
+
+- `replicas: 2` or more: any replica answers any request. tresor-server's PodDisruptionBudget (`pdb`, `minAvailable: 1`,
+  on with more than one replica) keeps one through a node's drain and an upgrade;
+- its state in PostgreSQL (or SQL Server, or the Kubernetes store): `config.state`, its login by the cloud's IAM
+  (`auth: entra | aws | gcp`) or a vault lease where you can, a password from a file otherwise (the demo's);
+- its key-encryption key in a vault or a KMS (`config.keys`: vault transit, Azure Key Vault, AWS or GCP KMS), not a
+  local Secret;
+- its issuers, `policy.admins` and `policy.actors` as described above: hugr-init's entry, the nodes' entry for native
+  users (spec 017), the nodes' actor rule.
+
 The IdP and the cluster's issuer are `global.idp` (its private CA, if any, in `caCert`) and `global.clusterIssuer`,
 whose URL `kubectl get --raw /.well-known/openid-configuration` gives. `global.idp.nodesPrincipal` is the nodes'
 principal in tresor, for native users. With `install.tresor` it is required, and the chart lists it in its tresor's
