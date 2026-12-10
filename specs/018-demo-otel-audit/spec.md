@@ -54,9 +54,9 @@ nodes refused, or why.
      and `acl.verdict` matching.
   2. **Metrics.** acl's counters arrive, for example `acl.sessions.opened` for a node of a and of b. acl-otel's own
      `acl_otel.healthy = 1` and `acl_otel.export_errors = 0`.
-  3. **tresor.** `tresor.events` arrives from a node's lookup. Once the IdP lets the nodes exchange a session's token
-     (the parallel work on the platform's side of duckdb-acl spec 207), `tresor.events{kind=session_grant,
-     outcome=error}` stays 0.
+  3. **tresor.** `tresor.events` arrives from a node's lookup, and no `session_grant` error of tresor's reaches the
+     collector: since spec 019 the IdP exchanges every session's token for the nodes, so every session gets its
+     delegation grant.
   4. **No secrets.** `check_no_secrets` also scans the collector's files: no token, no password, no bearer of the run.
      Per duckdb-acl spec 069 no statement text and no claim value appear either, unless named.
 
@@ -90,4 +90,3 @@ nodes refused, or why.
 
 - Platform B to the same collector.
 - Traces (`acl_otel_traces = 'linked'`) once a caller in the demo sends a `traceparent`.
-- tresor's `session_grant` check, after the IdP's token exchange for the nodes.

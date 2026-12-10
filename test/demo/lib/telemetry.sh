@@ -209,7 +209,11 @@ check_telemetry() {
 		fail "acl-otel counted export errors"
 	ok "acl's counters arrive from the nodes of a and b; acl-otel is healthy and exports without errors"
 	eventually 90 "tresor's events counted" otel_metric_from tresor.events 1
-	ok "tresor's events arrive as tresor.events"
+	# spec 019: the IdP exchanges a session's token for every node, so no session goes without its delegation grant -
+	# a refusal is one session_grant error record of tresor's per session, whatever the run did before
+	! otel_has_log 'r["scope"] == "tresor" and r["attrs"].get("tresor.kind") == "session_grant" and r["attrs"].get("tresor.outcome") == "error"' ||
+		fail "tresor refused a session's delegation grant (a session_grant error reached the collector)"
+	ok "tresor's events arrive as tresor.events, and no session went without its delegation grant"
 }
 
 # otel_metric_from <name> <n>: at least n nodes sent the metric
