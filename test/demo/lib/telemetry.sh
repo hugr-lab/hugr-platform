@@ -194,7 +194,18 @@ sys.exit(0 if last and all(eval(cond, {}, {"v": v}) for v in last.values()) else
 # tresor's from the nodes of both groups as metrics, and acl-otel healthy and exporting without errors
 check_telemetry() {
 	step "the audit through OpenTelemetry (spec 018): decisions as logs, acl's and tresor's counters as metrics"
-	local got
+	local got g pod
+	# the telemetry's items are of the restart class (a node's configuration is locked after its bootstrap): a node
+	# started before the seed wrote them has no destination until it restarts - in a whole run the rollout checks have
+	# rolled every group by now; after an up alone, a group whose nodes lack it rolls here
+	for g in "${GROUPS_[@]}"; do
+		for pod in $(pods "$g"); do
+			if [ "$(as breakglass "$pod" "ACL NATIVE SELECT current_setting('acl_otel_endpoint')")" != "$OTEL_ENDPOINT" ]; then
+				restart_group "$g"
+				break
+			fi
+		done
+	done
 	got="$(via_front analyst-a "SELECT count(*) FROM orders")" || fail "analyst_a's read through the front: $got"
 	# a session on a node of b too: its counters move only once one opens there
 	got="$(via_front analyst-b "SELECT count(*) FROM orders")" || fail "analyst_b's read through the front: $got"
