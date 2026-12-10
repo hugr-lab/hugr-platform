@@ -158,12 +158,14 @@ for line in sys.stdin:
                                           "value": float(v) if v is not None else None, "resource": resource}))'
 }
 
-# otel_has_log <python condition on r>: a received record satisfies it
+# otel_has_log <python condition on r>: a received record satisfies it. The input is read whole before deciding: a
+# reader that stops at the first match closes the pipe, and under pipefail the writer's broken pipe fails the check
 otel_has_log() {
 	otel_logs | python3 -c '
 import json, sys
 cond = sys.argv[1]
-sys.exit(0 if any(eval(cond, {}, {"r": json.loads(l)}) for l in sys.stdin if l.strip()) else 1)' "$1"
+records = [json.loads(l) for l in sys.stdin.read().splitlines() if l.strip()]
+sys.exit(0 if any(eval(cond, {}, {"r": r}) for r in records) else 1)' "$1"
 }
 
 # otel_metric_nodes <name>: how many nodes (service.instance.id) sent the metric
