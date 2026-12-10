@@ -21,6 +21,10 @@
 #                     be the image's duckdb's)
 #   HUGR_NODE_DIR     a checkout of hugr-node instead of the release's tag (its scripts read the extensions; its
 #                     Dockerfile builds HUGR_NODE_DIST's image)
+#   NODE_CATALOG_SCHEMA, NODE_CATALOG_MIN_READER  what such a node's build says of the policy catalog (spec 008): the
+#                     schema it reads and writes and the oldest build that reads it (duckdb-acl's migrations/vN.sql,
+#                     `-- min_reader: M`). Both or neither; neither: the chart's, its release's. A rollout refuses a
+#                     node whose build is not the platform's catalogSchema
 #   HUGR_DEMO_ONLY    up to a step: images, db, idp, vault, chart, platform, seed, platform-b (for working on one); every run
 #                     installs the chart afresh - the services' state and the catalog with it
 #   HUGR_DEMO_NODE_CPU  a node's CPU request (1; CI's 4-core runner: 250m - the node rounds it up to 1 thread)
