@@ -68,23 +68,33 @@ aud = lambda audience: {"name": "aud-" + audience, "protocol": "openid-connect",
 client_id = {"name": "client_id", "protocol": "openid-connect", "protocolMapper": "oidc-usersessionmodel-note-mapper",
              "config": {"user.session.note": "client_id", "claim.name": "client_id", "access.token.claim": "true",
                         "jsonType.label": "String"}}
-def caller(cid, secret, *audiences):
+# spec 019: a node acts for its sessions at tresor - it exchanges the session's token with its own client, and Keycloak's
+# standard exchange takes only a requester the subject token names: a person's token names the nodes' clients of the
+# platforms it opens sessions on (acl still checks its own audience, hugr)
+node_aud = lambda subject: {"name": "aud-" + subject.replace(":", "-"), "protocol": "openid-connect",
+                            "protocolMapper": "oidc-audience-mapper",
+                            "config": {"included.client.audience": subject, "access.token.claim": "true"}}
+def caller(cid, secret, *audiences, nodes=()):
     return {"clientId": cid, "secret": secret, "publicClient": False, "standardFlowEnabled": False,
-            "serviceAccountsEnabled": True, "protocolMappers": [aud(a) for a in audiences] + [client_id]}
+            "serviceAccountsEnabled": True,
+            "protocolMappers": [aud(a) for a in audiences] + [node_aud(n) for n in nodes] + [client_id]}
 groups_claim = {"name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
                 "config": {"claim.name": "groups", "full.path": "false", "access.token.claim": "true"}}
-nodes, node_users = [], []
+nodes, node_users, node_subjects = [], [], {}
 for entry in groups:
     # a group of platform A's (namespace hugr), or <namespace>/<group> of platform B's (spec 014): B's nodes are a
     # Keycloak group of their own, so tresor never hands them A's catalog
     ns, g = entry.split("/", 1) if "/" in entry else ("hugr", entry)
     prefix = "hugr" if ns == "hugr" else ns
     subject = f"system:serviceaccount:{ns}:hugr-node-{g}"
+    node_subjects.setdefault(ns, []).append(subject)
     # the client is named by its subject: the flow sends client_id, and Keycloak's federated authentication takes
     # only the assertion's sub there
     nodes.append({"clientId": subject, "publicClient": False, "standardFlowEnabled": False,
                   "serviceAccountsEnabled": True, "clientAuthenticatorType": "federated-jwt",
-                  "attributes": {"jwt.credential.issuer": "k8s", "jwt.credential.sub": subject},
+                  # spec 019: it exchanges its sessions' tokens for tresor's (ACT_FOR_SESSIONS)
+                  "attributes": {"jwt.credential.issuer": "k8s", "jwt.credential.sub": subject,
+                                 "standard.token.exchange.enabled": "true"},
                   "protocolMappers": [aud("duckdb-secrets"), groups_claim, client_id]})
     # every node's identity is in one group: tresor grants the nodes' secrets to it (the owner, 2026-10-18)
     # and holds the nodes' role, the one tresor's actor rule names (tresor-server 0.7.5): only these accounts hold it
@@ -99,16 +109,18 @@ realm = {
     "identityProviders": [{"alias": "k8s", "providerId": "kubernetes", "enabled": True, "config": {"issuer": sa_issuer}}],
     "clients": nodes + [
         caller("demo-seeder", secret("seeder"), "duckdb-secrets"),
-        caller("demo-analyst-a", secret("analyst-a"), "hugr"),
-        caller("demo-analyst-b", secret("analyst-b"), "hugr"),
+        caller("demo-analyst-a", secret("analyst-a"), "hugr", nodes=node_subjects["hugr"]),
+        caller("demo-analyst-b", secret("analyst-b"), "hugr", nodes=node_subjects["hugr"]),
         # the admin reads the doors' secret through the console's /tresor too, as the SQL page does (spec 009)
-        # ... and administers platform B (spec 014): B's first policy's platform_admin, by B's audience
-        caller("demo-admin", secret("admin"), "hugr", "duckdb-secrets", "hugr-b"),
-        caller("demo-breakglass", secret("breakglass"), "hugr"),
+        # ... and administers platform B (spec 014): B's first policy's platform_admin, by B's audience - its sessions
+        # run on both platforms' nodes
+        caller("demo-admin", secret("admin"), "hugr", "duckdb-secrets", "hugr-b",
+               nodes=[n for subjects in node_subjects.values() for n in subjects]),
+        caller("demo-breakglass", secret("breakglass"), "hugr", nodes=node_subjects["hugr"]),
         {"clientId": "hugr-console", "publicClient": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": False,
          "redirectUris": [console + "/*"], "webOrigins": [console],
          "attributes": {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": console + "/*"},
-         "protocolMappers": [aud("hugr"), aud("duckdb-secrets")]},
+         "protocolMappers": [aud("hugr"), aud("duckdb-secrets")] + [node_aud(n) for n in node_subjects["hugr"]]},
         # tresor-server's exchange client (spec 009): it mints the doors' token for its reader. Named as tresor's
         # audience - Keycloak exchanges only for a client the subject token is meant for - and authenticated by
         # tresor's projected ServiceAccount token (no secret; tresor sends no client_id). It may ask the nodes'

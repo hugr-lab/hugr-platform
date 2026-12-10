@@ -124,6 +124,19 @@ A minted token's `azp` is that client's, so the policy needs a client for it: `s
 [{name: tresor, clientID: <the exchange client>}]`. A catalog that already has its policy gets it by hand
 (`CREATE CLIENT … AZP (…)`, then the administrators' `MAP CLAIM … FROM CLIENT`).
 
+A node acts for its sessions at tresor (spec 019): when a session opens, the node exchanges the session's token at the
+IdP, with its group's client there, for a token meant for tresor, and tresor grants it the delegation. With that grant
+a session reads the user's own secrets (duckdb-acl spec 207: `acl_user_call`, a function granted `AS USER`). On
+Keycloak (standard token exchange):
+
+- each group's client has the switch on (`standard.token.exchange.enabled`);
+- the people's tokens name every group's client in their audience: an audience mapper per group's client on the
+  people's applications (the console's, the tools'), or one client scope holding them as a default scope there. A group
+  added later is added there too. acl still checks its own audience; the added ones count only for the exchange.
+
+Without them every session's grant fails ("the identity provider refused to exchange this acl session's token" in
+tresor's log), and a user's own secret is never read. Entra's On-Behalf-Of for the nodes is not covered yet.
+
 Native users (spec 017; duckdb-acl spec 192: `CREATE USER … PASSWORD …`, no IdP) are secrets of type `acl_user` in
 tresor. The node that runs `CREATE USER` writes the user as itself, and every node reads it at a sign-in. Two settings
 of tresor-server (0.10.0 or later, its spec 042) let the nodes do so:

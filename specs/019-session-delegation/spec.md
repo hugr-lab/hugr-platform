@@ -1,6 +1,6 @@
 # Spec 019: the nodes act for their sessions - Keycloak's token exchange for the nodes' clients
 
-- **Status**: draft
+- **Status**: accepted (2026-12-10)
 - **Date**: 2026-12-10
 
 ## Summary
