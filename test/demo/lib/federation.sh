@@ -37,7 +37,7 @@ hugr-platform:
   front: {dnsNames: [localhost], ipAddresses: [127.0.0.1]}
   platform:
     spec:
-      node: {image: "$(img hugr-node)", imagePullPolicy: $PULL}$([ -z "$IDP_FEDERATION_AUDIENCE" ] || printf '\n      idp: {federationAudience: "%s"}' "$IDP_FEDERATION_AUDIENCE")
+      node: {image: "$(img hugr-node)", imagePullPolicy: $PULL$NODE_CATALOG}$([ -z "$IDP_FEDERATION_AUDIENCE" ] || printf '\n      idp: {federationAudience: "%s"}' "$IDP_FEDERATION_AUDIENCE")
       heartbeat: {intervalSeconds: 5}
       front: {replicas: 1}
       catalog: {secret: hugr_b_policy_catalog}

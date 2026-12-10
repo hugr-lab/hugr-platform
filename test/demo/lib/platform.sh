@@ -2,6 +2,22 @@
 # The operator and the platform (spec 004): the operator from this checkout (its certificate the run's), the
 # HugrPlatform pointing at the demo's services, the groups a and b.
 
+# the node's catalog as its build says it (spec 008: the release names both, a node of one's own names them here):
+# NODE_CATALOG_SCHEMA and NODE_CATALOG_MIN_READER, both or neither; neither: the chart's
+NODE_CATALOG=""
+if [ -n "${NODE_CATALOG_SCHEMA:-}${NODE_CATALOG_MIN_READER:-}" ]; then
+	case "${NODE_CATALOG_SCHEMA:-}:${NODE_CATALOG_MIN_READER:-}" in
+	[1-9]*:[1-9]*) ;;
+	*) fail "NODE_CATALOG_SCHEMA and NODE_CATALOG_MIN_READER are named together, each a schema version" ;;
+	esac
+	case "$NODE_CATALOG_SCHEMA$NODE_CATALOG_MIN_READER" in
+	*[!0-9]*) fail "NODE_CATALOG_SCHEMA and NODE_CATALOG_MIN_READER are numbers" ;;
+	esac
+	[ "$NODE_CATALOG_MIN_READER" -le "$NODE_CATALOG_SCHEMA" ] ||
+		fail "NODE_CATALOG_MIN_READER is a build at most NODE_CATALOG_SCHEMA"
+	NODE_CATALOG=", catalogSchema: $NODE_CATALOG_SCHEMA, catalogMinReader: $NODE_CATALOG_MIN_READER"
+fi
+
 # cert-manager and its csi-driver: the platform chart's prerequisites (spec 005), at pinned versions
 CERT_MANAGER_VERSION="${CERT_MANAGER_VERSION:-v1.21.2}"
 CSI_DRIVER_VERSION="${CSI_DRIVER_VERSION:-v0.16.0}"
@@ -56,7 +72,7 @@ hugr-platform:
   admissionPolicies: {enabled: true}
   platform:
     spec:
-      node: {image: "$(img hugr-node)", imagePullPolicy: $PULL}$audience
+      node: {image: "$(img hugr-node)", imagePullPolicy: $PULL$NODE_CATALOG}$audience
       heartbeat: {intervalSeconds: 5}
       front: {replicas: 2}
       # the console (spec 003): the realm's public client hugr-console - a browser signs the person operator in through
