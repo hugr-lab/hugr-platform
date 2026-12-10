@@ -1,6 +1,6 @@
 # Spec 018: the demo collects the audit through OpenTelemetry
 
-- **Status**: accepted (2026-12-10)
+- **Status**: implemented (accepted 2026-12-10)
 - **Date**: 2026-12-10
 
 ## Summary
@@ -45,8 +45,8 @@ nodes refused, or why.
   destination for the cluster, written by passthrough, never `IN GROUP` (hugr-node spec 005).
   - `acl_otel_endpoint = 'https://otel-collector.observability.svc:4318'` and `acl_otel_protocol = 'http/protobuf'`.
   - `acl_otel_certificate`: the node's CA bundle path.
-  - The audit level the demo needs: `acl_otel_level_rules`, if the profile admits it, or the base's own level.
-    Settled when it is written.
+  - `acl_otel_level_rules = '[{"level": "decisions"}]'`: every decision, allowed or refused, becomes a record. It is
+    an ordinary profile item. `acl_otel_metrics_interval = 10`.
 - **Platform B** stays without telemetry for now. A follow-up may send B to the same collector, with its own resource
   attributes.
 - **The checks.** A new step after the console's checks, so the statements it looks for exist:
@@ -68,7 +68,8 @@ nodes refused, or why.
   - a claim value appears only when named (acl-otel spec 005);
   - tresor's audit uses its own words only.
 - The new check proves this on the run's own output.
-- A NetworkPolicy may admit only the nodes' pods to the receiver. Settled when it is written.
+- The demo puts no NetworkPolicy on the receiver: any pod of the cluster may send to it. A production collector
+  would admit the nodes only, as the node API does.
 
 ## Testing
 
@@ -84,6 +85,8 @@ nodes refused, or why.
   also not collection.
 
 ## Follow-ups
+
+- A NetworkPolicy on the receiver, admitting the nodes' pods only.
 
 - Platform B to the same collector.
 - Traces (`acl_otel_traces = 'linked'`) once a caller in the demo sends a `traceparent`.
