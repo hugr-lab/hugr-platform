@@ -15,7 +15,9 @@ GROUPS_=(a b)
 # spec 006: a group the console makes in check 13 - its identity given beforehand, as an installation gives one (the IdP's
 # client holding the nodes' role, which tresor's one actor rule names), the group itself not the chart's
 CONSOLE_GROUP=c
-IDENTITIES_=("${GROUPS_[@]}" "$CONSOLE_GROUP")
+# spec 020: a run's own groups (the load test's users and etl) - their identities in the realm, the groups the run's own
+# shellcheck disable=SC2206 # the groups are words
+IDENTITIES_=("${GROUPS_[@]}" "$CONSOLE_GROUP" ${HUGR_DEMO_EXTRA_GROUPS:-})
 NODE_CPU="${HUGR_DEMO_NODE_CPU:-1}"
 
 install_db() {

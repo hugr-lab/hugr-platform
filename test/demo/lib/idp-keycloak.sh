@@ -13,6 +13,10 @@
 #   principal_id <p>                        a principal's client id (p: seeder, analyst-a, analyst-b, admin)
 #   console_audience <aud>                  how the console's browser names an audience it asks a token for (spec 003)
 #   install_idp, idp_checker_up, token_flags   the install; the checker's way to the token endpoint
+#
+# A run of its own (the load test, spec 020) adds principals to the realm: HUGR_DEMO_EXTRA_PRINCIPALS lists them as
+# `name:role[,role][:claim=value[,claim=value]]` separated by spaces - a confidential client demo-<name> (its secret in
+# the run's secrets, principal-<name>), the realm roles, and each claim a constant of its tokens.
 KEYCLOAK_IMAGE="${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.6.4}"
 IDP_NAME=Keycloak
 IDP_ISSUER="https://keycloak.idp.svc:8443/realms/hugr"
@@ -53,6 +57,8 @@ install_idp() {
 	sa_issuer="$(k get --raw /.well-known/openid-configuration | python3 -c 'import json,sys; print(json.load(sys.stdin)["issuer"])')"
 	local p
 	for p in seeder analyst-a analyst-b admin breakglass; do secret_file "principal-$p" openssl rand -hex 24 >/dev/null; done
+	local extra
+	for extra in ${HUGR_DEMO_EXTRA_PRINCIPALS:-}; do secret_file "principal-${extra%%:*}" openssl rand -hex 24 >/dev/null; done
 	# the console stand's person (spec 003: `run.sh <provider> console`) - a password made for the run, never printed
 	secret_file person-operator openssl rand -hex 16 >/dev/null
 	# the secrets are read from their files: neither an argument nor the environment carries one
@@ -100,10 +106,26 @@ for entry in groups:
     # and holds the nodes' role, the one tresor's actor rule names (tresor-server 0.7.5): only these accounts hold it
     node_users.append({"username": f"service-account-{prefix}-node-{g}", "enabled": True, "serviceAccountClientId": subject,
                        "groups": [f"/{prefix}-nodes"], "realmRoles": ["hugr_node"]})
+# spec 020: a run's own principals - name:role[,role][:claim=value[,claim=value]] - whose sessions the nodes act for
+# (spec 019: their tokens name the nodes' clients)
+extra_clients, extra_users, extra_roles = [], [], []
+for spec in os.environ.get("HUGR_DEMO_EXTRA_PRINCIPALS", "").split():
+    parts = spec.split(":")
+    name, roles = parts[0], [r for r in parts[1].split(",") if r]
+    claims = dict(c.split("=", 1) for c in parts[2].split(",") if c) if len(parts) > 2 else {}
+    client = caller("demo-" + name, secret(name), "hugr", nodes=node_subjects["hugr"])
+    client["protocolMappers"] += [{"name": "claim-" + k, "protocol": "openid-connect",
+                                   "protocolMapper": "oidc-hardcoded-claim-mapper",
+                                   "config": {"claim.name": k, "claim.value": v, "jsonType.label": "String",
+                                              "access.token.claim": "true"}} for k, v in claims.items()]
+    extra_clients.append(client)
+    extra_users.append({"username": "service-account-demo-" + name, "enabled": True,
+                        "serviceAccountClientId": "demo-" + name, "realmRoles": roles})
+    extra_roles += [r for r in roles if r not in extra_roles]
 realm = {
     "realm": "hugr", "enabled": True, "eventsEnabled": True, "enabledEventTypes": ["CLIENT_LOGIN", "CLIENT_LOGIN_ERROR"],
     "roles": {"realm": [{"name": n} for n in ["hugr_node", "analyst_a", "analyst_b", "platform_admin", "node_breakglass",
-                                              "demo_seeder", "secrets_admin"]]},
+                                              "demo_seeder", "secrets_admin"] + extra_roles]},
     "groups": [{"name": "hugr-nodes", "path": "/hugr-nodes"}, {"name": "hugr-b-nodes", "path": "/hugr-b-nodes"}],
     # the cluster's ServiceAccount issuer: Keycloak reads its keys with its own ServiceAccount token
     "identityProviders": [{"alias": "k8s", "providerId": "kubernetes", "enabled": True, "config": {"issuer": sa_issuer}}],
@@ -139,7 +161,7 @@ realm = {
                               "config": {"included.client.audience": "hugr-b", "access.token.claim": "true"}}]},
         {"clientId": "hugr", "publicClient": False, "standardFlowEnabled": False},
         {"clientId": "hugr-b", "publicClient": False, "standardFlowEnabled": False},
-    ],
+    ] + extra_clients,
     # the console's public client (spec 003): a browser signs a person in by PKCE on this machine's forwarded port; the
     # token carries the nodes' audience and tresor's (Keycloak puts both in one token)
     "users": node_users + [
@@ -156,7 +178,7 @@ realm = {
          "credentials": [{"type": "password", "value": open(os.path.join(secrets, "person-operator")).read().strip(),
                           "temporary": False}],
          "realmRoles": ["platform_admin", "secrets_admin", "offline_access"]},
-    ],
+    ] + extra_users,
 }
 json.dump(realm, open(out, "w"))
 PY
