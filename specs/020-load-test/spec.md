@@ -121,6 +121,26 @@ It passes when:
 
 The numbers have no threshold locally; on AKS they become the baseline the next runs are compared with.
 
+## The first local runs (2026-12-10, minikube on an arm64 laptop)
+
+What they found, each now in the run:
+
+- A reader's slice is its token's `region`: the demo's client maps no claim by itself - the run gives it
+  `ATTRIBUTES (region = 'region')`, or `acl_claim('region')` is NULL and every slice is empty.
+- `CLUSTER INSTALL EXTENSION` refuses an extension the profile has, and an `ATTACH` over an alias re-points the
+  source: the policy writes each profile item once (the cluster functions under `NOT EXISTS (… acl_cluster_items())`).
+- `iceberg` loads only after `avro`: the profile and the loaders install avro first.
+- Two ETL users merging into one DuckLake table conflict now and then: retried, as a job does.
+- A client that does not close its session holds a node busy until the session's idle expiry (15 minutes): the
+  generator closes its cookie sessions, and `etl` is back at zero about 3 minutes after the load.
+- The server enforces a call's deadline before the client's own timer fires: a statement is never given the run's
+  deadline - the run's end stops the next one.
+- Under the load the laptop's CPU saturates and a source's default readiness probe (1 s) drops it from its Service
+  (connections refused): the sources' probes are lenient.
+- The result: about 58 thousand statements in 5 minutes (40 readers, 2 others, 2 ETL users) answered as their classes
+  expect; `etl` from zero to a ready node in about 30 s; `users` from 1 to 2 nodes on its sessions and back. The
+  numbers are a laptop's (p95 0.4-1.9 s with every source and both groups on one machine).
+
 ## Security
 
 - Every source's credential is in tresor only; the run writes it there through a seeder Job (`tresor_job`), as the demo
