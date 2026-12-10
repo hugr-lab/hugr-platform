@@ -659,11 +659,15 @@ check_no_secrets() {
 		k -n hugr logs -l app.kubernetes.io/component=init --tail -1 --prefix
 		# the stack's services; OpenBao's dev mode prints its own root token, on purpose (spec 004): its namespace is
 		# not read
-		for ns in idp "$TRESOR_NS" "$KISTA_NS" db; do
+		for ns in idp "$TRESOR_NS" "$KISTA_NS" db "$OTEL_NS"; do
 			for pod in $(k -n "$ns" get pods -o jsonpath='{.items[*].metadata.name}'); do
 				k -n "$ns" logs "$pod" --all-containers 2>/dev/null || true
 			done
 		done
+		# what the nodes' telemetry carried to the collector (spec 018)
+		otel_file logs.jsonl
+		otel_file metrics.jsonl
+		otel_file traces.jsonl
 		k get events -A
 		k -n hugr get deploy,sa,svc,pdb,networkpolicy,lease,hng,hp,configmap,job -o yaml
 	} >"$WORK/scan.txt" 2>&1
@@ -1304,6 +1308,7 @@ run_checks() {
 	fi
 	check_boot_scripts
 	check_session_scripts
+	check_telemetry
 	check_no_secrets
 	echo
 	echo "PASS: the platform in one cluster ($PROVIDER)"

@@ -69,8 +69,10 @@ YAML
 # (granted to the seeder).
 seed() {
 	step "the demo's data: the source sales, the analysts, the catalog demo, the first profile - one Job"
-	local sales g grants=""
+	local sales g grants="" telemetry
 	sales="$(secret_value pg-sales)"
+	# spec 018: the cluster's telemetry goes to the demo's collector
+	telemetry="$(telemetry_profile)" || fail "the telemetry's profile items"
 	# every node's identity is the one tresor principal: the source's secret goes to it
 	cat >"$WORK/seed.sql" <<SQL
 -- postgres_scanner first, from the repository: a postgres secret's type is its
@@ -111,6 +113,7 @@ ACL ADMIN GRANT ADMIN passthrough TO ROLE node_breakglass;
 ACL ADMIN MAP CLAIM 'platform_admin' FROM CLIENT demo TO ROLE platform_admin;
 ACL ADMIN MAP CLAIM 'node_breakglass' FROM CLIENT demo TO ROLE node_breakglass;
 ACL ADMIN CLUSTER ATTACH '' AS sales (TYPE postgres, SECRET sales);
+$telemetry
 ACL ADMIN CREATE VIRTUAL CATALOG IF NOT EXISTS demo;
 ACL ADMIN ADD TABLE sales.public.orders AS demo.orders;
 ACL ADMIN GRANT CATALOG demo TO ROLE analyst_a WITH (select) MAIN;

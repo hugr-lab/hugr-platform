@@ -27,6 +27,7 @@
 #                     node whose build is not the platform's catalogSchema
 #   HUGR_DEMO_ONLY    up to a step: images, db, idp, vault, chart, platform, seed, platform-b (for working on one); every run
 #                     installs the chart afresh - the services' state and the catalog with it
+#   OTEL_COLLECTOR_VERSION  the OpenTelemetry Collector (contrib) platform A's audit goes to (spec 018)
 #   HUGR_DEMO_NODE_CPU  a node's CPU request (1; CI's 4-core runner: 250m - the node rounds it up to 1 thread)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -53,6 +54,7 @@ trap 'stop_forwards' EXIT
 . "$HERE/lib/seed.sh"
 . "$HERE/lib/platform.sh"
 . "$HERE/lib/checks.sh"
+. "$HERE/lib/telemetry.sh"
 . "$HERE/lib/stand.sh"
 . "$HERE/lib/federation.sh"
 . "$HERE/lib/provider-$PROVIDER.sh"
@@ -84,6 +86,7 @@ up() {
 	stage idp || return 0
 	install_vault
 	stage vault || return 0
+	install_collector
 	install_chart
 	publish_extensions
 	stage chart || return 0
