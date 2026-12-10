@@ -610,7 +610,7 @@ check_network() {
 # session's token at the IdP with its own client (Keycloak: the client's switch on, its name in the person's token), and
 # tresor grants it the delegation. Keycloak only, as the federation checks: the AKS demo sets up no On-Behalf-Of for it
 check_session_delegation() {
-	step "4c. a node acts for its session at tresor: the session's token exchanged, tresor's grant (spec 019)"
+	step "4b2. a node acts for its session at tresor: the session's token exchanged, tresor's grant (spec 019)"
 	local since got
 	since="$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
 	got="$(via_front analyst-a "SELECT 1")" || fail "analyst_a through the front: $got"

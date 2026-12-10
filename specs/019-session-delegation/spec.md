@@ -56,7 +56,7 @@ No check of the demo covered it: nothing a check reads needed a grant.
     client, or one client scope holding them as a default scope of those applications.
   - A group added later needs its client added there too.
   - Entra's way is On-Behalf-Of and is not covered here.
-- **The demo check** (`check_session_delegation`, step 4c after the front's, Keycloak only as the federation checks
+- **The demo check** (`check_session_delegation`, step 4b2 after the front's, Keycloak only as the federation checks
   are):
   - analyst_a's statement through the front opens a session on a node of group a;
   - within 60 s, tresor's logs (both replicas, since the statement) show `delegation granted` with the actor
