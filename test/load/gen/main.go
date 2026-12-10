@@ -303,6 +303,23 @@ type user struct {
 }
 
 // one statement: Execute, then every endpoint's DoGet to its end (or its first batch, for a cancelling class)
+// close the user's session on the node (Flight's CloseSession, routed by its cookie); a per-call user holds none
+func (u *user) close(session bool) {
+	if !session {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	token, err := u.tokens.Token(ctx)
+	if err != nil {
+		return
+	}
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	if _, err := u.client.CloseSession(ctx, &flight.CloseSessionRequest{}); err != nil {
+		fmt.Fprintln(os.Stderr, "close session: "+redact(err.Error()))
+	}
+}
+
 func (u *user) statement(ctx context.Context, class *Class, sql string, wait time.Duration) (int64, time.Duration, bool, error) {
 	token, err := u.tokens.Token(ctx)
 	if err != nil {
@@ -413,19 +430,20 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 			go func() {
 				defer wg.Done()
 				defer client.Close()
+				// a client that leaves closes its session: the node counts it gone at once, not at its idle expiry
+				defer u.close(p.Session == "cookie")
 				for ctx.Err() == nil {
 					name := Pick(p.Classes, workload.Classes, u.rand)
 					class := workload.Classes[name]
 					started := time.Now()
 					sql := Render(class.SQL, u.rand)
-					rows, first, cancelled, err := u.statement(ctx, class, sql, wait)
+					// a statement started is judged whole: the run's end stops the next one, never cuts one short
+					// (a server enforces the call's deadline before the client's own timer fires)
+					rows, first, cancelled, err := u.statement(context.Background(), class, sql, wait)
 					retries := 0
-					for class.Retry(err, retries) && ctx.Err() == nil {
+					for class.Retry(err, retries) {
 						retries++
-						rows, first, cancelled, err = u.statement(ctx, class, sql, wait)
-					}
-					if ctx.Err() != nil && err != nil {
-						return // the run ended under it: not the statement's outcome
+						rows, first, cancelled, err = u.statement(context.Background(), class, sql, wait)
 					}
 					outcome, detail := Judge(class, rows, err, cancelled)
 					mu.Lock()

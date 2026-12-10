@@ -6,6 +6,8 @@
 #   iceberg.sources.svc:8181   an Iceberg REST catalog over it (the weather observations)
 #   mssql.sources.svc:1433     SQL Server: Adventure Works (hugr-lab/examples' mssql) - amd64 only, emulated on arm64
 #   api.sources.svc:8443       a small JSON service over https (the run's CA)
+# Their readiness probes are lenient: on a laptop the load saturates the CPU, and a probe that times out takes the
+# source out of its Service - its clients' connections refused - while it serves.
 # The data: northwind and Adventure Works from hugr-lab/examples (pinned), NYC yellow taxi trips from the TLC's own
 # files (LOAD_TAXI_MONTHS months of 2024) into the DuckLake, weather and payments made by the loaders.
 SOURCES_NS=sources
@@ -88,7 +90,7 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: load-credentials, key: pg-admin}}
           ports: [{containerPort: 5432}]
-          readinessProbe: {exec: {command: [pg_isready, -U, postgres, -d, northwind]}, periodSeconds: 3}
+          readinessProbe: {exec: {command: [pg_isready, -U, postgres, -d, northwind]}, periodSeconds: 5, timeoutSeconds: 10, failureThreshold: 12}
           resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
           volumeMounts:
             - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
@@ -123,7 +125,7 @@ spec:
             - name: AWS_SECRET_ACCESS_KEY
               valueFrom: {secretKeyRef: {name: load-credentials, key: s3-secret}}
           ports: [{containerPort: 9000}]
-          readinessProbe: {tcpSocket: {port: 9000}, periodSeconds: 3}
+          readinessProbe: {tcpSocket: {port: 9000}, periodSeconds: 5, timeoutSeconds: 10, failureThreshold: 12}
           resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
           volumeMounts: [{name: data, mountPath: /data}]
       volumes: [{name: data, emptyDir: {}}]
@@ -155,7 +157,7 @@ spec:
             - {name: CATALOG_S3_ENDPOINT, value: "http://s3.$SOURCES_NS.svc:9000"}
             - {name: CATALOG_S3_PATH__STYLE__ACCESS, value: "true"}
           ports: [{containerPort: 8181}]
-          readinessProbe: {httpGet: {path: /v1/config, port: 8181}, periodSeconds: 3}
+          readinessProbe: {httpGet: {path: /v1/config, port: 8181}, periodSeconds: 5, timeoutSeconds: 10, failureThreshold: 12}
           resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 1Gi}}
 ---
 apiVersion: v1
@@ -205,7 +207,7 @@ spec:
           image: $API_IMAGE
           command: [python3, /app/api.py]
           ports: [{containerPort: 8443}]
-          readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 3}
+          readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 5, timeoutSeconds: 10, failureThreshold: 12}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
           volumeMounts:
             - {name: app, mountPath: /app, readOnly: true}

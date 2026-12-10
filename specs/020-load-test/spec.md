@@ -70,8 +70,11 @@ In a namespace `sources`, each made by the run and its credentials put into tres
   `HUGR_DEMO_EXTRA_PRINCIPALS` (`name:role[,role][:claim=value,…]`). The demo's own groups `a` and `b` stay.
 - `users`: the people. `auto`, 1..3 nodes. The autoscaler adds a node when a resource saturates (working memory,
   sessions, quack seats, streams waiting), never on CPU; a laptop's light statements saturate none. So `users` takes
-  60 sessions a node (`CLUSTER SET acl_max_sessions = 60 IN GROUP users`), a node is added at half of them for 30 s,
-  and one goes only when the load fits in one node fewer at 40 % - it grows under the load and holds until it ends.
+  60 sessions a node (`CLUSTER SET acl_max_sessions = 60 IN GROUP users`), a node is added at 30 % of them for 30 s
+  (the readers hold about 22: the cookie users' sessions, a per-call user's only while its call runs), and one goes
+  only when the load fits in one node fewer at 25 % - it grows under the load and holds until it ends.
+- The generator closes a cookie user's session when it leaves (Flight's `CloseSession`): a node counts it gone at
+  once, not at the session's idle expiry - otherwise `etl` waits that long (15 minutes) before its own idle starts.
 - `etl`: the ETL service account. `auto`, **0..2**: it stays at zero until its first statement, and goes back to zero
   after its sessions end (spec 011). Its sources are the ones it writes and reads (`SET SOURCES`: DuckLake, PostgreSQL).
 - The groups' limits (`max_result_rows`, `queue_priority`, `max_sessions`) set so that a limit is reached at least once.

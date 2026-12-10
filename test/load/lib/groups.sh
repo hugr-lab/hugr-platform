@@ -27,10 +27,11 @@ spec["identity"] = {"clientID": client}
 spec["scaling"] = {"mode": "auto", "min": min_, "max": max_, "idle": idle, "cooldown": "30s",
                    "scaleDown": {"for": "1m"}}
 if g == "users":
-    # the people: a node is added when half its 60 sessions (acl_max_sessions, the profile''s for users) live for 30 s,
-    # and one goes only when the group''s load fits in one node fewer at 40 % - no step back while the load lasts
-    spec["scaling"]["scaleUp"] = {"sessionsUsed": 50, "for": "30s"}
-    spec["scaling"]["scaleDown"] = {"for": "1m", "load": 40}
+    # the people: a node is added when 30 % of its 60 sessions (acl_max_sessions, the profile''s for users) live for
+    # 30 s - the load''s readers hold about 22 - and one goes only when the group''s load fits in one node fewer at 25 %:
+    # no step back while the load lasts, one once its sessions close
+    spec["scaling"]["scaleUp"] = {"sessionsUsed": 30, "for": "30s"}
+    spec["scaling"]["scaleDown"] = {"for": "1m", "load": 25}
 print(json.dumps({"apiVersion": a["apiVersion"], "kind": a["kind"],
                   "metadata": {"name": g, "namespace": "hugr", "labels": {"hugr.demo/load": "true"}}, "spec": spec}))
 ' "$g" "$min" "$max" "$LOAD_IDLE" "$(group_client_id "$g")" | k apply -f - >/dev/null || fail "the group $g"
