@@ -124,6 +124,26 @@ A minted token's `azp` is that client's, so the policy needs a client for it: `s
 [{name: tresor, clientID: <the exchange client>}]`. A catalog that already has its policy gets it by hand
 (`CREATE CLIENT … AZP (…)`, then the administrators' `MAP CLAIM … FROM CLIENT`).
 
+Native users (spec 017; duckdb-acl spec 192: `CREATE USER … PASSWORD …`, no IdP) are secrets of type `acl_user` in
+tresor. The node that runs `CREATE USER` writes the user as itself, and every node reads it at a sign-in. Two settings
+of tresor-server (0.10.0 or later, its spec 042) let the nodes do so:
+
+- **The type's administrators, in its configuration.** `policy.admins` lists the nodes' principal for that type alone.
+  Such an administrator writes plain material and grants nothing:
+
+  ```yaml
+  policy:
+    admins:
+      - {principal: group:hugr-nodes, issuer: https://idp.example/realms/hugr, types: [acl_user]}
+  ```
+
+- **The use rule, in its state.** `hugrInit.tresor.nodesPrincipal` (`role:…` or `group:…`) makes `hugr-init` give
+  that principal `use` of every `acl_user` secret, at every run (`PUT /admin/v1/types/acl_user/grants/<id>`).
+
+Without the principal, no rule is written and `CREATE USER` is refused. The principal can read and replace every
+native user's password verifier, so give it to the nodes' accounts only. A type is given whole: in a tresor-server
+shared by several platforms, give it to one platform's nodes, or to platforms meant to share their users.
+
 A platform installed from nothing has an empty policy catalog. `spec.firstPolicy` names what the first node writes
 into it (spec 005, hugr-node spec 015): the IdP, the applications whose tokens count (the console's always), the
 roles-claim value of the administrators and the default group. Its resource groups are the groups'. A node writes it
@@ -153,7 +173,8 @@ by its own recipe and possibly shared by several platforms, so **the chart takes
 
 - `global.tresor.host` - tresor-server's `host:port`. It must trust the cluster's ServiceAccount issuer for `hugr-init`
   and list it among its administrators (`subject:<clusterIssuer.url>|system:serviceaccount:<namespace>:hugr-init`):
-  `hugr-init` writes the catalog's secret there;
+  `hugr-init` writes the catalog's secret there. For native users it is 0.10.0 or later and lists the nodes as the
+  administrators of the type `acl_user` (above), with `global.idp.nodesPrincipal` set;
 - `global.repository.prefix` - the https prefix of the channel serving the node's DuckDB (`global.duckdbVersion`);
 - `global.database.host` - a PostgreSQL 18 or later. `hugr-init` makes the catalog's database and login there with the
   administrator's Secret (`hugr-init-db-admin` in the release's namespace, made once by the installer, deleted after
@@ -173,7 +194,11 @@ there. For anything wider (several replicas, a vault or a KMS, another database)
 and give its address.
 
 The IdP and the cluster's issuer are `global.idp` (its private CA, if any, in `caCert`) and `global.clusterIssuer`,
-whose URL `kubectl get --raw /.well-known/openid-configuration` gives. The chart pins `hugr-node:v0.4.4`, whose DuckDB
+whose URL `kubectl get --raw /.well-known/openid-configuration` gives. `global.idp.nodesPrincipal` is the nodes'
+principal in tresor, for native users. With `install.tresor` it is required, and the chart lists it in its tresor's
+configuration as the administrators of the type `acl_user` (tresor-server 0.10.0). An install that runs its own tresor
+sets it at its next upgrade. Back up tresor's volume before that upgrade: its SQLite state migrates at the first
+start, and an older tresor-server refuses it afterwards. The chart pins `hugr-node:v0.4.4`, whose DuckDB
 is v2.0.1 (`global.duckdbVersion`'s default); the two change together.
 
 ```sh

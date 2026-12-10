@@ -22,6 +22,7 @@ type SecretsService interface {
 	Describe(ctx context.Context, name string) (*Descriptor, error)
 	Create(ctx context.Context, name string, s Secret) error
 	Grant(ctx context.Context, name, id, principal string) error
+	UseRule(ctx context.Context, secretType, id, principal string) error
 }
 
 // AdminSecret is the database administrator's one-time Secret.
@@ -82,7 +83,29 @@ func Run(ctx context.Context, c *Config, tresor SecretsService, newDatabase func
 		}
 		log.Info("the database administrator's Secret is deleted", "secret", c.Catalog.Admin.SecretName)
 	}
-	return door(ctx, c, tresor, log)
+	if err := door(ctx, c, tresor, log); err != nil {
+		return err
+	}
+	return nativeUsers(ctx, c, tresor, log)
+}
+
+// nativeUserType is a native user's secret type (duckdb-acl spec 192): the nodes write it as the type's
+// administrators (tresor-server's configuration) and read it by the rule nativeUsers writes (spec 017).
+const nativeUserType = "acl_user"
+
+// nativeUsers gives the nodes' principal use of every native user, at every run as the grants. Without the principal
+// it writes nothing, and the platform keeps no native user.
+func nativeUsers(ctx context.Context, c *Config, tresor SecretsService, log *slog.Logger) error {
+	nodes := c.Tresor.NodesPrincipal
+	if nodes == "" {
+		log.Info("no nodes' principal: no use rule for the native users", "type", nativeUserType)
+		return nil
+	}
+	if err := tresor.UseRule(ctx, nativeUserType, grantID(nodes), nodes); err != nil {
+		return fmt.Errorf("hugr-init: tresor: %w", err)
+	}
+	log.Info("the nodes use every native user", "type", nativeUserType, "principal", nodes)
+	return nil
 }
 
 // door writes the doors' secret once and grants its use at every run, as the catalog's. An existing one (the

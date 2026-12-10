@@ -1,5 +1,6 @@
 {{/* hugr-init, the install Job (spec 005): the policy catalog's database and its login, the login into tresor as the
-catalog's secret, its grants to the groups' identities; the doors' secret and its grants to the people (spec 009); then the database administrator's one-time Secret deleted. A
+catalog's secret, its grants to the groups' identities; the doors' secret and its grants to the people (spec 009); the
+nodes' use of every native user (spec 017); then the database administrator's one-time Secret deleted. A
 hook ahead of the first groups (post-install, post-upgrade: a run again only grants), under a ServiceAccount of its own
 - no group's, so the admission policies leave it alone. tresor takes its projected token (tresor-server 0.7.0: the
 cluster's issuer, client:system:serviceaccount:<namespace>:hugr-init among its administrators). */}}
@@ -14,6 +15,10 @@ cluster's issuer, client:system:serviceaccount:<namespace>:hugr-init among its a
 {{- end }}
 {{- if not $init.door.grants }}
 {{- fail "hugrInit.door.grants names who may use the doors' secret in tresor (role:... or group:...)" }}
+{{- end }}
+{{- $nodes := tpl (default "" $init.tresor.nodesPrincipal) . }}
+{{- if and $nodes (not (regexMatch "^(role|group):[^\\s]+$" $nodes)) }}
+{{- fail (printf "hugrInit.tresor.nodesPrincipal %q is the nodes' role:... or group:... in tresor (spec 017)" $nodes) }}
 {{- end }}
 {{- $doorAudience := default (((.Values.platform.spec.console).audiences).nodes) $init.door.audience }}
 {{- if hasPrefix "api://" $doorAudience }}
@@ -80,6 +85,9 @@ data:
       tokenFile: /var/run/secrets/hugr-init/tresor/token
       caFile: /etc/hugr-ca/ca.crt
       grants: {{ $init.tresor.grants | toJson }}
+      {{- if $nodes }}
+      nodesPrincipal: {{ $nodes | quote }}
+      {{- end }}
     catalog:
       secret: {{ $secret | quote }}
       engine: {{ $init.catalog.engine | quote }}

@@ -49,6 +49,12 @@ refuses "an install naming no door" "hugrInit.door.scopes names the quack doors"
 refuses "an install naming nobody at the doors" "hugrInit.door.grants names who may use" \
 	--set 'hugr-platform.hugrInit.door.grants=null'
 refuses "Entra's api:// URI as the doors' audience" "not its api:// URI" --set 'hugr-platform.hugrInit.door.audience='
+# spec 017: the nodes use every native user, by the rule hugr-init writes; none without their principal
+renders "hugr-init gives the nodes use of the native users" '^      nodesPrincipal: "role:hugr_node"$'
+render --set global.idp.nodesPrincipal= >"$OUT" || fail "an external tresor without the nodes' principal: the render failed"
+! grep -q 'nodesPrincipal' "$OUT" || fail "an external tresor without the nodes' principal: hugr-init writes a rule"
+echo "ok: an external tresor without the nodes' principal: no rule"
+refuses "a client as the nodes' principal" "is the nodes' role:... or group:..." --set global.idp.nodesPrincipal=client:x
 renders "the doors' audience defaults to the nodes' (Keycloak)" '^      audience: "hugr"$' \
 	--set 'hugr-platform.hugrInit.door.audience=' --set 'hugr-platform.platform.spec.console.audiences.nodes=hugr'
 refuses "a tresor neither given nor its own" "global.tresor.host is required" --set global.tresor.host=
@@ -77,6 +83,26 @@ refuses "its own kista without the installer's statement" "global.etcdEncryption
 	--set global.etcdEncryptionAtRest=false
 refuses "an admins list without hugr-init" "must keep hugr-init's entry" -f "$OWN" \
 	--set 'tresor.config.policy.admins={role:x}'
+# spec 017: its own tresor's nodes administer the type acl_user, from the IdP's issuer; the entry kept and required
+render -f "$OWN" >"$OUT" || fail "the own parts: the render failed"
+python3 - "$OUT" <<'PY1' || fail "its own tresor's entry for the nodes"
+import sys
+out = open(sys.argv[1]).read()
+entry = ("      - issuer: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0\n"
+         "        principal: role:hugr_node\n        types:\n        - acl_user\n")
+assert out.count(entry) == 1, "the nodes' entry"
+PY1
+echo "ok: its own tresor lets the nodes administer the native users"
+init_entry='subject:{{ .Values.global.clusterIssuer.url }}|system:serviceaccount:{{ .Release.Namespace }}:hugr-init'
+nodes_entry='{"principal":"{{ .Values.global.idp.nodesPrincipal }}","issuer":"{{ .Values.global.idp.issuer }}","types":["acl_user"]}'
+own "a list of its own keeping both entries" '^      - role:x$' \
+	--set-json "tresor.config.policy.admins=[\"$init_entry\",$nodes_entry,\"role:x\"]"
+refuses "its own tresor without the nodes' principal" "global.idp.nodesPrincipal is the nodes'" -f "$OWN" \
+	--set global.idp.nodesPrincipal=
+refuses "an admins list without the nodes" "must keep the nodes' entry" -f "$OWN" \
+	--set-json "tresor.config.policy.admins=[\"$init_entry\"]"
+refuses "the nodes given more than acl_user" "must keep the nodes' entry" -f "$OWN" \
+	--set-json "tresor.config.policy.admins=[\"$init_entry\",${nodes_entry/\"acl_user\"/\"acl_user\",\"http\"}]"
 refuses "a tresor namespace other than global's" "tresor.namespaceOverride must be global.namespaces.tresor" -f "$OWN" \
 	--set tresor.namespaceOverride=elsewhere
 # the secrets phase's right: each part's own Secret by name, and the database's administrator copy

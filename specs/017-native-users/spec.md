@@ -1,6 +1,6 @@
 # Spec 017: native users on the platform - the nodes administer the type acl_user, a use rule lets them read it
 
-- **Status**: draft
+- **Status**: accepted (2026-12-10)
 - **Date**: 2026-12-10
 
 ## Summary
@@ -50,6 +50,8 @@ The owner decided the shape on 2026-12-09 and 2026-12-10 (tresor-server spec 042
     `{principal: <nodesPrincipal>, issuer: <global.idp.issuer>, types: [acl_user]}`, beside hugr-init's.
   - `global.idp.nodesPrincipal` is required with `install.tresor`. A list of your own must keep the entry, as it keeps
     hugr-init's (`checks.yaml`, which today reads every entry as a text and so learns the mapping form).
+  - An install that runs its own tresor sets the value at its next upgrade, since the render refuses without it. It
+    backs up tresor's volume first: an older tresor-server refuses the migrated database.
 - **An external tresor-server.** The installer puts the same entry into its configuration by its own recipe, as the
   installer already lists hugr-init among its administrators. The values' comment says so. It must be 0.10.0 or later.
 - **hugr-init.**
@@ -114,4 +116,6 @@ The owner decided the shape on 2026-12-09 and 2026-12-10 (tresor-server spec 042
 
 ## Follow-ups
 
-- hugr-node re-pinned past duckdb-acl #376, and its release in the charts, before the demo's check.
+- The demo's check above (`test/demo/lib/checks.sh`) lands with the hugr-node release that carries duckdb-acl spec 208
+  (a re-pin past duckdb-acl #376) and its version in the charts. A node before it grants each user itself and refuses
+  `CREATE USER` without `acl_nodes_principal`.

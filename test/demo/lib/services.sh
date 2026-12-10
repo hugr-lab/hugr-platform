@@ -107,6 +107,10 @@ EXCHANGE
       - "subject:$CLUSTER_ISSUER|system:serviceaccount:hugr-b:hugr-init"
       - role:demo_seeder
       - role:secrets_admin
+      # native users (spec 017; tresor-server 0.10.0, its spec 042): platform A's nodes write them as themselves -
+      # the type's administrators, plain material and no grant; hugr-init writes their use rule. Platform B, which
+      # shares this tresor, is given neither: a type is given whole
+      - {principal: "$NODES_PRINCIPAL", issuer: "$IDP_ISSUER", types: [acl_user]}
     # the nodes act for their sessions (ACT_FOR_SESSIONS): one rule by the role every group's identity carries, the
     # console's group c's too (tresor-server 0.7.5, spec 031); only the nodes' service accounts hold it
     actors:
