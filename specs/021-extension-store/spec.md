@@ -94,8 +94,10 @@ network):
   - The operator logs in to tresor with its own projected ServiceAccount token, as hugr-init does: tresor already
     trusts the cluster's issuer.
   - tresor grants `use` to roles and groups, never to a client (tresor-server specs/009). So the operator gets a role
-    of its own, `hugr-extension-sources` (`spec.extensions.tresorRole`), through the cluster issuer's `role_rules`.
+    of its own, `hugr-orchestrator` (`spec.operator.tresorRole`), through the cluster issuer's `role_rules`.
     The rule names the operator's ServiceAccount by its exact subject, `system:serviceaccount:<ns>:<sa>`.
+  - The role is the orchestrator's for every tresor secret it reads: a source's auth here, and its telemetry
+    destination's in spec 022.
   - Each protected source's secret grants that role `use`, and nothing else does. It is no use-by-type rule on
     `http`, which would give the orchestrator every `http` secret.
   - It reads a secret's material (`GET /v1/secrets/{name}`) for a fetch and keeps it in memory only.
@@ -115,7 +117,7 @@ network):
     already mounts, with the name filled in. The values go from the browser through the console's proxy to tresor;
     the console's server neither reads nor keeps them.
   - **Granting it.** "Grant to the orchestrator" is one tresor call made as the person through the same proxy:
-    `PUT /v1/secrets/{name}/grants/{id}`, `use` for `role:hugr-extension-sources`. A person who may not grant on that
+    `PUT /v1/secrets/{name}/grants/{id}`, `use` for `role:hugr-orchestrator`. A person who may not grant on that
     secret is shown the role, for a tresor administrator to grant by hand.
 - **At deployment** (the chart's values): a source names its tresor secret (`auth.secret`).
   - **The role.** With its own tresor, the umbrella writes the cluster issuer's `role_rules` entry for the operator's
@@ -137,7 +139,7 @@ network):
               scope: ["https://kista.example/channels/prod/"]   # the source's URL
               handoff: repo-kista-handoff   # in tresor-server's namespace; each key a parameter, all redacted
               json: [extra_http_headers]    # a key whose value is a JSON map
-              grants: ["role:hugr-extension-sources"]
+              grants: ["role:hugr-orchestrator"]
       ```
 
     - The behaviour is 044's:
@@ -407,7 +409,7 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   - "Grant to the orchestrator" sends the one grant, as the person;
   - a person without the right to grant is shown the principal.
 - **The umbrella's render test:**
-  - the `role_rules` entry names the operator's ServiceAccount exactly, with the role `hugr-extension-sources`;
+  - the `role_rules` entry names the operator's ServiceAccount exactly, with the role `hugr-orchestrator`;
   - the seeded secrets pass to tresor-server's `seed` values (its spec 044), granted to the role.
 - **The demo:** a protected source (kista's channel behind a bearer token, if kista can require one) is fetched
   through its tresor secret granted to the role; without the grant, its status says so.
