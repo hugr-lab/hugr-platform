@@ -43,7 +43,9 @@ spec:
       containers:
         - name: postgres
           image: $POSTGRES_IMAGE
-          args: [-c, ssl=on, -c, ssl_cert_file=/tls/tls.crt, -c, ssl_key_file=/tls/tls.key]
+          # every node keeps a pool of connections to its policy catalog (10-18 at rest, more under load), beside
+          # kista's and tresor's: duckdb's default 100 ran out with six nodes under the load test (spec 020)
+          args: [-c, ssl=on, -c, ssl_cert_file=/tls/tls.crt, -c, ssl_key_file=/tls/tls.key, -c, max_connections=400]
           env:
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: pg, key: password}}

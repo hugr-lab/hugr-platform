@@ -139,12 +139,12 @@ SELECT acl_cluster_attach('', 'weather', '', 'iceberg', '',
                       AND contains(upper(spec::VARCHAR), 'TABLE_RESOLUTION'));
 -- the ETL's own OLTP store (its intermediate tables), PostgreSQL: a source of the cluster, in etl's set
 $(once_source etl_pg '' postgres load_pg_etl '{}')
--- etl attaches its sources at once, not lazily: its dbt attaches through quack, and a quack client binds the
--- catalog it is listed at ATTACH - a lazy source not yet attached is listed empty (a listing wakes no source)
-SELECT acl_cluster_sources('set', 'etl', '["taxi", "northwind", "etl_pg"]', 'false', '')
+-- etl attaches its sources lazily, each when a statement first reads it; a listing wakes none, so its dbt attaches
+-- them first (on-run-start: attach_lazy_sources('taxi'), duckdb-acl spec 210)
+SELECT acl_cluster_sources('set', 'etl', '["taxi", "northwind", "etl_pg"]', 'true', '')
     WHERE NOT EXISTS (SELECT 1 FROM acl_cluster_items('etl') WHERE kind = 'sources'
                       AND contains(spec::VARCHAR, 'etl_pg')
-                      AND coalesce(json_extract_string(spec::VARCHAR, '$.lazy'), 'false') <> 'true');
+                      AND json_extract_string(spec::VARCHAR, '$.lazy') = 'true');
 -- users' nodes take 60 sessions each: the group grows on its sessions (lib/groups.sh), a laptop's load reaches it
 SELECT acl_cluster_setting('set', 'users', 'acl_max_sessions', '60')
     WHERE NOT EXISTS (SELECT 1 FROM acl_cluster_items('users') WHERE kind = 'setting' AND name = 'acl_max_sessions');
@@ -186,6 +186,8 @@ ACL ADMIN GRANT SCHEMA taxi.marts TO ROLE load_reader WITH (select);
 -- the ETL reads the landing files in its user's own context: the readers granted AS USER (duckdb-acl spec 207)
 ACL ADMIN GRANT FUNCTION read_parquet TABLE TO ROLE load_etl AS USER;
 ACL ADMIN GRANT FUNCTION read_csv TABLE TO ROLE load_etl AS USER;
+-- ... and wakes the lazy sources behind its catalog before dbt looks at it (duckdb-acl spec 210)
+ACL ADMIN GRANT FUNCTION attach_lazy_sources TO ROLE load_etl;
 -- ... and as an object of the platform: a view reading them in its reader's own context (acl_user_call, spec 207), so a
 -- quack client's CREATE TABLE … AS over it is sent whole and computed on the node
 ACL ADMIN CREATE OR REPLACE VIRTUAL VIEW taxi.landing_payments

@@ -8,6 +8,10 @@ name: load_etl
 version: "1.0"
 profile: load
 model-paths: [models]
+# etl keeps its sources lazy and a listing wakes none: attach them before dbt looks for its relations (duckdb-acl
+# spec 210) - the call runs on the node, in the CONNECT block
+on-run-start:
+  - "select attach_lazy_sources('taxi')"
 vars:
   day_offset: 0
   stage: marts

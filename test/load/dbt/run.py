@@ -30,7 +30,8 @@ def main():
                 env["ACL_TOKEN"] = token()
                 # two layouts side by side: even runners keep their intermediate table in PostgreSQL, odd ones in
                 # the DuckLake
-                done = subprocess.run(["dbt", "run", "--profiles-dir", ".", "--vars",
+                done = subprocess.run(["dbt", "run", *os.environ.get("LOAD_DBT_ARGS", "").split(), "--profiles-dir", ".",
+                                       "--vars",
                                        json.dumps({"day_offset": r.randint(0, 58), "runner": i,
                                                    "stage": "staging" if i % 2 == 0 else "marts"})],
                                       env=env, capture_output=True, text=True, timeout=600)
@@ -59,4 +60,5 @@ def main():
         sys.exit(1)
 
 
-main()
+if __name__ == "__main__":
+    main()
