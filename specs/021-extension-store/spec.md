@@ -185,6 +185,20 @@ network):
     key or keys.
   - Every `.info` in the store names that prefix and name, so a node's `INSTALL x FROM platform` is a no-op and its
     `LOAD x FROM platform` checks the platform's key.
+  - **Every extension is re-signed, core and httpfs included** (the owner, 2026-12-11). A signature is what the
+    platform's administrator approved, and even a core extension may carry an exploit.
+    - So no file in the store loads by duckdb's own key, and httpfs cannot load before the platform's keys are known.
+    - The keys therefore come from this local file, not from an https endpoint, which duckdb reads only through
+      httpfs.
+  - **How the file follows the keys.**
+    - The operator rewrites the ConfigMap as soon as it sees the signing secrets' `public_keys` change. tresor computes
+      them on each read, and they expire within about a minute.
+    - The ConfigMap is mounted whole, not by `subPath`, so the kubelet also refreshes it in running pods. That refresh
+      is not relied on: a node reads the file only at its start, and pins the keys there.
+    - The node pod template carries the keys' hash as an annotation. A key change is therefore a template change, and
+      the groups roll: the first step of a rotation. A new pod gets the current file when it is created.
+    - So nothing syncs on a period. Within about a minute of a key change in tresor or the vault, the roll starts,
+      and every node started after it trusts the new key.
 - **The manifest.** Each entry's provenance is kept beside the sets on the volume:
   - name and platform;
   - source;
@@ -480,7 +494,9 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   - single flight: concurrent ensures of one key fetch once;
   - an unused set is removed.
 - **`internal/build`:**
-  - the node pod's goldens: the set's read-only subPath, the discovery ConfigMap, no credential in the environment;
+  - the node pod's goldens: the set's read-only subPath, the discovery ConfigMap mounted whole, the keys' hash
+    annotation, no credential in the environment;
+  - a changed `public_keys` rewrites the ConfigMap and the annotation, and so rolls the groups;
   - the operator's PVC mount;
   - the document's `extensions` and `catalog.extensions`.
 - **`internal/upgrade`:**
@@ -524,6 +540,12 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   needs a recent Kubernetes.
 - **One volume holding both the set and the discovery document** (asked by the owner, 2026-12-11): one mount fewer,
   but then whoever writes the store also writes the key that checks it (Security).
+- **The keys by discovery from an orchestrator endpoint** (weighed on 2026-12-11). duckdb reads an http or https prefix
+  only through httpfs, so httpfs would have to load first with duckdb's own signature. The owner rejected that: every
+  extension carries the platform's signature.
+- **Keeping duckdb's signature on core and community extensions:** simpler, but a signature is what the administrator
+  approved, and a core extension may carry an exploit too (the owner, 2026-12-11).
+- **Keys given inline (`USING PUBLIC KEYS`):** an imprinted key, not discovery. The owner keeps keys by discovery.
 
 ## Open
 
