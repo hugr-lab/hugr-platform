@@ -252,26 +252,31 @@ The owner, 2026-12-11: the key is kept through tresor, rotated in the vault, and
 holds no private key.
 - **Signing secrets in tresor**, `spec.extensions.signing`: a list of names, one in steady state (default
   `[hugr-extension-signing]`).
-  - **Their operation** is tresor's `sign`: the protocol's specs/060, section "Signing keys" (tresor PR #118, under
-    review, near-final), served by tresor-server spec 045. It is a general signing operation, which this platform uses
-    with keys for this one purpose.
+  - **Their operation** is tresor's `sign`: the protocol's specs/060, `#### sign` and `#### Signing keys` in
+    protocol.md (merged as tresor 7a3c263), served by tresor-server spec 045. It is a general signing operation, which
+    this platform uses with keys for this one purpose.
   - **Their type** is `hugr_extension_signing`.
   - **Each holds everything in one place**, so nothing links two secrets:
     - `algorithm`: `rsa-pkcs1v15-sha256`. The input is the 32-byte SHA-256 digest, and the value is the PKCS#1 v1.5
       signature, 256 bytes for RSA 2048, as duckdb verifies;
     - `sign`: `mint+sign://generate`. tresor generates the key wherever its configuration keeps keys (Vault Transit,
-      or its own sealed store), signs with it, and never serves it;
+      or its own sealed store), signs with it, and never serves it. The key cannot be exported where the store allows
+      that: in Transit, `exportable` and `allow_plaintext_backup` are false;
     - `public_keys`: computed by tresor on each read, never written. They are base64 DER SPKI, as duckdb's discovery
       document writes them, and the only keys tresor signs with.
       - The secret is dynamic, its `expires_at` about a minute ahead, and the orchestrator reads it again when that
         passes.
-      - A key store tresor cannot reach answers 503, never an empty list. The orchestrator then keeps the discovery
-        document it has, and signs nothing.
+      - An empty list is never served. A key store that refuses tresor answers `403 mint_refused`, one that cannot be
+        reached answers 503, and a secret with no key answers 500. In each case the orchestrator keeps the discovery
+        document it has, signs nothing, and says why in its status.
+      - From Transit, only the versions it still signs with are listed: none below its minimum versions.
 - **Signing.**
   - The orchestrator mints a secret with the file's digest, as duckdb computes it.
   - It always names the key in the context `key`: `sha256:<hex>` of its DER. A secret with a `rotation_period`
     requires it, and naming it always is how the orchestrator never signs with a key the nodes do not trust yet.
-  - The answer is the signature, `{value, cache_ttl}`.
+  - The answer is the signature, `{value, cache_ttl}`, made by exactly the key named.
+  - A key no longer listed answers `invalid_input`. The orchestrator reads `public_keys` again and signs with a key
+    every group trusts; if none is left, it signs nothing.
   - tresor verifies it against that key before answering. The orchestrator checks it again before writing.
   - Every signature is a call in tresor's audit.
 - **`use` goes to the signer's role alone**, `role:hugr-orchestrator`: no use-by-type rule gives it. The orchestrator
@@ -283,8 +288,8 @@ holds no private key.
     with the one before.
   - So a node never meets a signature it does not trust.
 - **Rotation with a vault** (Transit) is the vault's.
-  - The secret's optional `rotation_period` (for example `90d`) becomes Transit's `auto_rotate_period`, or the vault's
-    administrator rotates by hand.
+  - The secret's optional `rotation_period` (`[1-9][0-9]*[smhd]`, for example `90d`) becomes Transit's
+    `auto_rotate_period`, or the vault's administrator rotates by hand. A replace that removes it turns rotation off.
   - `public_keys` lists every live version, so a new one shows at once.
   - The orchestrator follows:
     1. it lists the new key in the discovery document, and the groups roll, since a node pins the keys at its start;
@@ -315,7 +320,8 @@ holds no private key.
   - With no `public_keys`, tresor generates the key. Under the seed's create-if-absent, a secret that exists already
     (412) makes no key, so a redeploy never adds one.
   - A replace that writes `public_keys` is refused (422): they are generated.
-  - tresor-server 0.11.0 ships seeding and `sign` together, after the protocol's PR #118.
+  - tresor-server 0.11.0 ships seeding and `sign` together. The protocol's part is merged; tresor-server's spec 045 is
+    under way.
 - **The platform's own tresor needs no vault** (the owner, 2026-12-11).
   - Without one, tresor-server generates and keeps the key in its own sealed store, as it keeps an unwrap key
     (`mint+unwrap://key/<name>`). The private half never exists outside tresor.
