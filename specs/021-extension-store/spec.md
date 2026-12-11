@@ -267,7 +267,16 @@ holds no private key.
 - **Made at deployment** like a source's secret: tresor-server's seeded secrets (its spec 044, PR #133), or by hand.
   `algorithm`, `public_keys` and the `mint+sign://` reference are plain parameters. The seed writes them as an
   administrator, the only one who may write a reference.
-  - The demo has no vault. It uses a tresor key record, made for the run.
+- **The platform's own tresor needs no vault** (the owner, 2026-12-11).
+  - Without one, tresor-server signs by itself with its own key record, as its `mint+unwrap://key/<name>` unwraps. The
+    record is never served, and it is sealed under tresor's KEK.
+  - A vault (Vault Transit, Azure Key Vault) is optional, and the stronger choice in production.
+  - Without a vault the key is as safe as tresor's KEK. On the stack with no cloud, that is a local key in a
+    Kubernetes Secret (tresor-server spec 007). The chart says so, and asks for `etcdEncryptionAtRest` as kista
+    does.
+  - The key record is generated inside tresor, so the private half is never outside it. Its public half is written
+    into `public_keys`. This is asked of tresor-server's spec 045.
+  - The demo runs this way: no vault, a key record made for the run.
 - **While tresor is down** nothing is signed, so nothing new enters the store. What the store holds keeps loading.
 
 ### Audit
