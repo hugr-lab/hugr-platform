@@ -6,6 +6,9 @@ import (
 	"regexp"
 	"testing"
 	"time"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 )
 
 func TestRender(t *testing.T) {
@@ -103,5 +106,28 @@ func TestRetry(t *testing.T) {
 	}
 	if one := (&Class{RetryContains: "conflict", Retries: 1}); !one.Retry(conflict, 0) || one.Retry(conflict, 1) {
 		t.Fatal("retries bounds the tries again")
+	}
+}
+
+func TestIngestRecord(t *testing.T) {
+	in := &Ingest{Table: "daily", Rows: 50, Columns: []Column{{Name: "day", Type: "date", From: 0, To: 30},
+		{Name: "vendor", Type: "int32", From: 1, To: 2}, {Name: "trips", Type: "int64", From: 1, To: 9},
+		{Name: "fares", Type: "float64", From: 10, To: 20}}}
+	record, err := in.Record(rand.New(rand.NewPCG(1, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer record.Release()
+	if record.NumRows() != 50 || record.NumCols() != 4 || record.Schema().Field(0).Type.ID() != arrow.DATE32 {
+		t.Fatalf("a record of 50 rows and 4 columns, the first a date: %s, %d rows", record.Schema(), record.NumRows())
+	}
+	vendors := record.Column(1).(*array.Int32)
+	for i := 0; i < vendors.Len(); i++ {
+		if v := vendors.Value(i); v < 1 || v > 2 {
+			t.Fatalf("vendor %d is out of [1, 2]", v)
+		}
+	}
+	if _, err := (&Ingest{Rows: 1, Columns: []Column{{Name: "x", Type: "text"}}}).Record(rand.New(rand.NewPCG(1, 2))); err == nil {
+		t.Fatal("an unknown column type is refused")
 	}
 }

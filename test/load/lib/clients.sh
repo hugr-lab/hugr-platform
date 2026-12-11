@@ -6,13 +6,76 @@ LOAD_NS=load
 LOAD_DURATION="${LOAD_DURATION:-5m}"
 LOAD_READERS="${LOAD_READERS:-8}" # virtual users per region (load-eu, load-us)
 LOAD_OTHERS="${LOAD_OTHERS:-2}"   # load-other: the other area's catalog, and its refusals
-LOAD_ETLS="${LOAD_ETLS:-2}"       # load-etl: the ETL account, on the group etl (from zero)
+LOAD_ETLS="${LOAD_ETLS:-0}"       # load-etl over Flight (MERGE, a DoPut by key) - off: the ETL is dbt (LOAD_DBT)
+LOAD_DBT="${LOAD_DBT:-2}"         # load-etl's dbt runners: duckdb + quack through the front, on the group etl (from zero)
+LOAD_BROWSERS="${LOAD_BROWSERS:-2}" # a metadata browser (load-eu's): listings as DBeaver makes them
+LOAD_JDBC="${LOAD_JDBC:-4}"         # acl-clients' JDBC driver (load-us), through the front
+LOAD_QUACK="${LOAD_QUACK:-4}"       # duckdb clients attaching quack through the front (load-eu): the nodes stay closed
+
+# the JDBC and quack clients' classes: name|weight|rows_min|rows_max|sql (-1: no bound)
+jdbc_classes() {
+	cat <<'TXT'
+jdbc_point|4|0|1|SELECT * FROM orders WHERE order_id = {rand:10248:11077}
+jdbc_sales_agg|3|1|-1|SELECT ship_country, count(*) FROM orders GROUP BY 1
+jdbc_taxi_vendor|2|1|1|SELECT VendorID, count(*) FROM taxi.trips GROUP BY 1
+jdbc_weather_day|2|1|25|SELECT station_id, avg(temperature) FROM weather.observations WHERE observed_at::DATE = DATE '2024-01-01' + {rand:0:90} GROUP BY 1
+jdbc_payments|1|2|2|SELECT nature, sum(amount) FROM files.payments WHERE month = {rand:1:12} GROUP BY 1
+TXT
+}
+quack_classes() {
+	# through quack the principal's main catalog is remote.main, another catalog remote.<catalog>.main
+	cat <<'TXT'
+quack_point|4|0|1|SELECT * FROM remote.main.orders WHERE order_id = {rand:10248:11077}
+quack_sales_agg|3|1|-1|SELECT ship_country, count(*) FROM remote.main.orders GROUP BY 1
+quack_taxi_zones|2|1|-1|SELECT z.Borough, count(*) FROM remote.taxi.main.trips t JOIN remote.taxi.main.zones z ON t.PULocationID = z.LocationID GROUP BY 1
+quack_weather_day|2|1|25|SELECT station_id, avg(temperature) FROM remote.weather.main.observations WHERE observed_at::DATE = DATE '2024-01-01' + {rand:0:90} GROUP BY 1
+quack_payments|1|2|2|SELECT nature, sum(amount) FROM remote.files.main.payments WHERE month = {rand:1:12} GROUP BY 1
+TXT
+}
+
+# client_job <name> <image> <users> <principal> <door>: a JDBC or quack worker as a Job of the namespace load
+client_job() {
+	k -n "$LOAD_NS" delete job "$1" --ignore-not-found --wait >/dev/null
+	k apply -f - >/dev/null <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata: {name: $1, namespace: $LOAD_NS}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: $1
+          image: $(img "$2")
+          imagePullPolicy: $PULL
+          env:
+            - {name: LOAD_DOOR, value: "$5"}
+            - {name: LOAD_CA, value: /load/ca.crt}
+            - {name: LOAD_TOKEN_URL, value: "https://keycloak.idp.svc:8443/realms/hugr/protocol/openid-connect/token"}
+            - {name: LOAD_CLIENT, value: "demo-$4"}
+            - {name: LOAD_SECRET_FILE, value: "/principals/principal-$4"}
+            - {name: LOAD_USERS, value: "$3"}
+            - {name: LOAD_SECONDS, value: "$LOAD_SECONDS"}
+            - {name: LOAD_CLASSES, value: "/load/$1-classes.txt"}
+            - {name: LOAD_PROBE, value: "${LOAD_PROBE:-0}"}
+          resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 2Gi}}
+          volumeMounts:
+            - {name: load, mountPath: /load, readOnly: true}
+            - {name: principals, mountPath: /principals, readOnly: true}
+      volumes:
+        - {name: load, configMap: {name: load}}
+        - {name: principals, secret: {secretName: principals}}
+YAML
+}
+job_done() { [ -n "$(k -n "$LOAD_NS" get job "$1" -o jsonpath='{.status.completionTime}{.status.failed}' 2>/dev/null)" ]; }
 
 # the classes: each one SQL (with {rand:a:b} / {pick:x|y}), a weight, and what its answer must be
 workload_json() {
-	python3 - "$LOAD_READERS" "$LOAD_OTHERS" "$LOAD_ETLS" "${LOAD_MSSQL:-1}" <<'PY'
+	python3 - "$LOAD_READERS" "$LOAD_OTHERS" "$LOAD_ETLS" "${LOAD_MSSQL:-1}" "$LOAD_BROWSERS" <<'PY'
 import json, sys
 readers, others, etls, mssql = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "1"
+browsers = int(sys.argv[5])
 c = {
     # sales (northwind, PostgreSQL): a point read, an aggregate, a join; the slice is the region's countries
     "sales_point": {"sql": "SELECT * FROM orders WHERE order_id = {rand:10248:11077}", "weight": 6, "rows_max": 1},
@@ -58,6 +121,18 @@ c = {
                   # two ETL users write one DuckLake table: a commit that loses to another is tried again, as a job does
                   "retry_contains": "Transaction conflict"},
     "etl_read": {"sql": "SELECT count(*) FROM daily", "weight": 2, "rows_min": 1, "rows_max": 1},
+    # load-etl: a stream merged by the daily summary's key (Flight's DoPut, acl.mode merge) - the answer is the rows it
+    # affected; a key twice in one stream takes its last row
+    "etl_ingest": {"kind": "ingest", "weight": 2, "rows_min": 1, "retry_contains": "Transaction conflict",
+                   "ingest": {"table": "daily", "rows": 500, "options": {"acl.mode": "merge"},
+                              "columns": [{"name": "day", "type": "date", "from": 0, "to": 58},
+                                          {"name": "vendor", "type": "int32", "from": 1, "to": 2},
+                                          {"name": "trips", "type": "int64", "from": 1, "to": 50000},
+                                          {"name": "fares", "type": "float64", "from": 1000, "to": 900000}]}},
+    # a metadata browser: the tables with their schemas (GetTables), every column of the catalogs it may read
+    "meta_tables": {"kind": "get_tables", "weight": 1, "rows_min": 1},
+    "meta_columns": {"sql": "SELECT table_catalog, table_schema, table_name, column_name, data_type "
+                            "FROM information_schema.columns", "weight": 1, "rows_min": 1},
 }
 reader = ["sales_point", "sales_agg", "sales_join", "sales_masked", "taxi_zones", "taxi_vendor", "taxi_limit",
           "taxi_cancel", "weather_day", "payments_month", "rates", "cross_source", "refused_etl_table"]
@@ -79,7 +154,9 @@ principals = [
     {"name": "load-other", "client": "demo-load-other", "secret_file": secret("load-other"), "users": others,
      "session": "cookie", "classes": other, "think_ms": 500},
     {"name": "load-etl", "client": "demo-load-etl", "secret_file": secret("load-etl"), "users": etls,
-     "session": "cookie", "classes": ["etl_merge", "etl_read"], "think_ms": 1000},
+     "session": "cookie", "classes": ["etl_merge", "etl_ingest", "etl_read"], "think_ms": 1000},
+    {"name": "load-eu-browser", "client": "demo-load-eu", "secret_file": secret("load-eu"), "users": browsers,
+     "session": "cookie", "classes": ["meta_tables", "meta_columns"], "think_ms": 3000},
 ]
 print(json.dumps({"principals": [p for p in principals if p["users"] > 0], "classes": c}, indent=1))
 PY
@@ -98,8 +175,12 @@ wait_rest() {
 }
 
 run_load() {
-	step "the load: $((LOAD_READERS * 2)) readers, $LOAD_OTHERS others, $LOAD_ETLS ETL users for $LOAD_DURATION, through the front"
+	step "the load for $LOAD_DURATION through the front: Flight $((LOAD_READERS * 2)) readers, $LOAD_OTHERS others, $LOAD_BROWSERS metadata browsers, $LOAD_ETLS ETL users; JDBC $LOAD_JDBC; quack $LOAD_QUACK; dbt $LOAD_DBT"
 	provider_build load-gen "$LOAD/gen"
+	[ "$LOAD_JDBC" = 0 ] || provider_build load-jdbc "$LOAD/jdbc"
+	[ "$LOAD_QUACK" = 0 ] || provider_build load-quack "$LOAD/quack"
+	[ "$LOAD_DBT" = 0 ] || provider_build load-dbt "$LOAD/dbt"
+	LOAD_SECONDS="$(python3 -c "import re,sys; v=sys.argv[1]; print(int(re.match(r'\d+',v).group())*{'s':1,'m':60,'h':3600}[v[-1]])" "$LOAD_DURATION")"
 	namespace "$LOAD_NS"
 	local p args=()
 	for p in load-eu load-us load-etl load-other; do args+=(--from-file="principal-$p=$WORK/secrets/principal-$p"); done
@@ -107,12 +188,21 @@ run_load() {
 	k -n "$LOAD_NS" create secret generic principals "${args[@]}" >/dev/null || fail "the principals' Secret"
 	k -n "$LOAD_NS" delete configmap load --ignore-not-found >/dev/null
 	workload_json >"$WORK/workload.json"
+	jdbc_classes >"$WORK/jdbc-classes.txt"
+	quack_classes >"$WORK/quack-classes.txt"
 	k -n "$LOAD_NS" create configmap load --from-file=workload.json="$WORK/workload.json" \
-		--from-file=ca.crt="$WORK/ca.crt" >/dev/null || fail "the workload's ConfigMap"
-	k -n "$LOAD_NS" delete job gen --ignore-not-found --wait >/dev/null
+		--from-file=ca.crt="$WORK/ca.crt" --from-file=jdbc-classes.txt="$WORK/jdbc-classes.txt" \
+		--from-file=quack-classes.txt="$WORK/quack-classes.txt" >/dev/null || fail "the workload's ConfigMap"
+	k -n "$LOAD_NS" delete job gen jdbc quack dbt --ignore-not-found --wait >/dev/null
 	# the groups at rest first: etl at zero (its idle after its last session), users at one
 	eventually 900 "the groups at rest before the load (etl 0, users 1)" at_rest
 	local began=$SECONDS
+	# the JDBC and quack clients start with the generator, through the front like it: a node takes no client directly
+	# (its NetworkPolicy opens its doors to the front and the operator only)
+	[ "$LOAD_JDBC" = 0 ] || client_job jdbc load-jdbc "$LOAD_JDBC" load-us "hugr-front.hugr.svc:32010"
+	[ "$LOAD_QUACK" = 0 ] || client_job quack load-quack "$LOAD_QUACK" load-eu "hugr-front.hugr.svc:9494"
+	# the ETL: dbt runners of load-etl, whose quack ATTACH through the front starts etl from zero
+	[ "$LOAD_DBT" = 0 ] || client_job dbt load-dbt "$LOAD_DBT" load-etl "hugr-front.hugr.svc:9494"
 	k apply -f - >/dev/null <<YAML
 apiVersion: batch/v1
 kind: Job
@@ -158,17 +248,25 @@ YAML
 		}
 		sleep 10
 	done
+	local c
+	for c in jdbc quack dbt; do
+		[ -z "$(k -n "$LOAD_NS" get job "$c" -o name 2>/dev/null)" ] || eventually 900 "the $c clients end" job_done "$c"
+	done
 	kill "$watcher" 2>/dev/null || true
 	local ended=$SECONDS
 	k -n "$LOAD_NS" logs job/gen >"$WORK/load/gen-$stamp.log" 2>&1 || true
+	for c in jdbc quack dbt; do
+		[ -z "$(k -n "$LOAD_NS" get job "$c" -o name 2>/dev/null)" ] || k -n "$LOAD_NS" logs "job/$c" >"$WORK/load/$c-$stamp.log" 2>&1 || true
+	done
 	# after it: users back to one node, etl back to zero - each through its drain
 	local rested="never (within 900 s)"
 	! wait_rest 900 || rested="$((SECONDS - ended)) s"
 	sed '1,/^---$/d' "$WORK/load/gen-$stamp.log" >"$WORK/load/report-$stamp.json"
 	python3 - "$WORK/load/groups-$stamp.log" "$began" "$WORK/load/gen-$stamp.log" "$rested" "$LOAD_DURATION" \
+		"$WORK/load/jdbc-$stamp.log" "$WORK/load/quack-$stamp.log" "$WORK/load/dbt-$stamp.log" \
 		>"$WORK/load/report-$stamp.md" <<'PY'
-import re, sys
-groups, began, gen, rested, duration = sys.argv[1:6]
+import os, re, sys
+groups, began, gen, rested, duration, jdbc, quack, dbt = sys.argv[1:9]
 lines = [l.split() for l in open(groups) if l.strip()]
 def first(name, test):
     for i, l in enumerate(lines):
@@ -181,6 +279,10 @@ users_max = max((int(dict(x.split("=") for x in l[1:])["users"]) for l in lines)
 table = open(gen).read().split("\n---\n")[0]
 print(f"# Load run ({duration})\n")
 print("```\n" + table.strip() + "\n```\n")
+for name, log in (("JDBC (acl-clients' driver, through the front)", jdbc), ("quack (through the front)", quack),
+                  ("ETL: dbt on duckdb, quack through the front", dbt)):
+    if os.path.exists(log):
+        print(f"{name}:\n\n```\n" + open(log).read().strip() + "\n```\n")
 print(f"- etl: from zero to a ready node within ~{etl_s} s of the load's start (sampled every 15 s, first at {etl_up})"
       if etl_up else "- etl: never started")
 print(f"- users: up to {users_max} node(s) under the load")
@@ -188,7 +290,10 @@ print(f"- back at rest (users 1, etl 0) {rested} after the load")
 PY
 	redact <"$WORK/load/report-$stamp.md"
 	echo "  the report: $WORK/load/report-$stamp.md (and .json); the groups every 15 s: $WORK/load/groups-$stamp.log"
-	[ -z "$(k -n "$LOAD_NS" get job gen -o jsonpath='{.status.failed}')" ] || fail "the load: statements answered wrong or failed"
+	for c in gen jdbc quack dbt; do
+		[ -z "$(k -n "$LOAD_NS" get job "$c" -o jsonpath='{.status.failed}' 2>/dev/null)" ] ||
+			fail "the load: $c's statements answered wrong or failed"
+	done
 	[ "$rested" != "never (within 900 s)" ] || fail "the groups did not come back to rest (users 1, etl 0) after the load"
 	ok "the load: every statement answered as its class expects"
 }

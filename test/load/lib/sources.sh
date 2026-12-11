@@ -337,7 +337,7 @@ spec:
           args:
             - |
               export AWS_ACCESS_KEY_ID="\$(cat /credentials/s3-key)" AWS_SECRET_ACCESS_KEY="\$(cat /credentials/s3-secret)"
-              for b in ducklake warehouse files; do
+              for b in ducklake warehouse files landing; do
                 aws --region us-east-1 --endpoint-url http://s3.$SOURCES_NS.svc:9000 s3 mb s3://\$b ||
                   aws --region us-east-1 --endpoint-url http://s3.$SOURCES_NS.svc:9000 s3 ls s3://\$b || exit 1
               done
@@ -410,6 +410,7 @@ SELECT 'payments: ' || count(*) FROM read_parquet('s3://files/payments/*/*.parqu
 SQL
 	} >"$sql"
 	load_job load-payments "$sql"
+	load_landing
 
 	if [ "${LOAD_MSSQL:-1}" = 1 ]; then
 		# Adventure Works, as the example loads it: its scripts in order, in the container's own sqlcmd
@@ -428,4 +429,37 @@ SQL
 	fi
 	ok "the sources hold their data: $(grep -h -o 'taxi trips: [0-9]*\|weather observations: [0-9]*\|payments: [0-9]*' \
 		"$WORK"/load-taxi.log "$WORK"/load-weather.log "$WORK"/load-payments.log | tr '\n' ';')"
+}
+
+# etl_store: the ETL's own OLTP store beside the sources - the database etl of the sources' PostgreSQL, its schema
+# staging owned by etl_writer (its password the run's, load-pg-etl) - made or kept as it is
+etl_store() {
+	local pod
+	pod="$(k -n "$SOURCES_NS" get pod -l app=pg -o jsonpath='{.items[0].metadata.name}')"
+	k -n "$SOURCES_NS" exec -i "$pod" -- psql -q -v ON_ERROR_STOP=1 -U postgres >/dev/null <<SQL || fail "the ETL's database"
+SELECT 'CREATE DATABASE etl' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'etl')\gexec
+SELECT 'CREATE ROLE etl_writer LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'etl_writer')\gexec
+ALTER ROLE etl_writer PASSWORD '$(secret_value load-pg-etl)';
+ALTER DATABASE etl OWNER TO etl_writer;
+\c etl
+CREATE SCHEMA IF NOT EXISTS staging AUTHORIZATION etl_writer;
+SQL
+}
+
+# load_landing: files dropped into s3://landing/ as an upstream system leaves them - a day's payments each - which the
+# ETL reads in its user's own context (the nodes hold no secret of the bucket)
+load_landing() {
+	local sql="$WORK/load-landing.sql"
+	{
+		echo "INSTALL httpfs; LOAD httpfs;"
+		s3_secret_sql load_s3
+		cat <<SQL
+COPY (SELECT i AS payment_id, (i % 5000) + 1 AS physician_id, DATE '2024-03-01' + CAST(i % 30 AS INTEGER) AS paid_on,
+             round(random() * 10000, 2) AS amount, ['food', 'travel', 'consulting', 'education'][(i % 4) + 1] AS nature
+      FROM range(300000) t(i))
+    TO 's3://landing/payments' (FORMAT parquet, PARTITION_BY (paid_on), OVERWRITE_OR_IGNORE);
+SELECT 'landing files: ' || count(*) FROM glob('s3://landing/payments/*/*.parquet');
+SQL
+	} >"$sql"
+	load_job load-landing "$sql"
 }

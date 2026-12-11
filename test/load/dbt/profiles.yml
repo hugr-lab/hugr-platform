@@ -1,0 +1,11 @@
+load:
+  target: platform
+  outputs:
+    platform:
+      type: duckdb
+      path: "{{ env_var('LOAD_DB') }}"
+      threads: 2
+      # the platform attached and CONNECTed by the plugin: the models run on the node, in its names
+      module_paths: ["."]
+      plugins:
+        - module: quack_connect
