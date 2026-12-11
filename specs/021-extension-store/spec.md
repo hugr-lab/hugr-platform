@@ -120,12 +120,35 @@ network):
 - **At deployment** (the chart's values): a source names its tresor secret (`auth.secret`).
   - **The role.** With its own tresor, the umbrella writes the cluster issuer's `role_rules` entry for the operator's
     ServiceAccount. With an external tresor, its administrator adds that rule.
-  - **Seeding the secret is tresor-server's** (the owner, 2026-12-11: its deployment recipes). Secrets seeded at its
-    deployment, each with its `use` grants to roles, are asked of tresor-server's session. Its design is theirs.
-    - The umbrella passes its values to tresor-server's chart.
-    - It is general, not only for sources: a data source's credentials for the nodes would be seeded the same way.
-    - tresor-server's facts for it: `PUT /v1/secrets/{name}` with `If-None-Match: *` creates only an absent secret
-      (412 otherwise), and a grant with a fixed id can be re-applied.
+  - **Seeding the secret is tresor-server's**: its spec 044, seeded secrets, accepted 2026-12-11 and not released
+    yet.
+    - Its chart's hook Job (post-install and post-upgrade) runs `tresor-server seed` as an administrator, logged in
+      with its own ServiceAccount's projected token through the cluster issuer.
+    - The umbrella fills tresor-server's `seed` values:
+
+      ```yaml
+      tresor-server:
+        seed:
+          enabled: true
+          deleteHandoffs: true          # the hand-off Secret goes once the secret is in tresor
+          secrets:
+            - name: repo-kista
+              type: http
+              scope: ["https://kista.example/channels/prod/"]   # the source's URL
+              handoff: repo-kista-handoff   # in tresor-server's namespace; each key a parameter, all redacted
+              json: [extra_http_headers]    # a key whose value is a JSON map
+              grants: ["role:hugr-extension-sources"]
+      ```
+
+    - The behaviour is 044's:
+      - a secret is created only when absent and never overwritten, so rotation happens in tresor;
+      - the `seed:` grants are re-applied every deploy, and one dropped from the values is removed;
+      - a missing hand-off is skipped without failing the deploy;
+      - no value is logged.
+    - It needs the cluster issuer enabled in tresor-server, which the umbrella's own tresor already has for hugr-init.
+    - It is general, not only for sources: a data source's credentials for the nodes are seeded the same way, granted
+      to the nodes' role.
+    - The values' names may still shift while 044 is implemented. The umbrella follows its release.
   - **Without seeding.** tresor-server's `material.k8s.allow` lets a parameter be `ref+k8s://<ns>/<name>/<key>`,
     resolved at use, so an installer who keeps the credential in a Kubernetes Secret writes only the reference.
   - Otherwise, with an external tresor or before seeding lands, the secret is made and granted by hand or in the
@@ -313,6 +336,8 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
 - Code after this spec, hugr-node's and spec 022 (the orchestrator's audit) are accepted. 022's exporter lands first or
   with this one.
 - It lands with the hugr-node release that carries the node side.
+- The umbrella's seeded secrets follow tresor-server's release with spec 044. Until then a protected source's secret
+  is made by hand or in the console, which is enough to land.
 - No compatibility switch for v0.4.4: no backward compatibility before the release.
 
 ## Security
@@ -330,7 +355,8 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
     secrets and nothing else. Rotating them is editing the secret.
   - Never stored anywhere else: not in the resource, the bootstrap document, a node, the store, its manifest, the
     console's server or answers, a log or an event.
-  - How an installer hands a seeded secret to tresor-server at deployment is that recipe's design.
+  - A seeded secret's hand-off Secret (tresor-server spec 044) lives in tresor-server's namespace only until its seed
+    Job has written it. The umbrella sets `deleteHandoffs`.
   - Fetches are https only, against the platform's CA.
 - **Who may fill the store.**
   - The operator writes the store. A node can only ask, and only for a trusted source. The `cluster` scope gates
@@ -382,7 +408,7 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   - a person without the right to grant is shown the principal.
 - **The umbrella's render test:**
   - the `role_rules` entry names the operator's ServiceAccount exactly, with the role `hugr-extension-sources`;
-  - the seeded secrets pass to tresor-server's chart.
+  - the seeded secrets pass to tresor-server's `seed` values (its spec 044), granted to the role.
 - **The demo:** a protected source (kista's channel behind a bearer token, if kista can require one) is fetched
   through its tresor secret granted to the role; without the grant, its status says so.
 - **The demo** on kind (CI) and minikube:
