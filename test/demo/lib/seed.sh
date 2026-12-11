@@ -10,6 +10,8 @@
 # the system roots, the internal CA, tresor's and kista's, the database's). Its log is left in $WORK/<name>.log
 tresor_job() {
 	local name="$1" sql="$2" scope="" ns="${TJ_NS:-hugr}"
+	# the Job's file is written from the input: the same file would be read while it grows, without end
+	[ "$sql" != "$WORK/$name.sql" ] || fail "tresor_job $name: the input must not be $WORK/$name.sql"
 	[ -z "$TRESOR_SCOPE" ] || scope=", OAUTH_SCOPE '$TRESOR_SCOPE'"
 	{
 		cat <<SQL
@@ -75,11 +77,9 @@ seed() {
 	telemetry="$(telemetry_profile)" || fail "the telemetry's profile items"
 	# every node's identity is the one tresor principal: the source's secret goes to it
 	cat >"$WORK/seed.sql" <<SQL
--- postgres_scanner first, from the repository: a postgres secret's type is its
-SET GLOBAL allow_extension_repositories = 'allowed';
-CREATE OR REPLACE EXTENSION REPOSITORY hugr WITH PREFIX '$KISTA_PREFIX';
-INSTALL postgres_scanner FROM hugr;
-LOAD postgres_scanner FROM hugr;
+-- postgres_scanner first, from duckdb's core (hugr-node spec 054): a postgres secret's type is its
+INSTALL postgres_scanner FROM core;
+LOAD postgres_scanner FROM core;
 CREATE OR REPLACE PERSISTENT SECRET sales IN owner (TYPE postgres, HOST 'pg.db.svc', PORT '5432', DATABASE 'sales',
     USER 'sales_reader', PASSWORD '$sales');
 CALL owner.grant_secret('sales', '$NODES_PRINCIPAL', ['use']);

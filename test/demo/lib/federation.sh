@@ -114,10 +114,8 @@ install_platform_b() {
 seed_b() {
 	step "B's data and its consumer: the source sales_b, the catalog shared, platform_a for A's nodes - one Job"
 	cat >"$WORK/seed-b.sql" <<SQL
-SET GLOBAL allow_extension_repositories = 'allowed';
-CREATE OR REPLACE EXTENSION REPOSITORY hugr WITH PREFIX '$KISTA_PREFIX';
-INSTALL postgres_scanner FROM hugr;
-LOAD postgres_scanner FROM hugr;
+INSTALL postgres_scanner FROM core;
+LOAD postgres_scanner FROM core;
 CREATE OR REPLACE PERSISTENT SECRET sales_b IN owner (TYPE postgres, HOST 'pg.db.svc', PORT '5432', DATABASE 'sales_b',
     USER 'sales_reader', PASSWORD '$(secret_value pg-sales)');
 CALL owner.grant_secret('sales_b', '$B_PRINCIPAL', ['use']);
