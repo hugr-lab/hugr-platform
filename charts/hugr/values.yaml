@@ -23,8 +23,9 @@ global:
 
   # An external tresor-server: its host:port (the platform's spec.tresor.host; https). It must trust the cluster's
   # ServiceAccount issuer for hugr-init and list hugr-init among its administrators (hugr-init writes the catalog's
-  # secret there): subject:<clusterIssuer.url>|system:serviceaccount:<this release's namespace>:hugr-init. For native
-  # users (spec 017) it is 0.10.0 or later and lists the nodes as the administrators of the type acl_user:
+  # secret there): subject:<clusterIssuer.url>|system:serviceaccount:<this release's namespace>:hugr-init. It is
+  # 0.10.1 or later: under a node's delegation (spec 019) it passes on only the user's own rights. For native users
+  # (spec 017) it lists the nodes as the administrators of the type acl_user:
   # {principal: <global.idp.nodesPrincipal>, issuer: <global.idp.issuer>, types: [acl_user]}
   tresor:
     host: "" # or install.tresor

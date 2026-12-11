@@ -126,8 +126,10 @@ A minted token's `azp` is that client's, so the policy needs a client for it: `s
 
 A node acts for its sessions at tresor (spec 019): when a session opens, the node exchanges the session's token at the
 IdP, with its group's client there, for a token meant for tresor, and tresor grants it the delegation. With that grant
-a session reads the user's own secrets (duckdb-acl spec 207: `acl_user_call`, a function granted `AS USER`). On
-Keycloak (standard token exchange):
+a session reads the user's own secrets (duckdb-acl spec 207: `acl_user_call`, a function granted `AS USER`). That needs
+tresor-server 0.10.1 or later (its spec 043): under the grant a session uses only what its user may, never what the
+nodes may, as 0.10.0 still allowed. So grant such a secret to the user or their roles, not to the nodes, and keep the
+person's roles in the exchanged token. On Keycloak (standard token exchange):
 
 - each group's client has the switch on (`standard.token.exchange.enabled`);
 - the people's tokens name every group's client in their audience: an audience mapper per group's client on the
@@ -186,8 +188,9 @@ by its own recipe and possibly shared by several platforms, so **the chart takes
 
 - `global.tresor.host` - tresor-server's `host:port`. It must trust the cluster's ServiceAccount issuer for `hugr-init`
   and list it among its administrators (`subject:<clusterIssuer.url>|system:serviceaccount:<namespace>:hugr-init`):
-  `hugr-init` writes the catalog's secret there. For native users it is 0.10.0 or later and lists the nodes as the
-  administrators of the type `acl_user` (above), with `global.idp.nodesPrincipal` set;
+  `hugr-init` writes the catalog's secret there. It is 0.10.1 or later, which passes on only a user's own rights
+  under a node's delegation (above). For native users it lists the nodes as the administrators of the type
+  `acl_user` (above), with `global.idp.nodesPrincipal` set;
 - `global.repository.prefix` - the https prefix of the channel serving the node's DuckDB (`global.duckdbVersion`);
 - `global.database.host` - a PostgreSQL 18 or later. `hugr-init` makes the catalog's database and login there with the
   administrator's Secret (`hugr-init-db-admin` in the release's namespace, made once by the installer, deleted after

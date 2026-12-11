@@ -4,9 +4,9 @@ dependencies:
   version: 0.1.0
 - name: tresor-server
   repository: oci://ghcr.io/hugr-lab/charts
-  version: 0.10.0
+  version: 0.10.1
 - name: kista
   repository: oci://ghcr.io/hugr-lab/charts
   version: 0.1.4
-digest: sha256:d9419f92894e5722933e899530da08bf1bc24f363e68ac3299af0c8331b7ed0b
-generated: "2026-12-10T10:52:45.780669+01:00"
+digest: sha256:0c8459c553e7e02a7e5efdd9b961316ceed761e5343670aeda07525fccb76a0e
+generated: "2026-12-10T23:30:28.659968+01:00"
