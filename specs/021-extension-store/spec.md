@@ -100,7 +100,9 @@ network):
     destination's in spec 022.
   - Each protected source's secret grants that role `use`, and nothing else does. It is no use-by-type rule on
     `http`, which would give the orchestrator every `http` secret.
-  - It reads a secret's material (`GET /v1/secrets/{name}`) for a fetch and keeps it in memory only.
+  - It reads a secret's material (`GET /v1/secrets/{name}`) for a fetch and keeps it in memory only. In tresor's
+    protocol, `bearer_token` is text, and `extra_http_headers` is the typed form `{type: "MAP(VARCHAR, VARCHAR)",
+    value}`.
   - A source whose secret the operator may not use says so in its status, and nothing is fetched from it.
   - Rotating the credentials is editing the secret in tresor; the next fetch reads the new value.
   - tresor is up before any node, since hugr-init needs it. While tresor is down nothing new is fetched, and what the
@@ -138,7 +140,8 @@ network):
               type: http
               scope: ["https://kista.example/channels/prod/"]   # the source's URL
               handoff: repo-kista-handoff   # in tresor-server's namespace; each key a parameter, all redacted
-              json: [extra_http_headers]    # a key whose value is a JSON map
+              types: {extra_http_headers: "MAP(VARCHAR, VARCHAR)"}   # the hand-off's key holds the JSON map;
+                                            # a key not listed (bearer_token) is text
               grants: ["role:hugr-orchestrator"]
       ```
 
