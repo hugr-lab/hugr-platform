@@ -257,8 +257,9 @@ holds no private key.
     this platform uses with keys for this one purpose.
   - **Their type** is `hugr_extension_signing`.
   - **Each holds everything in one place**, so nothing links two secrets:
-    - `algorithm`: `rsa-pkcs1v15-sha256`. The input is the 32-byte SHA-256 digest, and the value is the PKCS#1 v1.5
-      signature, 256 bytes for RSA 2048, as duckdb verifies;
+    - `algorithm`: `rsa-2048-pkcs1v15-sha256` (tresor's registry, specs/060 as amended by #119). The input is the
+      32-byte SHA-256 digest, and the value is the PKCS#1 v1.5 signature, 256 bytes, as duckdb verifies. Every key in
+      `public_keys` is RSA 2048;
     - `sign`: `mint+sign://generate`. tresor generates the key wherever its configuration keeps keys (Vault Transit,
       or its own sealed store), signs with it, and never serves it. The key cannot be exported where the store allows
       that: in Transit, `exportable` and `allow_plaintext_backup` are false;
@@ -313,7 +314,8 @@ holds no private key.
   ```yaml
   - name: hugr-extension-signing
     type: hugr_extension_signing
-    params: {algorithm: rsa-pkcs1v15-sha256, sign: "mint+sign://generate"}   # with a vault, optionally rotation_period
+    # with a vault, optionally rotation_period too
+    params: {algorithm: rsa-2048-pkcs1v15-sha256, sign: "mint+sign://generate"}
     grants: ["role:hugr-orchestrator"]
   ```
 
