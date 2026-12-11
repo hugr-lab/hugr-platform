@@ -370,6 +370,14 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
     signed. A source's own curation, a kista channel, bounds that.
 - **The volume.** Someone who writes the volume without the key changes nothing a node loads: the signature fails.
   The key is the secret, and it rotates.
+- **The trust anchor is not on the volume.** The discovery document with the public key is a ConfigMap, apart from
+  the store's volume.
+  - On one volume, whoever can write the store could replace the key together with files signed by a key of their
+    own, and every node would load them.
+  - The volume is shared storage (NFS and the like), reachable by its storage administrators and by any pod that
+    mounts the claim. The ConfigMap and the private key's Secret are behind Kubernetes RBAC, written by the operator
+    alone.
+  - So writing the store forges nothing.
 - **Audited.** Every audit record above says who asked:
   - every fetch and its outcome, a refused signature included;
   - every change of a source;
@@ -440,6 +448,8 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   the `.info`, but it needs a Job per architecture. The Go writer is held to duckdb's own bytes instead.
 - **An image volume per change:** shared per Kubernetes node without a copy, but each change is an image build, and it
   needs a recent Kubernetes.
+- **One volume holding both the set and the discovery document** (asked by the owner, 2026-12-11): one mount fewer,
+  but then whoever writes the store also writes the key that checks it (Security).
 
 ## Open
 
