@@ -124,8 +124,8 @@ network):
 - **At deployment** (the chart's values): a source names its tresor secret (`auth.secret`).
   - **The role.** With its own tresor, the umbrella writes the cluster issuer's `role_rules` entry for the operator's
     ServiceAccount. With an external tresor, its administrator adds that rule.
-  - **Seeding the secret is tresor-server's**: its spec 044, seeded secrets, merged as ded40aa on 2026-12-11 and not
-    released yet.
+  - **Seeding the secret is tresor-server's**: its spec 044, seeded secrets, released in tresor-server v0.11.0 (chart
+    0.11.0) on 2026-12-11.
     - Its chart's hook Job (post-install and post-upgrade) runs `tresor-server seed` as an administrator, logged in
       with its own ServiceAccount's projected token through the cluster issuer.
     - The umbrella fills tresor-server's `seed` values:
@@ -134,6 +134,7 @@ network):
       tresor-server:
         seed:
           enabled: true
+          issuer: https://kubernetes.default.svc.cluster.local   # global.clusterIssuer.url, as config.issuers has it
           deleteHandoffs: true          # the hand-off Secret goes once the secret is in tresor
           secrets:
             - name: repo-kista
@@ -151,13 +152,13 @@ network):
       - a missing hand-off is skipped without failing the deploy;
       - no value is logged.
     - It needs the cluster issuer enabled in tresor-server, which the umbrella's own tresor already has for hugr-init.
+      `seed.issuer` names it exactly as tresor's `config.issuers` lists it.
     - It is general, not only for sources: a data source's credentials for the nodes are seeded the same way, granted
       to the nodes' role.
-    - The values' names may still shift while 044 is implemented. The umbrella follows its release.
   - **Without seeding.** tresor-server's `material.k8s.allow` lets a parameter be `ref+k8s://<ns>/<name>/<key>`,
     resolved at use, so an installer who keeps the credential in a Kubernetes Secret writes only the reference.
-  - Otherwise, with an external tresor or before seeding lands, the secret is made and granted by hand or in the
-    console.
+  - Otherwise, with an external tresor that seeds nothing for the platform, the secret is made and granted by hand or
+    in the console.
   - Until the secret exists and is granted, a source naming it says so in its status and nothing is fetched from it.
 - **Which extensions a source may serve** is the source's business. A kista channel serves exactly what its curators
   admitted. The platform adds no allow-list of its own.
@@ -253,16 +254,19 @@ holds no private key.
 - **Signing secrets in tresor**, `spec.extensions.signing`: a list of names, one in steady state (default
   `[hugr-extension-signing]`).
   - **Their operation** is tresor's `sign`: the protocol's specs/060, `#### sign` and `#### Signing keys` in
-    protocol.md (merged as tresor 7a3c263), served by tresor-server spec 045. It is a general signing operation, which
-    this platform uses with keys for this one purpose.
+    protocol.md (merged as tresor 7a3c263), served by tresor-server spec 045, released in v0.11.0. It is a general
+    signing operation, which this platform uses with keys for this one purpose.
   - **Their type** is `hugr_extension_signing`.
   - **Each holds everything in one place**, so nothing links two secrets:
     - `algorithm`: `rsa-2048-pkcs1v15-sha256` (tresor's registry, specs/060 as amended by #119). The input is the
       32-byte SHA-256 digest, and the value is the PKCS#1 v1.5 signature, 256 bytes, as duckdb verifies. Every key in
       `public_keys` is RSA 2048;
-    - `sign`: `mint+sign://generate`. tresor generates the key wherever its configuration keeps keys (Vault Transit,
-      or its own sealed store), signs with it, and never serves it. The key cannot be exported where the store allows
-      that: in Transit, `exportable` and `allow_plaintext_backup` are false;
+    - `sign`: `mint+sign://generate`. tresor generates the key where its `sign.keys` setting says, signs with it,
+      and never serves it:
+      - `sealed`, the default: in the secret's own row, sealed under tresor's KEK, one key per secret;
+      - `transit`: in Vault or OpenBao Transit, as `<prefix><random>` (`sign.transit`, prefix `tresor-sign-`), with
+        `exportable` and `allow_plaintext_backup` false. The service's Vault policy grants that prefix only:
+        `transit/keys/tresor-sign-*`, its `/config`, and `transit/sign/tresor-sign-*`;
     - `public_keys`: computed by tresor on each read, never written. They are base64 DER SPKI, as duckdb's discovery
       document writes them, and the only keys tresor signs with.
       - The secret is dynamic, its `expires_at` about a minute ahead, and the orchestrator reads it again when that
@@ -272,7 +276,8 @@ holds no private key.
         document it has, signs nothing, and says why in its status.
       - From Transit, only the versions it still signs with are listed: none below its minimum versions.
 - **Signing.**
-  - The orchestrator mints a secret with the file's digest, as duckdb computes it.
+  - The orchestrator mints the secret with the file's digest, as duckdb computes it: `POST /v1/secrets/{name}/mint`
+    with `{param: "sign", operation: "sign", input: <base64 of the digest>, context: {key: "sha256:<hex>"}}`.
   - It always names the key in the context `key`: `sha256:<hex>` of its DER. A secret with a `rotation_period`
     requires it, and naming it always is how the orchestrator never signs with a key the nodes do not trust yet.
   - The answer is the signature, `{value, cache_ttl}`, made by exactly the key named.
@@ -288,7 +293,7 @@ holds no private key.
   - It signs with the newest key once every group runs a discovery document that has it. Until then it keeps signing
     with the one before.
   - So a node never meets a signature it does not trust.
-- **Rotation with a vault** (Transit) is the vault's.
+- **Rotation with a vault** (`sign.keys: transit`) is the vault's.
   - The secret's optional `rotation_period` (`[1-9][0-9]*[smhd]`, for example `90d`) becomes Transit's
     `auto_rotate_period`, or the vault's administrator rotates by hand. A replace that removes it turns rotation off.
   - `public_keys` lists every live version, so a new one shows at once.
@@ -297,7 +302,7 @@ holds no private key.
     2. it signs a new set with the new key, and the groups roll to it;
     3. once no set in use holds a file signed with the old key, its status and the console say the old version can
        be retired in the vault, which removes it from `public_keys`.
-- **Rotation without a vault** (tresor's own sealed store, one key per secret). `rotation_period` is refused there.
+- **Rotation without a vault** (`sign.keys: sealed`, one key per secret). `rotation_period` is refused there (422).
   1. An administrator creates a new signing secret (`mint+sign://generate`) and appends its name to
      `spec.extensions.signing`. The orchestrator lists both secrets' keys, and the groups roll.
   2. The orchestrator signs a new set with the new key, and the groups roll to it.
@@ -308,8 +313,7 @@ holds no private key.
     load.
   - A set that needs re-signing waits for a key the groups trust: the remaining one, or a new secret through the same
     steps.
-- **Made at deployment** by tresor-server's seeded secrets (its spec 044, merged as ded40aa, not released yet), or by
-  hand. The umbrella's seed entry:
+- **Made at deployment** by tresor-server's seeded secrets (its spec 044), or by hand. The umbrella's seed entry:
 
   ```yaml
   - name: hugr-extension-signing
@@ -322,12 +326,12 @@ holds no private key.
   - With no `public_keys`, tresor generates the key. Under the seed's create-if-absent, a secret that exists already
     (412) makes no key, so a redeploy never adds one.
   - A replace that writes `public_keys` is refused (422): they are generated.
-  - tresor-server 0.11.0 ships seeding and `sign` together. The protocol's part is merged; tresor-server's spec 045 is
-    under way.
+  - Seeding and `sign` are both in tresor-server v0.11.0, released 2026-12-11.
 - **The platform's own tresor needs no vault** (the owner, 2026-12-11).
-  - Without one, tresor-server generates and keeps the key in its own sealed store, as it keeps an unwrap key
-    (`mint+unwrap://key/<name>`). The private half never exists outside tresor.
-  - A vault (Vault Transit) is optional, and the stronger choice in production.
+  - Without one (`sign.keys: sealed`, which the umbrella leaves as tresor's default), tresor-server generates the key
+    and keeps it sealed in the secret's own row. The private half never exists outside tresor.
+  - A vault (`sign.keys: transit`) is optional, and the stronger choice in production. The installer sets it in the
+    umbrella's `tresor-server.config`, with the vault connection and the policy above.
   - Without a vault the key is as safe as tresor's KEK. On the stack with no cloud, that is a local key in a
     Kubernetes Secret (tresor-server spec 007). The chart says so, and asks for `etcdEncryptionAtRest` as kista does.
   - The demo runs this way: no vault, a key generated for the run.
@@ -413,8 +417,7 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
     their auth;
   - `platform.spec.node.extension`;
   - the operator's PVC mount, and its projected token for tresor;
-  - the umbrella passes the seeded secrets to tresor-server's chart once its recipe has them, with the operator's
-    principal.
+  - the umbrella passes the seeded secrets to tresor-server's chart (`seed.*`), granted to the operator's role.
 - **Umbrella chart:** the hugr-node release that carries the node side and its catalog schema.
 - **README:**
   - the ReadWriteMany requirement;
@@ -432,10 +435,8 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
 
 - Code after this spec, hugr-node's and spec 022 (the orchestrator's audit) are accepted. 022's exporter lands first or
   with this one.
-- It lands with the hugr-node release that carries the node side, and with tresor-server 0.11.0 (seeding and
-  `sign`).
-- The umbrella's seeded secrets follow tresor-server's release with spec 044. Until then a protected source's secret
-  is made by hand or in the console, which is enough to land.
+- It lands with the hugr-node release that carries the node side. The umbrella pins tresor-server v0.11.0 (seeding
+  and `sign`, released 2026-12-11).
 - No compatibility switch for v0.4.4: no backward compatibility before the release.
 
 ## Security
