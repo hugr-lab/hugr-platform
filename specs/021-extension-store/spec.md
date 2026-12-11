@@ -1,0 +1,433 @@
+# Spec 021: the platform's extension store - a node loads only what the orchestrator verified and signed
+
+- **Status**: accepted (2026-12-11)
+- **Date**: 2026-12-11
+
+## Summary
+
+A node installs nothing by itself. The orchestrator keeps the platform's **extension store**: a shared volume in
+duckdb's own extension-directory layout. Every node pod mounts it **read-only** as its only extension directory, so
+the node's `INSTALL` copies nothing and its `LOAD` reads the store's file.
+
+The orchestrator fills the store from **sources**: external repositories the platform's configuration names (duckdb's
+`core` and `community`, a kista channel, a mirror), with the authentication each needs. It fetches an extension once,
+verifies its signature as duckdb would against that source's keys, **re-signs** it with the platform's own key, and
+writes it into the store.
+
+The nodes trust that one key, through the platform repository's discovery document mounted beside the store. What runs
+on a node is what the orchestrator admitted (the owner, 2026-12-11: "a question of trust in the code that runs on the
+nodes").
+
+This replaces the previous draft's boot image. hugr-node spec 055's boot folder becomes the store.
+
+## Problem
+
+- **Every node fetches for itself.** Since hugr-node 054/055 a node installs its catalog's scanner and its profile's
+  extensions from `core`, `community` or the repositories its pod names. That costs:
+  - egress from every node;
+  - each node's own copy;
+  - a "latest" that differs between nodes started at different times;
+  - the credentials of a protected repository on every node.
+- **The nodes' trust is the union of every repository they create.** Each repository's keys are trusted for anything
+  it serves.
+- **A node needs its boot folder** (055: httpfs and `hugr_node`). The operator gives none, and a folder per pod is a
+  copy per pod.
+- **The upgrade (spec 008) is keyed on the node image.** Under 055 a new `hugr_node` is no longer a new image. Its
+  repository check also looks for the catalog's scanner in kista, which since 054 is no longer there.
+- **The console requires a VERSION.** It requires one for an extension item, but an item from `core` or `community`
+  names none.
+
+## Design
+
+The owner's model, 2026-12-11:
+- the nodes install only what the platform allows;
+- the orchestrator keeps a repository for the nodes alone;
+- sources are external, and the console or the configuration allows them explicitly;
+- a volume with the extensions in duckdb's layout is mounted to every node, beside a discovery folder;
+- an `INSTALL` on a node copies nothing;
+- the orchestrator fetches once, checks the signature as duckdb does, and re-signs with its own key;
+- which extensions may be installed at all is kista's to restrict: its channel is connected as a source;
+- an install names its source explicitly, as the boot does now.
+
+### What duckdb v2.0.1 does
+
+Read in its source, and checked on 2026-12-11 on its own CLI (the node image of hugr-node 055, linux_arm64, no
+network):
+- **Extension directories.** `extension_directories` is a list. `INSTALL` writes into the first; `LOAD` looks in each
+  in turn.
+- **Layout.** An extension from a user-provided repository `r` lives at
+  `<dir>/<duckdb>/<platform>/repositories/r/<name>.duckdb_extension`, with a `.info` beside it. The `.info` records:
+  - the repository's prefix and name;
+  - the version from the file's footer;
+  - the signing key's fingerprint.
+- **INSTALL of an installed file is a no-op.** When the file is present and its `.info` names the same repository
+  prefix, nothing is read or written. A directory that already exists is not created again.
+- **LOAD verifies the signature.** `LOAD x FROM r` checks the file against `r`'s keys. Those keys are pinned when `r`
+  is created (`CREATE EXTENSION REPOSITORY r WITH PREFIX '<folder>'`, from
+  `<folder>/.well-known/duckdb-extension-repo.json`). The `.info`'s version must match the footer. A bare `LOAD x`
+  never finds a user-provided repository's file.
+- **The check, store read-only, its repository a discovery document only:**
+  - `INSTALL x FROM r` followed by `LOAD x FROM r` loads httpfs and `hugr_node`;
+  - an extension absent from the store is refused, and `FORCE INSTALL` is refused;
+  - `INSTALL postgres_scanner FROM core` with egress is refused: "Read-only file system";
+  - a discovery document naming another key: "signature is either missing or invalid".
+
+### Sources
+
+`spec.extensions.sources` is an ordered list.
+- **Fields of an entry:**
+  - `name`: a plain name;
+  - `url`: https only;
+  - `keys`: `discovery` (the default) reads the source's own `.well-known/duckdb-extension-repo.json`, each time the
+    orchestrator fetches from it; `core` or `community` use duckdb's keys of that name at the pinned duckdb version
+    (for a mirror of duckdb's repositories);
+  - `auth`: optional, the name of a **secret in tresor**, of duckdb's own type `http` (the owner, 2026-12-11:
+    through tresor). Its parameters are the request's:
+    - `bearer_token` is sent as `Authorization: Bearer`;
+    - `extra_http_headers` carries Basic (`Authorization: Basic …`) or an API key in a header of its name. The secret
+      lists that key in its `redact_keys`, so tresor never shows its values.
+- **`core` and `community`** are known by name: duckdb's URLs (fetched over https) and keys. They are available only
+  when listed. The
+  chart's default lists both. An entry named `core` with a `url` re-points it to a mirror.
+- **TLS.** Fetches use the platform's CA bundle (`spec.caBundle`, which holds the system roots).
+- **How the orchestrator reads the credentials.**
+  - The operator logs in to tresor with its own projected ServiceAccount token, as hugr-init does: tresor already
+    trusts the cluster's issuer.
+  - tresor grants `use` to roles and groups, never to a client (tresor-server specs/009). So the operator gets a role
+    of its own, `hugr-extension-sources` (`spec.extensions.tresorRole`), through the cluster issuer's `role_rules`.
+    The rule names the operator's ServiceAccount by its exact subject, `system:serviceaccount:<ns>:<sa>`.
+  - Each protected source's secret grants that role `use`, and nothing else does. It is no use-by-type rule on
+    `http`, which would give the orchestrator every `http` secret.
+  - It reads a secret's material (`GET /v1/secrets/{name}`) for a fetch and keeps it in memory only.
+  - A source whose secret the operator may not use says so in its status, and nothing is fetched from it.
+  - Rotating the credentials is editing the secret in tresor; the next fetch reads the new value.
+  - tresor is up before any node, since hugr-init needs it. While tresor is down nothing new is fetched, and what the
+    store holds keeps loading.
+- **Most sources need nothing.** Public sources carry no `auth`: a name and a URL. The rest is for protected ones (the
+  owner, 2026-12-11: mostly public; creating a secret and granting it by hand is acceptable).
+- **The console's Repositories section** lists the sources:
+  - each with its URL and key mode;
+  - its auth: public, or its secret's name and state (usable, no such secret, or not granted to the orchestrator);
+  - its last fetch's result.
+
+  Adding or editing a source writes the HugrPlatform resource, where a protected source names its secret only.
+  - **Creating the secret.** "Create in tresor" opens tresor's own form for an `http` secret, the module the console
+    already mounts, with the name filled in. The values go from the browser through the console's proxy to tresor;
+    the console's server neither reads nor keeps them.
+  - **Granting it.** "Grant to the orchestrator" is one tresor call made as the person through the same proxy:
+    `PUT /v1/secrets/{name}/grants/{id}`, `use` for `role:hugr-extension-sources`. A person who may not grant on that
+    secret is shown the role, for a tresor administrator to grant by hand.
+- **At deployment** (the chart's values): a source names its tresor secret (`auth.secret`).
+  - **The role.** With its own tresor, the umbrella writes the cluster issuer's `role_rules` entry for the operator's
+    ServiceAccount. With an external tresor, its administrator adds that rule.
+  - **Seeding the secret is tresor-server's** (the owner, 2026-12-11: its deployment recipes). Secrets seeded at its
+    deployment, each with its `use` grants to roles, are asked of tresor-server's session. Its design is theirs.
+    - The umbrella passes its values to tresor-server's chart.
+    - It is general, not only for sources: a data source's credentials for the nodes would be seeded the same way.
+    - tresor-server's facts for it: `PUT /v1/secrets/{name}` with `If-None-Match: *` creates only an absent secret
+      (412 otherwise), and a grant with a fixed id can be re-applied.
+  - **Without seeding.** tresor-server's `material.k8s.allow` lets a parameter be `ref+k8s://<ns>/<name>/<key>`,
+    resolved at use, so an installer who keeps the credential in a Kubernetes Secret writes only the reference.
+  - Otherwise, with an external tresor or before seeding lands, the secret is made and granted by hand or in the
+    console.
+  - Until the secret exists and is granted, a source naming it says so in its status and nothing is fetched from it.
+- **Which extensions a source may serve** is the source's business. A kista channel serves exactly what its curators
+  admitted. The platform adds no allow-list of its own.
+
+### The store
+
+- **The volume.** One PVC: `spec.extensions.storage`, with `storageClassName` and `size`, or `existingClaim`. It needs
+  ReadWriteMany: NFS, CephFS, EFS, Azure Files, Filestore. The operator mounts it read-write; node pods mount it
+  read-only.
+- **Sets.** The store holds **sets**. A set is one complete extension directory in duckdb's layout, for one duckdb
+  version, holding every platform the fleet runs.
+  - A group's pods mount one set (a `subPath`) at `/var/lib/hugr-node/extensions`. Their `extension_directories` is
+    that directory alone.
+  - A set only grows. Adding an extension that is absent is safe while nodes run.
+  - Replacing a build makes a **new set** from the newest one: a new version (`UPDATE`), a new `hugr_node`, a new
+    signing key. Unchanged files are hard links where the volume allows, otherwise copies. The groups move to it by a
+    rollout or a restart.
+  - A node therefore never sees a file change under it. Without sets:
+    - a node of a group not yet rolled would load a newer `hugr_node` after any restart, outside the upgrade's canary;
+    - a `LOAD` between the two renames of a replacement fails duckdb's version check.
+  - A set no group and no upgrade target names is removed.
+- **The platform repository.**
+  - Nodes create a repository named `platform` from `/var/lib/hugr-node/repository`.
+  - That folder is a ConfigMap holding only `.well-known/duckdb-extension-repo.json`, which names the platform's public
+    key or keys.
+  - Every `.info` in the store names that prefix and name, so a node's `INSTALL x FROM platform` is a no-op and its
+    `LOAD x FROM platform` checks the platform's key.
+- **The manifest.** Each entry's provenance is kept beside the sets on the volume:
+  - name and platform;
+  - source;
+  - the version asked for;
+  - the footer's version;
+  - the fingerprint of the source key that verified it;
+  - the stored file's sha256;
+  - when it was fetched.
+
+  The console shows the manifest.
+
+### Ensure: fetch once, verify, re-sign
+
+`ensure(name, source, version?, duckdb, platform)` is single-flight per key.
+1. **Present?** If the pod's set holds `name` from `source` at that version, it is done.
+2. **Conflict.** If the set holds `name` from another source or version, an install is refused with what is there.
+   An update makes a new set.
+3. **Trusted source?** The source must be in `spec.extensions.sources`, otherwise refused.
+4. **Fetch.** The orchestrator fetches it from duckdb's URL template: `<url>/<duckdb>/<platform>/<name>.duckdb_extension.gz`,
+   or `<url>/<name>/<version>/<duckdb>/<platform>/…` with a version. It sends the source's auth.
+5. **Verify, as duckdb's `INSTALL` does:**
+   - the footer's magic, platform, and duckdb or C API version match the target;
+   - the signature: SHA-256 over 1 MiB chunks of the file without its last 256 bytes, then SHA-256 of the
+     concatenated digests, checked with RSA PKCS#1 v1.5 against the source's keys.
+
+   A failure stores nothing. The reason goes to the caller and to the source's status.
+6. **Re-sign.** The orchestrator replaces the last 256 bytes with its own signature, as hugr-node's
+   `scripts/boot_repository.py` does, and checks the result with its public key.
+7. **Write.** It writes the file and its `.info` into the pod's set, through a temporary name and a rename, and into
+   every other set of that duckdb version in use. Then it updates the manifest.
+
+**Who asks, and when:**
+- **From the configuration**, before any pod of a group starts:
+  - the boot entries: httpfs (`spec.extensions.httpfs`, source `core` by default) and `hugr_node`
+    (`spec.node.extension`: source and version);
+  - the catalog's extensions (`spec.catalog.extensions`).
+
+  These are filled for every platform in `spec.extensions.platforms` (default: linux_amd64 and linux_arm64, what
+  hugr-node releases).
+- **From the nodes**, over the node API (`POST /v1/extensions`, the pod's Bearer token as today):
+  - each profile item at the node's start;
+  - an `ACL CLUSTER INSTALL | UPDATE EXTENSION` when it is run.
+
+  The node answers its statement only after the store has the file.
+
+### The signing key
+
+- **Creation.** The operator generates it on first reconcile: RSA 2048, since duckdb's signature is 256 bytes.
+- **Where it lives.** It is a Kubernetes Secret only the operator's service account reads. An installer may name their
+  own Secret instead.
+  - It is the operator's own key, needed before tresor's secrets are, and it is no source's credential.
+  - As with kista's channel key (kista spec 0026), the chart refuses it without `global.etcdEncryptionAtRest`.
+- **The public half** is the only thing in the discovery ConfigMap.
+- **Rotation**, triggered from the console or by an annotation:
+  1. the discovery document lists both keys, and the groups roll, since a node pins the keys at its start;
+  2. a new set signed with the new key, and the groups roll to it;
+  3. the old key leaves the document, and the old Secret is deleted.
+
+### Audit
+
+The owner, 2026-12-11: the orchestrator's events, its extension work among them, go to the OpenTelemetry audit too.
+- **Where they go.** The orchestrator sends OTLP log records to the platform's telemetry destination. The exporter, the
+  destination's configuration and the orchestrator's other events (upgrades, rolls, restarts, scaling, the console's
+  changes) are **spec 022**: the orchestrator's audit. This spec adds the extension store's events to it.
+- **The events.** Each names who asked: a person through the console, the resource, the upgrade, or a pod and its
+  group.
+  - `extension.source`: a source added, changed or removed, with its name, URL, key mode and its tresor secret's name;
+  - `extension.fetch`, one per fetch:
+    - what was asked: name, source, the version asked for, duckdb, platform;
+    - the outcome: stored, refused or failed, with the reason;
+    - for a stored entry: the footer's version, the source key's fingerprint, the file's sha256, its size and the
+      time taken;
+  - `extension.ensure`: a node's request answered with something other than "present": fetched, conflict or refused;
+  - `extension.set`: a set created (from which set, why, the entries that changed) or removed;
+  - `extension.key`: each step of a key rotation, with the fingerprints;
+  - `extension.source.unusable`: the operator may not use a source's secret in tresor.
+- **Metrics:**
+  - ensures by outcome, "present" included;
+  - fetches by source and outcome;
+  - the store's sets, entries and bytes.
+- **No secret** (as acl's spec 069): never a credential, a header's value, a token or a URL's query. A source's URL
+  with credentials in it is refused when the source is written.
+
+### The node pod and the document
+
+- **Volumes:** the group's set, read-only at `/var/lib/hugr-node/extensions`; the discovery ConfigMap, read-only at
+  `/var/lib/hugr-node/repository`. No boot folder and no `HUGR_REPOSITORIES`.
+- **The bootstrap document**, names only:
+  - `extensions.repository`: `platform`;
+  - `extensions.sources`: the sources' names, so a node refuses an unknown source at once;
+  - `catalog.extensions`: each with its source.
+
+  No URL and no credential.
+- **hugr-node's side** has its own spec in hugr-node, written once this one is accepted:
+  - **The start, in platform mode:**
+    - the hardening sets `extension_directories` to the set before anything else, and the configuration lock keeps it;
+    - it creates repository `platform` from the discovery folder;
+    - it runs `LOAD httpfs FROM platform` and `LOAD hugr_node FROM platform`.
+  - **Every catalog extension and profile item** is ensured first, then installed and loaded `FROM platform`, whatever
+    source it names. The source is the orchestrator's business.
+  - **`ACL CLUSTER INSTALL | UPDATE EXTENSION`** requires `FROM <source>` under the platform. The item keeps
+    `{source, version}`.
+  - **The SQL view of the store** (the owner, 2026-12-11: the cluster's SQL does what the console does), in the
+    `platform` catalog under the `cluster` scope, read from the orchestrator through the node API:
+    - `platform.extension_sources`: each source's name, URL, key mode, auth (public, or its secret's name and state)
+      and last fetch;
+    - `platform.extension_store`: the node's set and its entries, with the manifest's provenance.
+  - **No SQL changes sources** (the owner, 2026-12-11; see Open).
+  - **A standalone node** stays as in 055.
+
+### The upgrade (spec 008)
+
+- **The target** is the pair `{image, set}`: duckdb's CLI, and the set holding the boot entries and the catalog's
+  extensions for it.
+- **Status.** `status.image` gets `status.extensionSet` beside it. A group is rolled when its Deployment runs the pair.
+- **Preconditions.** The repository check becomes "the target set is filled": every boot and catalog entry fetched,
+  verified and re-signed for the configured platforms. A failure is the precondition's, and no node moves.
+- **Profile items for a new duckdb version** are ensured by the canary at its start. A source that has none for that
+  version fails the canary, which stops the upgrade as today.
+
+### The console
+
+- **Sources:** as above.
+- **The store:** the sets, which groups run each, and the manifest's entries.
+- **The extension item editor:**
+  - VERSION is optional for install and update, in the form and on the server, which writes ` VERSION '…'` only when
+    one is given;
+  - FROM is required, a choice among the platform's sources.
+
+### The charts and the demo
+
+- **hugr-platform chart:**
+  - `platform.spec.extensions`: storage, sources (default `core`, `community`), and the tresor secret names for
+    their auth;
+  - `platform.spec.node.extension`;
+  - the operator's PVC mount, its RBAC for its key Secret, and its projected token for tresor;
+  - the umbrella passes the seeded secrets to tresor-server's chart once its recipe has them, with the operator's
+    principal.
+- **Umbrella chart:** the hugr-node release that carries the node side and its catalog schema.
+- **README:**
+  - the ReadWriteMany requirement;
+  - how to add a protected source: its `http` secret in tresor, `use` granted to the operator, and its name in the
+    source;
+  - that nodes need no egress for extensions, and the orchestrator needs egress to its sources.
+- **The demo:**
+  - the store on a hostPath PV marked ReadWriteMany: kind and minikube are single-node;
+  - `hugr_node` from the demo's kista channel: the dist's `hugr_node` is unsigned, and kista signs it at intake, so
+    `publish_extensions` publishes it there (today it skips `hugr_node`, which used to be linked into the node);
+  - the platform's sources: `core`, `community`, `kista`;
+  - the seed Jobs mount the set and the discovery folder like a node.
+
+### When
+
+- Code after this spec, hugr-node's and spec 022 (the orchestrator's audit) are accepted. 022's exporter lands first or
+  with this one.
+- It lands with the hugr-node release that carries the node side.
+- No compatibility switch for v0.4.4: no backward compatibility before the release.
+
+## Security
+
+- **One trust anchor on the nodes.** A node trusts the platform's key alone. Its private half is in a Secret only the
+  operator reads. Everything signed by it was first verified against a source the configuration trusts, with that
+  source's keys, by the same check duckdb makes.
+- **A node installs nothing else.**
+  - Its only extension directory is read-only, and is set before anything runs and locked with the configuration.
+  - Checked: from `core` with egress, `FORCE INSTALL`, an absent extension, a foreign key.
+  - A direct `LOAD '<file>'` is still checked against duckdb's own core keys. That is duckdb's rule, reachable only
+    through `ACL NATIVE`, the break-glass.
+- **Credentials.**
+  - A source's credentials live only in tresor. The operator reads them when it fetches, holding `use` on those
+    secrets and nothing else. Rotating them is editing the secret.
+  - Never stored anywhere else: not in the resource, the bootstrap document, a node, the store, its manifest, the
+    console's server or answers, a log or an event.
+  - How an installer hands a seeded secret to tresor-server at deployment is that recipe's design.
+  - Fetches are https only, against the platform's CA.
+- **Who may fill the store.**
+  - The operator writes the store. A node can only ask, and only for a trusted source. The `cluster` scope gates
+    `CLUSTER INSTALL` on the node before it asks.
+  - A compromised node could make the orchestrator fetch more from a trusted source, still verified and still
+    signed. A source's own curation, a kista channel, bounds that.
+- **The volume.** Someone who writes the volume without the key changes nothing a node loads: the signature fails.
+  The key is the secret, and it rotates.
+- **Audited.** Every audit record above says who asked:
+  - every fetch and its outcome, a refused signature included;
+  - every change of a source;
+  - every set created or removed;
+  - every step of a key's rotation.
+
+  So what reached the nodes, from where and at whose request, is in the audit, not only in the store's manifest.
+
+## Testing
+
+- **`internal/extstore`** (Go, unit):
+  - a genuine `core` httpfs for v2.0.1 verifies with duckdb's core keys, for both platforms;
+  - a flipped byte is refused, and so are a wrong platform or duckdb version in the footer;
+  - a re-signed file verifies with the platform key;
+  - the `.info` writer's bytes equal duckdb's own for the same entry: a golden from the pinned CLI, as produced in this
+    spec's check.
+- **Sources** (Go, unit):
+  - a tresor `http` secret's `bearer_token` and `extra_http_headers` are sent: Bearer, Basic, an API-key header;
+  - a secret the operator may not use leaves the source unfetched, and says so in its status;
+  - discovery keys are read with the same auth;
+  - http is refused;
+  - no credential reaches a log, an event or an error (a captured log).
+- **Sets** (Go, unit):
+  - an add reaches every set in use of its duckdb version;
+  - a replacement makes a new set and leaves the old one untouched;
+  - single flight: concurrent ensures of one key fetch once;
+  - an unused set is removed.
+- **`internal/build`:**
+  - the node pod's goldens: the set's read-only subPath, the discovery ConfigMap, no credential in the environment;
+  - the operator's PVC mount;
+  - the document's `extensions` and `catalog.extensions`.
+- **`internal/upgrade`:**
+  - a new `hugr_node` version makes a new set and starts a rollout;
+  - a fetch failure fails the precondition, and no group moves.
+- **The node API:** an unauthenticated ensure and an unknown source are refused; a conflict is answered with what is
+  there.
+- **The console:**
+  - an install without a version, and FROM required;
+  - sources added by a tresor secret's name, with no field for a credential;
+  - "Grant to the orchestrator" sends the one grant, as the person;
+  - a person without the right to grant is shown the principal.
+- **The umbrella's render test:**
+  - the `role_rules` entry names the operator's ServiceAccount exactly, with the role `hugr-extension-sources`;
+  - the seeded secrets pass to tresor-server's chart.
+- **The demo:** a protected source (kista's channel behind a bearer token, if kista can require one) is fetched
+  through its tresor secret granted to the role; without the grant, its status says so.
+- **The demo** on kind (CI) and minikube:
+  - nodes start from the store: every loaded extension's path is in their set, from repository `platform`;
+  - a profile item from `core` arrives through ensure;
+  - a node's `INSTALL` outside the store is refused;
+  - a discovery document with a foreign key stops the node;
+  - the demo's collector (spec 018) receives `extension.fetch` for the boot entries and the profile's item, and
+    `check_no_secrets` finds no credential of the run in it.
+
+## Alternatives considered
+
+- **Keep each source's signature, and every node repeats each source's repository** (a discovery copy per source): no
+  key in the cluster, and nodes re-check the original signer. But every node then trusts every source's keys, and
+  `core` and `community` share the flat layout. The owner chose re-signing (2026-12-11).
+- **The boot image and init container** (the previous draft): a copy per pod, and only for the boot.
+- **The orchestrator serving a repository over https, nodes installing from it:** each node downloads and keeps its own
+  copy.
+- **Nodes installing from the sources themselves** (054/055): egress and credentials on every node, and a "latest" per
+  node.
+- **One directory replaced in place:** a node could load a build its group has not rolled to, and a `LOAD` racing a
+  replacement fails.
+- **duckdb itself writing the store**, a Job with the node image installing from a staging repository: duckdb writes
+  the `.info`, but it needs a Job per architecture. The Go writer is held to duckdb's own bytes instead.
+- **An image volume per change:** shared per Kubernetes node without a copy, but each change is an image build, and it
+  needs a recent Kubernetes.
+
+## Open
+
+The owner, 2026-12-11, on the draft's questions:
+- sets as designed;
+- ReadWriteMany storage required, with clusters without it not served by this spec;
+- `hugr_node` from a repository that signs it (kista) for now;
+- the sources' credentials read through tresor;
+- **sources are not changed from a node's SQL**, which only reads them. A source decides what code the orchestrator
+  signs for the whole fleet:
+  - if a node could change sources, so could a compromised node, which today can only ask for what a trusted source
+    serves;
+  - even passing on the caller's token, the orchestrator could not tell an administrator's request from a
+    compromised node replaying it.
+
+  Sources change through the console, the resource or the chart, where the orchestrator authenticates the person
+  itself. Doing all of the console's work through SQL is for after the release, and not a priority.
+
+Still open:
+- **`hugr_node` from the hugr-node release directly**, verified by its SHA256SUMS and provenance and signed at intake by
+  the orchestrator: until then it comes from a repository that signs it (kista). This is hugr-node 055's open item on a
+  release key.
