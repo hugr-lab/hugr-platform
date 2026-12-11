@@ -14,7 +14,7 @@ The orchestrator fills the store from **sources**: external repositories the pla
 verifies its signature as duckdb would against that source's keys, **re-signs** it with the platform's own key, and
 writes it into the store.
 
-The nodes trust that one key, through the platform repository's discovery document mounted beside the store. What runs
+The nodes trust that one key, read by discovery from the orchestrator. What runs
 on a node is what the orchestrator admitted (the owner, 2026-12-11: "a question of trust in the code that runs on the
 nodes").
 
@@ -43,7 +43,8 @@ The owner's model, 2026-12-11:
 - the nodes install only what the platform allows;
 - the orchestrator keeps a repository for the nodes alone;
 - sources are external, and the console or the configuration allows them explicitly;
-- a volume with the extensions in duckdb's layout is mounted to every node, beside a discovery folder;
+- a volume with the extensions in duckdb's layout is mounted to every node; its key comes by discovery, and the
+  orchestrator serves it (the owner: no separate folder, an endpoint; the keys are public);
 - an `INSTALL` on a node copies nothing;
 - the orchestrator fetches once, checks the signature as duckdb does, and re-signs with its own key;
 - which extensions may be installed at all is kista's to restrict: its channel is connected as a source;
@@ -70,7 +71,9 @@ network):
   - `INSTALL x FROM r` followed by `LOAD x FROM r` loads httpfs and `hugr_node`;
   - an extension absent from the store is refused, and `FORCE INSTALL` is refused;
   - `INSTALL postgres_scanner FROM core` with egress is refused: "Read-only file system";
-  - a discovery document naming another key: "signature is either missing or invalid".
+  - a discovery document naming another key: "signature is either missing or invalid";
+  - httpfs installed from `core`, with duckdb's own signature, loads `FROM core` from the read-only set with no
+    network.
 
 ### Sources
 
@@ -179,12 +182,17 @@ network):
     - a node of a group not yet rolled would load a newer `hugr_node` after any restart, outside the upgrade's canary;
     - a `LOAD` between the two renames of a replacement fails duckdb's version check.
   - A set no group and no upgrade target names is removed.
-- **The platform repository.**
-  - Nodes create a repository named `platform` from `/var/lib/hugr-node/repository`.
-  - That folder is a ConfigMap holding only `.well-known/duckdb-extension-repo.json`, which names the platform's public
-    key or keys.
-  - Every `.info` in the store names that prefix and name, so a node's `INSTALL x FROM platform` is a no-op and its
-    `LOAD x FROM platform` checks the platform's key.
+- **The platform repository, by discovery from the orchestrator** (the owner, 2026-12-11: no folder for the keys;
+  they are public, and the nodes reach the orchestrator anyway).
+  - The orchestrator serves `<node API>/extensions/.well-known/duckdb-extension-repo.json` over https, without
+    authentication. It names the platform's public keys.
+  - Nodes create `platform WITH PREFIX '<node API>/extensions'`, and duckdb reads the keys from there, as from any
+    repository.
+  - Every `.info` in the store names that prefix and `platform`. So a node's `INSTALL x FROM platform` is a no-op, and
+    its `LOAD x FROM platform` checks the platform's keys. Nothing else is ever fetched from that prefix.
+  - **httpfs first, from `core`.** duckdb reads an https prefix only through httpfs. So the set holds httpfs as duckdb
+    signed it, verified by the orchestrator against duckdb's core keys and not re-signed. The node loads it
+    `FROM core`, checked by the key built into duckdb itself, and then creates `platform`.
 - **The manifest.** Each entry's provenance is kept beside the sets on the volume:
   - name and platform;
   - source;
@@ -262,7 +270,7 @@ holds no private key.
   - Every signature is a call in tresor's audit.
 - **`use` goes to the signer's role alone**, `role:hugr-orchestrator`: no use-by-type rule gives it. The orchestrator
   writes nothing in tresor.
-- **The discovery ConfigMap** is the union of the listed secrets' `public_keys`, written by the operator.
+- **The discovery document** the orchestrator serves is the union of the listed secrets' `public_keys`.
 - **Which key signs.**
   - The orchestrator notes when it first saw each key.
   - It signs with the newest key once every group runs a discovery document that has it. Until then it keeps signing
@@ -340,8 +348,10 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
 
 ### The node pod and the document
 
-- **Volumes:** the group's set, read-only at `/var/lib/hugr-node/extensions`; the discovery ConfigMap, read-only at
-  `/var/lib/hugr-node/repository`. No boot folder and no `HUGR_REPOSITORIES`.
+- **The pod:**
+  - the group's set, read-only at `/var/lib/hugr-node/extensions`;
+  - no other mount, no boot folder and no `HUGR_REPOSITORIES`. The platform repository's prefix is the orchestrator
+    the pod already names.
 - **The bootstrap document**, names only:
   - `extensions.repository`: `platform`;
   - `extensions.sources`: the sources' names, so a node refuses an unknown source at once;
@@ -351,8 +361,8 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
 - **hugr-node's side** has its own spec in hugr-node, written once this one is accepted:
   - **The start, in platform mode:**
     - the hardening sets `extension_directories` to the set before anything else, and the configuration lock keeps it;
-    - it creates repository `platform` from the discovery folder;
-    - it runs `LOAD httpfs FROM platform` and `LOAD hugr_node FROM platform`.
+    - it loads httpfs `FROM core`, then creates repository `platform` by discovery from the orchestrator;
+    - it runs `LOAD hugr_node FROM platform`.
   - **Every catalog extension and profile item** is ensured first, then installed and loaded `FROM platform`, whatever
     source it names. The source is the orchestrator's business.
   - **`ACL CLUSTER INSTALL | UPDATE EXTENSION`** requires `FROM <source>` under the platform. The item keeps
@@ -404,7 +414,7 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   - `hugr_node` from the demo's kista channel: the dist's `hugr_node` is unsigned, and kista signs it at intake, so
     `publish_extensions` publishes it there (today it skips `hugr_node`, which used to be linked into the node);
   - the platform's sources: `core`, `community`, `kista`;
-  - the seed Jobs mount the set and the discovery folder like a node.
+  - the seed Jobs mount the set and create `platform` like a node.
 
 ### When
 
@@ -443,14 +453,17 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
     signed. A source's own curation, a kista channel, bounds that.
 - **The volume.** Someone who writes the volume without the key changes nothing a node loads: the signature fails.
   The key never leaves the vault, and it rotates.
-- **The trust anchor is not on the volume.** The discovery document with the public key is a ConfigMap, apart from
-  the store's volume.
-  - On one volume, whoever can write the store could replace the key together with files signed by a key of their
-    own, and every node would load them.
+- **The trust anchor is not on the volume.** The discovery document comes from the orchestrator over TLS checked
+  against the platform's CA, not from the store's volume.
+  - Were it on the volume, whoever can write the store could replace the key together with files signed by a key of
+    their own, and every node would load them.
   - The volume is shared storage (NFS and the like), reachable by its storage administrators and by any pod that
-    mounts the claim. The ConfigMap is behind Kubernetes RBAC and the private key in the vault, written by the operator
-    alone.
+    mounts the claim.
   - So writing the store forges nothing.
+  - The document is public, since the keys are. Changing what the nodes trust takes the orchestrator, or the
+    platform's CA.
+- **httpfs is the one extension not re-signed.** It keeps duckdb's own signature, which the duckdb binary checks with
+  its built-in key. The orchestrator still decides which build is in the set, after verifying it.
 - **Audited.** Every audit record above says who asked:
   - every fetch and its outcome, a refused signature included;
   - every change of a source;
@@ -480,7 +493,8 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   - single flight: concurrent ensures of one key fetch once;
   - an unused set is removed.
 - **`internal/build`:**
-  - the node pod's goldens: the set's read-only subPath, the discovery ConfigMap, no credential in the environment;
+  - the node pod's goldens: the set's read-only subPath, no other mount, no credential in the environment;
+  - the node API serves the discovery document without authentication, the union of the signing secrets' keys;
   - the operator's PVC mount;
   - the document's `extensions` and `catalog.extensions`.
 - **`internal/upgrade`:**
@@ -502,7 +516,7 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   - nodes start from the store: every loaded extension's path is in their set, from repository `platform`;
   - a profile item from `core` arrives through ensure;
   - a node's `INSTALL` outside the store is refused;
-  - a discovery document with a foreign key stops the node;
+  - a discovery document with a foreign key stops the node (a test orchestrator serving one);
   - the demo's collector (spec 018) receives `extension.fetch` for the boot entries and the profile's item, and
     `check_no_secrets` finds no credential of the run in it.
 
@@ -522,8 +536,11 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   the `.info`, but it needs a Job per architecture. The Go writer is held to duckdb's own bytes instead.
 - **An image volume per change:** shared per Kubernetes node without a copy, but each change is an image build, and it
   needs a recent Kubernetes.
-- **One volume holding both the set and the discovery document** (asked by the owner, 2026-12-11): one mount fewer,
-  but then whoever writes the store also writes the key that checks it (Security).
+- **The discovery document on the store's volume:** whoever writes the store would also write the key that checks it
+  (Security).
+- **A discovery folder of its own (a ConfigMap):** one more mount; the orchestrator serves it instead (the owner,
+  2026-12-11).
+- **Keys given inline (`USING PUBLIC KEYS`):** an imprinted key, not discovery. The owner keeps keys by discovery.
 
 ## Open
 
