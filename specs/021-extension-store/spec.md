@@ -236,29 +236,37 @@ network):
 
 The owner, 2026-12-11: the key is kept through tresor, rotated in the vault, and it never leaves it. The operator
 holds no private key.
-- **One tresor secret**, `spec.extensions.signing` (default `hugr-extension-signing`), of a new type for it. It holds
-  both halves' places, so nothing links two secrets:
-  - `public_keys`: the public halves the nodes trust, as duckdb's discovery document writes them, served to a holder
-    of `use`;
-  - `sign`: a reference to the private key, which tresor signs with and never serves. It names a Vault Transit
-    `rsa-2048` key, a key in Azure Key Vault, or a tresor key record for a platform with no vault. RSA 2048, since
-    duckdb's signature is 256 bytes.
-- **Signing is a tresor operation**, by the precedent of its `mint+unwrap` (tresor-server spec 039).
-  - The orchestrator asks tresor to sign the file's 32-byte digest, as duckdb computes it, with RSA PKCS#1 v1.5 over
-    SHA-256 and a named key version. It gets back the 256-byte signature.
-  - It needs `use`, which the role `hugr-orchestrator` holds.
-  - The operation is tresor-server's to design, asked of its session.
+- **One tresor signing secret**, `spec.extensions.signing` (default `hugr-extension-signing`). Its operation is
+  tresor's `sign`: the protocol's specs/060 (tresor PR #118), served by tresor-server spec 045. It is a general signing
+  operation, which this platform uses with one key for one purpose. It holds everything in one place, so nothing links
+  two secrets:
+  - `algorithm`: `rsa-pkcs1v15-sha256`. The input is the 32-byte SHA-256 digest, and the value is the PKCS#1 v1.5
+    signature, 256 bytes for RSA 2048, as duckdb verifies;
+  - `public_keys`: the public halves, base64 DER SPKI, as duckdb's discovery document writes them. They are the only
+    keys tresor signs with;
+  - the `mint+sign://` reference: the private key, which tresor signs with and never serves. It names a Vault Transit
+    `rsa-2048` key, a key in Azure Key Vault, or tresor-server's own key record for a platform with no vault. The
+    backends are spec 045's.
+- **Signing.**
+  - The orchestrator mints the secret with the file's digest, as duckdb computes it.
+  - With the context `key` it names the public key to sign with: the SHA-256 of its DER. That is required while
+    `public_keys` lists more than one, during a rotation.
+  - The answer is the signature, `{value, cache_ttl}`.
+  - tresor verifies it against that public key before answering. The orchestrator checks it again before writing.
   - Every signature is a call in tresor's audit.
+- **`use` goes to the signer's role alone**, `role:hugr-orchestrator`: no use-by-type rule gives it.
 - **The discovery ConfigMap** is the secret's `public_keys`, written by the operator.
 - **Rotation**, in the vault and the secret, followed by the orchestrator:
-  1. A new key version is made in the vault, and its public half is added to `public_keys`. The orchestrator sees it,
-     lists both in the discovery document, and the groups roll, since a node pins the keys at its start.
-  2. The orchestrator signs a new set with the new version, and the groups roll to it.
-  3. The old public half leaves `public_keys`, and the old version is disabled in the vault.
+  1. A new key is made in the vault, and its public half is added to `public_keys`. The orchestrator sees it, lists
+     both in the discovery document, and the groups roll, since a node pins the keys at its start.
+  2. The orchestrator signs a new set with `key` naming the new key, and the groups roll to it.
+  3. The old public half leaves `public_keys`, and the old key is disabled in the vault.
 
-  The orchestrator signs with a version only once every group runs a discovery document that has it. So a node never
+  The orchestrator names a key in `key` only once every group runs a discovery document that has it. So a node never
   meets a signature it does not trust.
-- **Made at deployment** like a source's secret: tresor-server's seeded secrets (its spec 044), or by hand.
+- **Made at deployment** like a source's secret: tresor-server's seeded secrets (its spec 044, PR #133), or by hand.
+  `algorithm`, `public_keys` and the `mint+sign://` reference are plain parameters. The seed writes them as an
+  administrator, the only one who may write a reference.
   - The demo has no vault. It uses a tresor key record, made for the run.
 - **While tresor is down** nothing is signed, so nothing new enters the store. What the store holds keeps loading.
 
