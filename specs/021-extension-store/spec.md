@@ -236,68 +236,76 @@ network):
 
 The owner, 2026-12-11: the key is kept through tresor, rotated in the vault, and it never leaves it. The operator
 holds no private key.
-- **One tresor signing secret**, `spec.extensions.signing` (default `hugr-extension-signing`).
-  - **Its operation** is tresor's `sign`: the protocol's specs/060, section "Signing keys" (tresor PR #118, under
-    review), served by tresor-server spec 045. It is a general signing operation, which this platform uses with one
-    key for one purpose.
-  - **Its type** is `hugr_extension_signing`.
-  - **It holds everything in one place**, so nothing links two secrets:
+- **Signing secrets in tresor**, `spec.extensions.signing`: a list of names, one in steady state (default
+  `[hugr-extension-signing]`).
+  - **Their operation** is tresor's `sign`: the protocol's specs/060, section "Signing keys" (tresor PR #118, under
+    review, near-final), served by tresor-server spec 045. It is a general signing operation, which this platform uses
+    with keys for this one purpose.
+  - **Their type** is `hugr_extension_signing`.
+  - **Each holds everything in one place**, so nothing links two secrets:
     - `algorithm`: `rsa-pkcs1v15-sha256`. The input is the 32-byte SHA-256 digest, and the value is the PKCS#1 v1.5
       signature, 256 bytes for RSA 2048, as duckdb verifies;
-    - `sign`: the `mint+sign://` reference to the private key, which tresor signs with and never serves.
-      `mint+sign://generate` makes tresor generate the key wherever its configuration keeps keys: Vault Transit,
-      Azure Key Vault, or its own sealed records. The backends are spec 045's;
-    - `public_keys`: computed by tresor on each read from where the keys live, never written. They are the public
-      halves, base64 DER SPKI as duckdb's discovery document writes them, and the only keys tresor signs with.
-      - The secret is therefore dynamic, its `expires_at` about a minute ahead. The orchestrator reads it again when
-        that passes.
+    - `sign`: `mint+sign://generate`. tresor generates the key wherever its configuration keeps keys (Vault Transit,
+      or its own sealed store), signs with it, and never serves it;
+    - `public_keys`: computed by tresor on each read, never written. They are base64 DER SPKI, as duckdb's discovery
+      document writes them, and the only keys tresor signs with.
+      - The secret is dynamic, its `expires_at` about a minute ahead, and the orchestrator reads it again when that
+        passes.
       - A key store tresor cannot reach answers 503, never an empty list. The orchestrator then keeps the discovery
         document it has, and signs nothing.
 - **Signing.**
-  - The orchestrator mints the secret with the file's digest, as duckdb computes it.
-  - With the context `key` it names the public key to sign with: `sha256:<hex>` of its DER. That is required while
-    `public_keys` lists more than one, during a rotation.
+  - The orchestrator mints a secret with the file's digest, as duckdb computes it.
+  - It always names the key in the context `key`: `sha256:<hex>` of its DER. A secret with a `rotation_period`
+    requires it, and naming it always is how the orchestrator never signs with a key the nodes do not trust yet.
   - The answer is the signature, `{value, cache_ttl}`.
-  - tresor verifies it against that public key before answering. The orchestrator checks it again before writing.
+  - tresor verifies it against that key before answering. The orchestrator checks it again before writing.
   - Every signature is a call in tresor's audit.
-- **`use` goes to the signer's role alone**, `role:hugr-orchestrator`: no use-by-type rule gives it.
-- **The keys are an administrator's**, never the orchestrator's: tresor's key routes need `update`.
-  - `GET /v1/secrets/{name}/keys` lists them;
-  - `POST …/keys` rotates, making a new key;
-  - `DELETE …/keys/{key}` retires one. The last key cannot be retired.
-
-  The console offers these to a person with `update`, through its tresor mount, as it offers a source's grant.
-- **The discovery ConfigMap** is the secret's `public_keys`, written by the operator.
-- **Rotation**, three steps, the first and last an administrator's, the orchestrator following:
-  1. `POST …/keys` makes a new key. It appears in `public_keys` at the next read. The orchestrator lists both in the
-     discovery document, and the groups roll, since a node pins the keys at its start.
-  2. The orchestrator signs a new set with `key` naming the new key, and the groups roll to it. The console shows when
-     this step is done.
-  3. `DELETE …/keys/{old}` retires the old key, so it leaves `public_keys`. Its private half is deleted, or disabled in
-     the vault.
-
-  The orchestrator names a key in `key` only once every group runs a discovery document that has it. So a node never
-  meets a signature it does not trust.
-- **Deleting the secret destroys its keys.** There is no export. A new secret is a new key. The orchestrator keeps the
-  last public keys it had in the discovery document until every set is signed with the new key. That is the same three
-  steps, with the old key already gone, so nothing new can be signed with it.
+- **`use` goes to the signer's role alone**, `role:hugr-orchestrator`: no use-by-type rule gives it. The orchestrator
+  writes nothing in tresor.
+- **The discovery ConfigMap** is the union of the listed secrets' `public_keys`, written by the operator.
+- **Which key signs.**
+  - The orchestrator notes when it first saw each key.
+  - It signs with the newest key once every group runs a discovery document that has it. Until then it keeps signing
+    with the one before.
+  - So a node never meets a signature it does not trust.
+- **Rotation with a vault** (Transit) is the vault's.
+  - The secret's optional `rotation_period` (for example `90d`) becomes Transit's `auto_rotate_period`, or the vault's
+    administrator rotates by hand.
+  - `public_keys` lists every live version, so a new one shows at once.
+  - The orchestrator follows:
+    1. it lists the new key in the discovery document, and the groups roll, since a node pins the keys at its start;
+    2. it signs a new set with the new key, and the groups roll to it;
+    3. once no set in use holds a file signed with the old key, its status and the console say the old version can
+       be retired in the vault, which removes it from `public_keys`.
+- **Rotation without a vault** (tresor's own sealed store, one key per secret). `rotation_period` is refused there.
+  1. An administrator creates a new signing secret (`mint+sign://generate`) and appends its name to
+     `spec.extensions.signing`. The orchestrator lists both secrets' keys, and the groups roll.
+  2. The orchestrator signs a new set with the new key, and the groups roll to it.
+  3. Once no set in use needs the old key, as the console says, the administrator removes the old name from the list
+     and deletes that secret. That destroys its key: there is no export.
+- **Deleting a secret too early**, while a set still needs its key, loses that key.
+  - The orchestrator keeps the public keys it last read in the discovery document, so the sets already signed still
+    load.
+  - A set that needs re-signing waits for a key the groups trust: the remaining one, or a new secret through the same
+    steps.
 - **Made at deployment** by tresor-server's seeded secrets (its spec 044, merged as ded40aa, not released yet), or by
   hand. The umbrella's seed entry:
 
   ```yaml
   - name: hugr-extension-signing
     type: hugr_extension_signing
-    params: {algorithm: rsa-pkcs1v15-sha256, sign: "mint+sign://generate"}
+    params: {algorithm: rsa-pkcs1v15-sha256, sign: "mint+sign://generate"}   # with a vault, optionally rotation_period
     grants: ["role:hugr-orchestrator"]
   ```
 
-  - With no `public_keys`, tresor generates one key. Under the seed's create-if-absent, a secret that exists already
+  - With no `public_keys`, tresor generates the key. Under the seed's create-if-absent, a secret that exists already
     (412) makes no key, so a redeploy never adds one.
+  - A replace that writes `public_keys` is refused (422): they are generated.
   - tresor-server 0.11.0 ships seeding and `sign` together, after the protocol's PR #118.
 - **The platform's own tresor needs no vault** (the owner, 2026-12-11).
-  - Without one, tresor-server generates and keeps the key in its own sealed record, as its `mint+unwrap://key/<name>`
-    keeps an unwrap key. The record is never served, and the private half never exists outside tresor.
-  - A vault (Vault Transit, Azure Key Vault) is optional, and the stronger choice in production.
+  - Without one, tresor-server generates and keeps the key in its own sealed store, as it keeps an unwrap key
+    (`mint+unwrap://key/<name>`). The private half never exists outside tresor.
+  - A vault (Vault Transit) is optional, and the stronger choice in production.
   - Without a vault the key is as safe as tresor's KEK. On the stack with no cloud, that is a local key in a
     Kubernetes Secret (tresor-server spec 007). The chart says so, and asks for `etcdEncryptionAtRest` as kista does.
   - The demo runs this way: no vault, a key generated for the run.
@@ -320,7 +328,8 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
       time taken;
   - `extension.ensure`: a node's request answered with something other than "present": fetched, conflict or refused;
   - `extension.set`: a set created (from which set, why, the entries that changed) or removed;
-  - `extension.key`: each step of a key rotation, with the fingerprints;
+  - `extension.key`: a new key seen, the signing moved to it, an old key no longer needed by any set, with the
+    fingerprints;
   - `extension.source.unusable`: the operator may not use a source's secret in tresor.
 - **Metrics:**
   - ensures by outcome, "present" included;
