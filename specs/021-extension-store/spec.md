@@ -203,16 +203,18 @@ network):
 2. **Conflict.** If the set holds `name` from another source or version, an install is refused with what is there.
    An update makes a new set.
 3. **Trusted source?** The source must be in `spec.extensions.sources`, otherwise refused.
-4. **Fetch.** The orchestrator fetches it from duckdb's URL template: `<url>/<duckdb>/<platform>/<name>.duckdb_extension.gz`,
-   or `<url>/<name>/<version>/<duckdb>/<platform>/…` with a version. It sends the source's auth.
+4. **Fetch.** The orchestrator fetches it from duckdb's URL template:
+   `<url>/<duckdb>/<platform>/<name>.duckdb_extension.gz`, or `<url>/<name>/<version>/<duckdb>/<platform>/…` with a
+   version. It sends the source's auth.
 5. **Verify, as duckdb's `INSTALL` does:**
    - the footer's magic, platform, and duckdb or C API version match the target;
    - the signature: SHA-256 over 1 MiB chunks of the file without its last 256 bytes, then SHA-256 of the
      concatenated digests, checked with RSA PKCS#1 v1.5 against the source's keys.
 
    A failure stores nothing. The reason goes to the caller and to the source's status.
-6. **Re-sign.** The orchestrator replaces the last 256 bytes with its own signature, as hugr-node's
-   `scripts/boot_repository.py` does, and checks the result with its public key.
+6. **Re-sign.** The orchestrator replaces the last 256 bytes with tresor's signature of the file's digest (see The
+   signing key below), as hugr-node's `scripts/boot_repository.py` does with a local key. It checks the result against
+   the secret's public key before writing.
 7. **Write.** It writes the file and its `.info` into the pod's set, through a temporary name and a rename, and into
    every other set of that duckdb version in use. Then it updates the manifest.
 
@@ -232,16 +234,33 @@ network):
 
 ### The signing key
 
-- **Creation.** The operator generates it on first reconcile: RSA 2048, since duckdb's signature is 256 bytes.
-- **Where it lives.** It is a Kubernetes Secret only the operator's service account reads. An installer may name their
-  own Secret instead.
-  - It is the operator's own key, needed before tresor's secrets are, and it is no source's credential.
-  - As with kista's channel key (kista spec 0026), the chart refuses it without `global.etcdEncryptionAtRest`.
-- **The public half** is the only thing in the discovery ConfigMap.
-- **Rotation**, triggered from the console or by an annotation:
-  1. the discovery document lists both keys, and the groups roll, since a node pins the keys at its start;
-  2. a new set signed with the new key, and the groups roll to it;
-  3. the old key leaves the document, and the old Secret is deleted.
+The owner, 2026-12-11: the key is kept through tresor, rotated in the vault, and it never leaves it. The operator
+holds no private key.
+- **One tresor secret**, `spec.extensions.signing` (default `hugr-extension-signing`), of a new type for it. It holds
+  both halves' places, so nothing links two secrets:
+  - `public_keys`: the public halves the nodes trust, as duckdb's discovery document writes them, served to a holder
+    of `use`;
+  - `sign`: a reference to the private key, which tresor signs with and never serves. It names a Vault Transit
+    `rsa-2048` key, a key in Azure Key Vault, or a tresor key record for a platform with no vault. RSA 2048, since
+    duckdb's signature is 256 bytes.
+- **Signing is a tresor operation**, by the precedent of its `mint+unwrap` (tresor-server spec 039).
+  - The orchestrator asks tresor to sign the file's 32-byte digest, as duckdb computes it, with RSA PKCS#1 v1.5 over
+    SHA-256 and a named key version. It gets back the 256-byte signature.
+  - It needs `use`, which the role `hugr-orchestrator` holds.
+  - The operation is tresor-server's to design, asked of its session.
+  - Every signature is a call in tresor's audit.
+- **The discovery ConfigMap** is the secret's `public_keys`, written by the operator.
+- **Rotation**, in the vault and the secret, followed by the orchestrator:
+  1. A new key version is made in the vault, and its public half is added to `public_keys`. The orchestrator sees it,
+     lists both in the discovery document, and the groups roll, since a node pins the keys at its start.
+  2. The orchestrator signs a new set with the new version, and the groups roll to it.
+  3. The old public half leaves `public_keys`, and the old version is disabled in the vault.
+
+  The orchestrator signs with a version only once every group runs a discovery document that has it. So a node never
+  meets a signature it does not trust.
+- **Made at deployment** like a source's secret: tresor-server's seeded secrets (its spec 044), or by hand.
+  - The demo has no vault. It uses a tresor key record, made for the run.
+- **While tresor is down** nothing is signed, so nothing new enters the store. What the store holds keeps loading.
 
 ### Audit
 
@@ -320,7 +339,7 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   - `platform.spec.extensions`: storage, sources (default `core`, `community`), and the tresor secret names for
     their auth;
   - `platform.spec.node.extension`;
-  - the operator's PVC mount, its RBAC for its key Secret, and its projected token for tresor;
+  - the operator's PVC mount, and its projected token for tresor;
   - the umbrella passes the seeded secrets to tresor-server's chart once its recipe has them, with the operator's
     principal.
 - **Umbrella chart:** the hugr-node release that carries the node side and its catalog schema.
@@ -347,9 +366,11 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
 
 ## Security
 
-- **One trust anchor on the nodes.** A node trusts the platform's key alone. Its private half is in a Secret only the
-  operator reads. Everything signed by it was first verified against a source the configuration trusts, with that
-  source's keys, by the same check duckdb makes.
+- **One trust anchor on the nodes.** A node trusts the platform's key alone. Its private half never leaves the vault,
+  and the operator holds none: tresor signs for the role `hugr-orchestrator`. Everything signed with it was first
+  verified against a source the configuration trusts, with that source's keys, by the same check duckdb makes.
+- **A compromised operator** can sign while it is compromised, and every signature is in tresor's audit. It cannot
+  take the key away, so revoking its role and rotating the key ends it.
 - **A node installs nothing else.**
   - Its only extension directory is read-only, and is set before anything runs and locked with the configuration.
   - Checked: from `core` with egress, `FORCE INSTALL`, an absent extension, a foreign key.
@@ -369,13 +390,13 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
   - A compromised node could make the orchestrator fetch more from a trusted source, still verified and still
     signed. A source's own curation, a kista channel, bounds that.
 - **The volume.** Someone who writes the volume without the key changes nothing a node loads: the signature fails.
-  The key is the secret, and it rotates.
+  The key never leaves the vault, and it rotates.
 - **The trust anchor is not on the volume.** The discovery document with the public key is a ConfigMap, apart from
   the store's volume.
   - On one volume, whoever can write the store could replace the key together with files signed by a key of their
     own, and every node would load them.
   - The volume is shared storage (NFS and the like), reachable by its storage administrators and by any pod that
-    mounts the claim. The ConfigMap and the private key's Secret are behind Kubernetes RBAC, written by the operator
+    mounts the claim. The ConfigMap is behind Kubernetes RBAC and the private key in the vault, written by the operator
     alone.
   - So writing the store forges nothing.
 - **Audited.** Every audit record above says who asked:
@@ -391,7 +412,8 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
 - **`internal/extstore`** (Go, unit):
   - a genuine `core` httpfs for v2.0.1 verifies with duckdb's core keys, for both platforms;
   - a flipped byte is refused, and so are a wrong platform or duckdb version in the footer;
-  - a re-signed file verifies with the platform key;
+  - a file re-signed through a fake tresor's sign operation verifies with the secret's `public_keys`, and one signed
+    with a version no group's discovery document has yet is never written;
   - the `.info` writer's bytes equal duckdb's own for the same entry: a golden from the pinned CLI, as produced in this
     spec's check.
 - **Sources** (Go, unit):
