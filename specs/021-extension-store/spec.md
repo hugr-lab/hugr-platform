@@ -252,6 +252,22 @@ network):
 
   The node answers its statement only after the store has the file.
 
+**The node API's routes** (the pod's Bearer token; JSON, `version` empty when none is asked):
+
+```text
+POST /v1/extensions          {"name", "source", "version", "update", "duckdb", "platform"}
+  200                        {"name", "source", "version", "set", "next_start"}
+  403 | 409 | 502 | 503      text/plain: one sentence, the orchestrator's words (409 names what the set holds)
+GET  /v1/extensions/sources  {"sources": [{"name", "url", "keys", "auth", "auth_state", "last_fetch"}]}
+GET  /v1/extensions/store    {"set", "duckdb", "entries": [{"name", "platform", "source", "version",
+                               "footer_version", "source_key", "sha256", "fetched_at"}]}
+```
+
+- `set` is the pod's set. `next_start` is true when an update made a new set: the item applies at the node's next
+  start, once its group has moved.
+- `auth` is empty for a public source, else the secret's name; `auth_state` is `public`, `usable`, `missing` or
+  `not_granted`. `last_fetch` is `{"at", "outcome", "reason"}`, or null before the first.
+
 ### The signing key
 
 The owner, 2026-12-11: the key is kept through tresor, rotated in the vault, and it never leaves it. The operator
@@ -377,12 +393,15 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
 - **Volumes:** the group's set, read-only at `/var/lib/hugr-node/extensions`; the discovery ConfigMap, read-only at
   `/var/lib/hugr-node/repository`. No boot folder and no `HUGR_REPOSITORIES`.
 - **The bootstrap document**, names only:
-  - `extensions.repository`: `platform`;
-  - `extensions.sources`: the sources' names, so a node refuses an unknown source at once;
-  - `catalog.extensions`: each with its source.
+  - `extensions`: `{"repository": "platform", "sources": [<the sources' names>]}`, so a node refuses an unknown
+    source at once;
+  - `catalog.extensions`: `[{"name", "repository": <its source>, "version"}]`, from `spec.catalog.extensions`
+    (optional: without it the node resolves the catalog's scanner from the secret's type, as today, and ensures it
+    from `core`);
+  - the document's `repository` (055's) goes.
 
   No URL and no credential.
-- **hugr-node's side** has its own spec in hugr-node, written once this one is accepted:
+- **hugr-node's side** is hugr-node spec 056 (accepted 2026-12-11):
   - **The start, in platform mode:**
     - the hardening sets `extension_directories` to the set before anything else, and the configuration lock keeps it;
     - it creates repository `platform` from the discovery folder;
@@ -397,7 +416,7 @@ The owner, 2026-12-11: the orchestrator's events, its extension work among them,
       and last fetch;
     - `platform.extension_store`: the node's set and its entries, with the manifest's provenance.
   - **No SQL changes sources** (the owner, 2026-12-11; see Open).
-  - **A standalone node** stays as in 055.
+  - **A node without the platform** gets the same two folders from hugr-node's `scripts/extension_store.py`.
 
 ### The upgrade (spec 008)
 
