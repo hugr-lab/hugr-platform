@@ -1,7 +1,7 @@
-{{/* The group webhook (spec 001): the generated registration (files/webhook/manifests.yaml, from config/webhook)
-pointed at the operator's Service, for this namespace's groups, with the CA cert-manager's cainjector puts in. */}}
+{{/* The webhooks (spec 001, spec 022): the generated registrations (files/webhook/manifests.yaml, from config/webhook)
+pointed at the operator's Service, for this namespace's resources, with the CA cert-manager's cainjector puts in. The
+group's validation fails closed; the recording one (resource.change) is ignored while the operator is down. */}}
 {{- $generated := .Files.Get "files/webhook/manifests.yaml" | fromYaml }}
-{{- $hook := index $generated.webhooks 0 }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
@@ -11,16 +11,21 @@ metadata:
   annotations:
     cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/hugr-platform
 webhooks:
+{{- range $hook := $generated.webhooks }}
 - name: {{ $hook.name }}
   admissionReviewVersions: {{ toYaml $hook.admissionReviewVersions | nindent 2 }}
   clientConfig:
     service:
       name: hugr-platform
-      namespace: {{ .Release.Namespace }}
+      namespace: {{ $.Release.Namespace }}
       path: {{ $hook.clientConfig.service.path }}
   failurePolicy: {{ $hook.failurePolicy }}
   sideEffects: {{ $hook.sideEffects }}
+  {{- if eq $hook.failurePolicy "Ignore" }}
+  timeoutSeconds: 5
+  {{- end }}
   rules: {{ toYaml $hook.rules | nindent 2 }}
   namespaceSelector:
     matchLabels:
-      kubernetes.io/metadata.name: {{ .Release.Namespace }}
+      kubernetes.io/metadata.name: {{ $.Release.Namespace }}
+{{- end }}

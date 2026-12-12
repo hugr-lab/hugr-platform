@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
@@ -49,6 +50,7 @@ func ref(owner metav1.Object, kind, apiVersion string) metav1.OwnerReference {
 }
 
 type world struct {
+	recorded []audit.Event // what the node API recorded (spec 022)
 	client   client.Client
 	server   *Server
 	reviewer *fakeReviewer
@@ -92,9 +94,11 @@ func newWorld(t *testing.T) *world {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 	w := &world{client: c, reviewer: &fakeReviewer{answers: map[string]authenticationv1.TokenReviewStatus{}},
 		now: time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)}
+	auditor := audit.New(logr.Discard(), nil)
+	auditor.Tap(func(e audit.Event, _ uint64) { w.recorded = append(w.recorded, e) })
 	w.server = &Server{Auth: &Authenticator{Reviewer: w.reviewer, Reader: c, Direct: c, Namespace: "hugr",
 		Now: func() time.Time { return w.now }},
-		Leases: c, Direct: c, Log: logr.Discard(), Now: func() time.Time { return w.now }}
+		Leases: c, Direct: c, Log: logr.Discard(), Now: func() time.Time { return w.now }, Audit: auditor}
 	// the good token: etl's pod
 	w.reviewer.answers[etlToken] = review("hugr", "hugr-node-etl", "hugr-node-etl-7f9c-x2k8p", "pod-etl")
 	return w
@@ -216,6 +220,22 @@ func TestTokenReviewRefusals(t *testing.T) {
 	if w.reviewer.calls != calls {
 		t.Errorf("garbage bearers cost %d reviews", w.reviewer.calls-calls)
 	}
+	// spec 022: a refusal that names an account is recorded, with its fixed reason; a garbage bearer is not
+	var refused []audit.Event
+	for _, e := range w.recorded {
+		if e.Kind == "node.refused" {
+			refused = append(refused, e)
+		}
+	}
+	if len(refused) != 8 { // every named token but "unknown" and "not-authenticated", which name no account
+		t.Errorf("refusals recorded: %d, want 8: %+v", len(refused), refused)
+	}
+	for _, e := range refused {
+		if e.Outcome != audit.Refused || e.Actor != audit.Node || e.Via != audit.ViaNodeAPI || e.Reason == "" ||
+			strings.Contains(e.Reason, "jwt") || e.Subject == "" {
+			t.Errorf("a refusal's record: %+v", e)
+		}
+	}
 }
 
 func TestPodNotOfTheGroupsDeployment(t *testing.T) {
@@ -289,6 +309,10 @@ func TestHeartbeatForAnotherNode(t *testing.T) {
 	if rec := w.call(http.MethodPost, "/v1/heartbeat", etlToken, body); rec.Code != http.StatusConflict {
 		t.Errorf("a node beating for another: status %d, want 409", rec.Code)
 	}
+	if len(w.recorded) != 1 || w.recorded[0].Kind != "node.refused" || w.recorded[0].Pod != "hugr-node-etl-7f9c-x2k8p" ||
+		w.recorded[0].ReasonCode != "foreign" {
+		t.Errorf("a heartbeat for another node is recorded as the node's refusal: %+v", w.recorded)
+	}
 	var lease coordinationv1.Lease
 	if err := w.client.Get(context.Background(), types.NamespacedName{Namespace: "hugr", Name: "hugr-node-bi-7f9c-x2k8p"}, &lease); err == nil {
 		t.Error("the other node's Lease was written")
@@ -319,6 +343,10 @@ func TestIncompletePlatformIsNotServed(t *testing.T) {
 	}
 	if rec := w.call(http.MethodGet, "/v1/bootstrap", etlToken, ""); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("a document the node would refuse: status %d, want 503", rec.Code)
+	}
+	if len(w.recorded) != 1 || w.recorded[0].Kind != "node.bootstrap" || w.recorded[0].Outcome != audit.Failed ||
+		w.recorded[0].Group != "etl" {
+		t.Errorf("a document not made is recorded: %+v", w.recorded)
 	}
 }
 

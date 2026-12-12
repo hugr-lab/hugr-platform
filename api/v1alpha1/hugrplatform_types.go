@@ -45,6 +45,10 @@ type HugrPlatformSpec struct {
 	// never SQL nor a secret; a catalog that has its policy is never written again, whatever this says later.
 	// +optional
 	FirstPolicy *FirstPolicySpec `json:"firstPolicy,omitempty"`
+	// Telemetry is where the orchestrator sends its audit records and counters over OTLP (spec 022). Empty: nothing
+	// leaves the process.
+	// +optional
+	Telemetry *TelemetrySpec `json:"telemetry,omitempty"`
 	// Sizes says what a group's size means in this cluster.
 	// +kubebuilder:validation:MinProperties=1
 	Sizes map[string]SizeSpec `json:"sizes"`
@@ -114,6 +118,43 @@ type OperatorSpec struct {
 	// Identity is the operator's workload identity, federated from its ServiceAccount.
 	// +optional
 	Identity WorkloadIdentity `json:"identity,omitempty"`
+	// TresorRole is the role tresor gives the operator's ServiceAccount through the cluster issuer's role_rules
+	// (spec 022): a secret the orchestrator reads grants it use. Default hugr-orchestrator.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.:-]{1,128}$`
+	// +optional
+	TresorRole string `json:"tresorRole,omitempty"`
+}
+
+// DefaultTresorRole is the operator's role in tresor when spec.operator.tresorRole is empty.
+const DefaultTresorRole = "hugr-orchestrator"
+
+// EffectiveTresorRole is the operator's role in tresor.
+func (o OperatorSpec) EffectiveTresorRole() string {
+	if o.TresorRole == "" {
+		return DefaultTresorRole
+	}
+	return o.TresorRole
+}
+
+// TelemetrySpec is the orchestrator's OTLP destination (spec 022).
+type TelemetrySpec struct {
+	// Endpoint is the OTLP endpoint, https: for http/protobuf the base the signals' paths (/v1/logs, /v1/metrics)
+	// are added to, for grpc the host and port.
+	// +kubebuilder:validation:Pattern=`^https://[^@?#\s]+$`
+	Endpoint string `json:"endpoint"`
+	// Protocol is http/protobuf (the default) or grpc.
+	// +kubebuilder:validation:Enum=http/protobuf;grpc
+	// +optional
+	Protocol string `json:"protocol,omitempty"`
+	// Auth is a tresor secret of type http (bearer_token, or extra_http_headers for a key in a header) that the
+	// operator reads with its tresor role. Its name only: the credential stays in tresor.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.-]{1,200}$`
+	// +optional
+	Auth string `json:"auth,omitempty"`
+	// ResourceAttributes are added to every record's and metric's resource.
+	// +kubebuilder:validation:MaxProperties=32
+	// +optional
+	ResourceAttributes map[string]string `json:"resourceAttributes,omitempty"`
 }
 
 // WorkloadIdentity is an identity in the organisation's IdP that a ServiceAccount is federated into.
@@ -360,6 +401,21 @@ type HugrPlatformStatus struct {
 	// Upgrade is the latest rollout of a node image: where it stands, or how it ended.
 	// +optional
 	Upgrade *UpgradeStatus `json:"upgrade,omitempty"`
+	// Telemetry is how the orchestrator's audit export goes (spec 022), as the leader sees it.
+	// +optional
+	Telemetry *TelemetryStatus `json:"telemetry,omitempty"`
+}
+
+// TelemetryStatus is the audit export's state (spec 022).
+type TelemetryStatus struct {
+	// Healthy: the last export succeeded, or there was nothing to send yet.
+	Healthy bool `json:"healthy"`
+	// LastError is the exporter's last failure, with no URL query and no header.
+	// +optional
+	LastError string `json:"lastError,omitempty"`
+	// Dropped is how many records this process dropped, every cause together.
+	// +optional
+	Dropped int64 `json:"dropped,omitempty"`
 }
 
 // UpgradeStatus is a rollout of a node image across the groups (spec 008): the preconditions, a canary that migrates

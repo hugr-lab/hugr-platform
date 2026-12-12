@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/upgrade"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
@@ -30,6 +31,9 @@ type Server struct {
 	Direct client.Reader
 	Log    logr.Logger
 	Now    func() time.Time
+	// Audit records the refusals and the documents not made (spec 022); a heartbeat or a bootstrap that succeeds
+	// is not recorded. Nil records nothing.
+	Audit *audit.Auditor
 }
 
 // Handler of the node API, health included.
@@ -61,6 +65,16 @@ func (s *Server) node(w http.ResponseWriter, r *http.Request) *Node {
 		}
 		logger.Info("node refused", "path", r.URL.Path, "reason", refusal.Reason, "account", refusal.Account,
 			"pod", refusal.Pod)
+		if refusal.Account != "" {
+			// a bearer that names no account is no node's: not every one of a flood is a record
+			subject := refusal.Pod
+			if subject == "" {
+				subject = refusal.Account
+			}
+			s.Audit.Emit(r.Context(), audit.Event{Kind: "node.refused", Outcome: audit.Refused, ReasonCode: "token",
+				Reason: refusal.Reason, Actor: audit.Node, Subject: subject, Via: audit.ViaNodeAPI, Pod: refusal.Pod,
+				Attrs: []audit.Attr{audit.String("hugr.path", r.URL.Path)}})
+		}
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return nil
 	}
@@ -95,6 +109,9 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// the installation is incomplete: the node would refuse the document, so it is not served
 		s.Log.Info("bootstrap document incomplete", "group", node.Group.Name, "pod", node.Pod.Name, "reason", err.Error())
+		s.Audit.Emit(r.Context(), audit.Event{Kind: "node.bootstrap", Outcome: audit.Failed, ReasonCode: "incomplete",
+			Reason: "the platform's configuration is incomplete", Actor: audit.Node, Subject: node.Pod.Name,
+			Via: audit.ViaNodeAPI, Group: node.Group.Name, Pod: node.Pod.Name})
 		http.Error(w, "the platform's configuration is incomplete", http.StatusServiceUnavailable)
 		return
 	}
@@ -136,6 +153,9 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, nodeproto.ErrForeignNode):
 		s.Log.Info("heartbeat for another node refused", "pod", node.Pod.Name)
+		s.Audit.Emit(r.Context(), audit.Event{Kind: "node.refused", Outcome: audit.Refused, ReasonCode: "foreign",
+			Reason: "a node speaks only for itself", Actor: audit.Node, Subject: node.Pod.Name, Via: audit.ViaNodeAPI,
+			Group: node.Group.Name, Pod: node.Pod.Name, Attrs: []audit.Attr{audit.String("hugr.path", r.URL.Path)}})
 		http.Error(w, "a node speaks only for itself", http.StatusConflict)
 		return
 	case errors.Is(err, nodeproto.ErrTooLarge):

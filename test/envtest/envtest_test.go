@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,6 +43,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/controller"
 	"github.com/hugr-lab/hugr-platform/internal/nodeapi"
@@ -57,6 +59,24 @@ type cluster struct {
 	client    client.Client
 	clientset *kubernetes.Clientset
 	api       http.Handler
+	recorded  *recorded // what the webhooks recorded (spec 022)
+}
+
+type recorded struct {
+	mu     sync.Mutex
+	events []audit.Event
+}
+
+func (r *recorded) of(kind string) []audit.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []audit.Event
+	for _, e := range r.events {
+		if e.Kind == kind {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func start(t *testing.T) *cluster {
@@ -92,9 +112,18 @@ func start(t *testing.T) *cluster {
 	if err := reconciler.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&groupwebhook.GroupValidator{Reader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
+	rec := &recorded{}
+	auditor := audit.New(logr.Discard(), nil)
+	auditor.Tap(func(e audit.Event, _ uint64) {
+		rec.mu.Lock()
+		rec.events = append(rec.events, e)
+		rec.mu.Unlock()
+	})
+	recorder := groupwebhook.NewRecorder(scheme, auditor, "system:serviceaccount:hugr:hugr-platform")
+	if err := (&groupwebhook.GroupValidator{Reader: mgr.GetAPIReader(), Recorder: recorder}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
+	mgr.GetWebhookServer().Register(groupwebhook.AuditPath, &webhook.Admission{Handler: recorder})
 	front := &controller.FrontReconciler{Client: mgr.GetClient(), Scheme: scheme,
 		Settings: build.Settings{FrontImage: "ghcr.io/hugr-lab/hugr-platform:dev"}}
 	if err := front.SetupWithManager(mgr); err != nil {
@@ -126,7 +155,7 @@ func start(t *testing.T) *cluster {
 		Auth:   &nodeapi.Authenticator{Reviewer: nodeapi.KubeReviewer{Client: clientset}, Reader: c, Direct: c, Namespace: ns},
 		Leases: c, Direct: c, Log: logr.Discard(),
 	}
-	cl := &cluster{client: c, clientset: clientset, api: api.Handler()}
+	cl := &cluster{client: c, clientset: clientset, api: api.Handler(), recorded: rec}
 	must(t, c.Create(context.Background(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))
 	must(t, c.Create(context.Background(), platform()))
 	return cl

@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/upgrade"
 	"github.com/hugr-lab/hugr-platform/pkg/autoscale"
@@ -59,6 +61,9 @@ type GroupReconciler struct {
 	Scheme   *runtime.Scheme
 	Settings build.Settings
 	Now      func() time.Time
+	// Audit records the reconcile's decisions (spec 022); the controllers run on the leader alone, so each is
+	// recorded once. Nil records nothing.
+	Audit *audit.Auditor
 }
 
 // +kubebuilder:rbac:groups=platform.hugr.io,resources=hugrplatforms,verbs=get;list;watch
@@ -121,6 +126,7 @@ func (r *GroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if refusal == "" {
 		deployment, err := build.Deployment(r.withImage(ctx, &platform, &group), &group, r.Settings)
 		if err == nil {
+			r.recordRollout(ctx, &group, deployment)
 			err = r.apply(ctx, &group, deployment)
 		}
 		if err != nil && applyErr == nil {
@@ -131,6 +137,13 @@ func (r *GroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		// what runs is kept: the Deployment is left as it is, never scaled away - but a scale-down is applied, the
 		// one change that brings a group back within the plan
 		logger.Info("group refused by the plan", "group", group.Name, "reason", refusal)
+		// recorded when it starts or its reason changes, not at every look
+		if was := meta.FindStatusCondition(status.Conditions, ConditionRefused); was == nil ||
+			was.Status != metav1.ConditionTrue || was.Message != refusal {
+			r.Audit.Emit(ctx, audit.Event{Kind: "group.refused", Outcome: audit.Refused, ReasonCode: "plan",
+				Reason: refusal, Actor: audit.Orchestrator, Resource: "HugrNodeGroup/" + group.Name,
+				Group: group.Name})
+		}
 		setCondition(status, group.Generation, ConditionRefused, metav1.ConditionTrue, "PastPlan", refusal)
 		if err := r.scaleDown(ctx, &group); err != nil && applyErr == nil {
 			applyErr = err
@@ -242,6 +255,49 @@ func PlanOf(platform *v1alpha1.HugrPlatform) plan.Plan {
 		known[name] = true
 	}
 	return plan.Plan{MaxNodes: platform.Spec.Plan.MaxNodes, Sizes: platform.Spec.Plan.Sizes, Known: known}
+}
+
+// recordRollout records a rollout (spec 022) when the Deployment about to be applied replaces the group's pods: what
+// its pod template runs changed - the image (a new one, an upgrade's step), the restart, the size. Who asked is
+// recorded where they asked (group.change, resource.change); this is the orchestrator's doing it.
+func (r *GroupReconciler) recordRollout(ctx context.Context, group *v1alpha1.HugrNodeGroup, next *appsv1.Deployment) {
+	if r.Audit == nil {
+		return
+	}
+	var current appsv1.Deployment
+	if err := r.Get(ctx, types.NamespacedName{Namespace: group.Namespace, Name: build.Name(group)}, &current); err != nil {
+		return // a first Deployment is the group's start, not a rollout
+	}
+	reason, attrs := RolloutReason(&current.Spec.Template, &next.Spec.Template)
+	if reason == "" {
+		return
+	}
+	r.Audit.Emit(ctx, audit.Event{Kind: "rollout", Reason: reason, Actor: audit.Orchestrator,
+		Resource: "HugrNodeGroup/" + group.Name, Group: group.Name, Attrs: attrs})
+}
+
+// RolloutReason says why a pod template replaces the running one ("" when what runs is the same): the node image,
+// the restart, the container's resources.
+func RolloutReason(running, next *corev1.PodTemplateSpec) (string, []audit.Attr) {
+	from, to := build.NodeImage(&running.Spec), build.NodeImage(&next.Spec)
+	switch {
+	case from != to:
+		return "a new node image", []audit.Attr{audit.String("hugr.from", from), audit.String("hugr.to", to)}
+	case running.Annotations[build.AnnotationRestart] != next.Annotations[build.AnnotationRestart]:
+		return "a restart", nil
+	}
+	resources := func(t *corev1.PodTemplateSpec) *corev1.ResourceRequirements {
+		for i := range t.Spec.Containers {
+			if t.Spec.Containers[i].Name == build.NodeName {
+				return &t.Spec.Containers[i].Resources
+			}
+		}
+		return &corev1.ResourceRequirements{}
+	}
+	if !equality.Semantic.DeepEqual(resources(running), resources(next)) {
+		return "a new size", nil
+	}
+	return "", nil
 }
 
 // apply one object of the group, owned by it, by server-side apply: an object unchanged is not written.
@@ -553,6 +609,12 @@ func (r *GroupReconciler) markScaleDown(ctx context.Context, pods []corev1.Pod, 
 		}
 		if err := client.IgnoreNotFound(r.Patch(ctx, pod, patch)); err != nil {
 			log.FromContext(ctx).Info("the scale-down mark not written, next look", "pod", pod.Name, "error", err.Error())
+			continue
+		}
+		if want {
+			r.Audit.Emit(ctx, audit.Event{Kind: "drain", Reason: "marked for a scale-down drain",
+				Actor: audit.Orchestrator, Resource: "Pod/" + pod.Name, Group: pod.Labels[build.LabelGroup],
+				Pod: pod.Name})
 		}
 	}
 }
@@ -623,6 +685,12 @@ func (r *GroupReconciler) answerDemand(ctx context.Context, group *v1alpha1.Hugr
 	}
 	if err := r.Patch(ctx, lease, patch); err != nil {
 		log.FromContext(ctx).Info("demand not answered, next look", "group", group.Name, "error", err.Error())
+		return
+	}
+	if starting {
+		r.Audit.Emit(ctx, audit.Event{Kind: "demand", Reason: "a node starts for a front's demand",
+			Actor: audit.Orchestrator, Resource: "HugrNodeGroup/" + group.Name, Group: group.Name,
+			Attrs: []audit.Attr{audit.String("hugr.resource_group", lease.Annotations[nodeproto.AnnotationDemandGroup])}})
 	}
 }
 
@@ -724,6 +792,9 @@ func (r *GroupReconciler) autoscale(ctx context.Context, group *v1alpha1.HugrNod
 		return
 	}
 	logger.Info("autoscale", "group", group.Name, "from", from, "to", decision.Replicas, "reason", decision.Reason)
+	r.Audit.Emit(ctx, audit.Event{Kind: "autoscale", Reason: decision.Reason, Actor: audit.Orchestrator,
+		Resource: "HugrNodeGroup/" + group.Name, Group: group.Name,
+		Attrs: []audit.Attr{audit.Int("hugr.from", int64(from)), audit.Int("hugr.to", int64(decision.Replicas))}})
 	status.ObservedGeneration = group.Generation
 	status.Scaling.Last = &v1alpha1.ScalingDecision{At: metav1.Time{Time: now}, From: from, To: decision.Replicas,
 		Reason: decision.Reason}

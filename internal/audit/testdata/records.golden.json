@@ -1,0 +1,80 @@
+[
+  {
+    "severity": 9,
+    "severity_text": "INFO",
+    "body": "group.change done",
+    "attributes": {
+      "hugr.actor": "person",
+      "hugr.change": "{\"replicas\":[2,3]}",
+      "hugr.group": "etl",
+      "hugr.kind": "group.change",
+      "hugr.outcome": "done",
+      "hugr.resource": "HugrNodeGroup/etl",
+      "hugr.seq": 1,
+      "hugr.subject": "https://idp.example|alice",
+      "hugr.via": "console"
+    }
+  },
+  {
+    "severity": 9,
+    "severity_text": "INFO",
+    "body": "resource.change done",
+    "attributes": {
+      "hugr.actor": "kubernetes",
+      "hugr.kind": "resource.change",
+      "hugr.operation": "UPDATE",
+      "hugr.outcome": "done",
+      "hugr.resource": "HugrPlatform/hugr",
+      "hugr.seq": 2,
+      "hugr.subject": "kubernetes-admin",
+      "hugr.via": "api"
+    }
+  },
+  {
+    "severity": 9,
+    "severity_text": "INFO",
+    "body": "autoscale done: below the minimum of 1",
+    "attributes": {
+      "hugr.actor": "orchestrator",
+      "hugr.from": 0,
+      "hugr.group": "users",
+      "hugr.kind": "autoscale",
+      "hugr.outcome": "done",
+      "hugr.reason": "below the minimum of 1",
+      "hugr.seq": 3,
+      "hugr.to": 1
+    }
+  },
+  {
+    "severity": 13,
+    "severity_text": "WARN",
+    "body": "node.refused refused: the pod is not of the group's Deployment",
+    "attributes": {
+      "hugr.actor": "node",
+      "hugr.kind": "node.refused",
+      "hugr.outcome": "refused",
+      "hugr.pod": "hugr-node-etl-7d9-abc",
+      "hugr.reason": "the pod is not of the group's Deployment",
+      "hugr.reason_code": "token",
+      "hugr.seq": 4,
+      "hugr.subject": "hugr-node-etl-7d9-abc",
+      "hugr.via": "node-api"
+    }
+  },
+  {
+    "severity": 17,
+    "severity_text": "ERROR",
+    "body": "upgrade.phase failed: the canary did not roll",
+    "attributes": {
+      "hugr.actor": "orchestrator",
+      "hugr.from": "a:1",
+      "hugr.group": "etl",
+      "hugr.kind": "upgrade.phase",
+      "hugr.outcome": "failed",
+      "hugr.phase": "Blocked",
+      "hugr.reason": "the canary did not roll",
+      "hugr.seq": 5,
+      "hugr.to": "a:2"
+    }
+  }
+]
