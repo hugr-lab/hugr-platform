@@ -125,6 +125,8 @@ EXCHANGE
 seed:
   enabled: true
   issuer: "$CLUSTER_ISSUER"
+  # the Job verifies the service by the run's CA (its certificate's)
+  ca: {configMap: hugr-run-ca, key: ca.crt}
   deleteHandoffs: true
   secrets:
     - name: hugr-extension-signing
@@ -200,6 +202,9 @@ install_services() {
 	service_database "$KISTA_NS" kista
 	CLUSTER_ISSUER="$(k get --raw /.well-known/openid-configuration |
 		python3 -c 'import json, sys; print(json.load(sys.stdin)["issuer"])')" || fail "the cluster's ServiceAccount issuer"
+	# the seed Job's trust (spec 021): the run's CA, public, in tresor's namespace
+	k -n "$TRESOR_NS" create configmap hugr-run-ca --from-file=ca.crt="$WORK/ca.crt" --dry-run=client -o yaml |
+		k apply -f - >/dev/null || fail "the run's CA for tresor's seed"
 	tresor_values >"$WORK/tresor-values.yaml"
 	kista_values >"$WORK/kista-values.yaml"
 	helm_ upgrade --install tresor oci://ghcr.io/hugr-lab/charts/tresor-server --version "$tresor_version" \

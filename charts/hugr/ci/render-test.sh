@@ -113,6 +113,9 @@ entry = ("    - grants:\n      - role:hugr-orchestrator\n      name: hugr-extens
 assert out.count(entry) == 1, "the signing secret's seed entry"
 PY021
 echo "ok: its own tresor seeds the signing secret, granted to the operator's role"
+grep -q 'name: hugr-tresor-ca' "$OUT" && grep -q 'value: /var/run/tresor/seed-ca/ca.crt\|seed-ca' "$OUT" ||
+	fail "its own tresor's seed Job does not trust the service's CA"
+echo "ok: its own tresor's seed Job trusts the service's own CA"
 init_entry='subject:{{ .Values.global.clusterIssuer.url }}|system:serviceaccount:{{ .Release.Namespace }}:hugr-init'
 nodes_entry='{"principal":"{{ .Values.global.idp.nodesPrincipal }}","issuer":"{{ .Values.global.idp.issuer }}","types":["acl_user"]}'
 own "a list of its own keeping both entries" '^      - role:x$' \
