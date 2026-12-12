@@ -52,8 +52,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if p.DeletionTimestamp != nil {
 		return ctrl.Result{}, nil
 	}
-	before := p.Status.Extensions.DeepCopy()
-	status := before
+	before := p.Status.Extensions
+	status := before.DeepCopy()
 	if status == nil {
 		status = &v1alpha1.ExtensionsStatus{}
 	}
@@ -89,13 +89,15 @@ func (r *Reconciler) keep(ctx context.Context, p *v1alpha1.HugrPlatform, status 
 	if why := r.keys(ctx, p, tc, status, inUse); why != "" {
 		return why
 	}
-	r.sources(ctx, p, tc, status)
 	env, err := s.Env(ctx, p)
 	if err != nil {
 		return err.Error()
 	}
 	env.Signer = &signer{svc: s, tresor: tc, platform: p, key: status.Signing}
-	if why := r.target(ctx, p, env, status, duckdb, inUse); why != "" {
+	why := r.target(ctx, p, env, status, duckdb, inUse)
+	// the sources' state after the fetches, so their last fetch is this look's
+	r.sources(ctx, p, tc, status)
+	if why != "" {
 		return why
 	}
 	r.collect(ctx, p, status, inUse)

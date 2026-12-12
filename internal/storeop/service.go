@@ -132,6 +132,9 @@ const ByConfiguration = "configuration"
 // Env is what an ensure fetches with for the platform now: its sources, the fetcher over its CA bundle with each
 // source's tresor credential, and the signer by the key the store chose.
 func (s *Service) Env(ctx context.Context, p *v1alpha1.HugrPlatform) (extstore.Env, error) {
+	if s.Roots == nil || s.Tresor == nil {
+		return extstore.Env{}, errors.New("the operator has no tresor client or CA bundle")
+	}
 	roots, err := s.Roots(ctx)
 	if err != nil {
 		return extstore.Env{}, errors.New("the platform's CA bundle is not read")
@@ -263,6 +266,11 @@ func (s *Service) Ensure(ctx context.Context, p *v1alpha1.HugrPlatform, req exts
 	set string) extstore.Result {
 	s.init()
 	res := func() extstore.Result {
+		// present, or a conflict, is answered from the store: no tresor, no source
+		if have, err := s.Store.Entry(set, req.Platform, req.Name); err == nil && have != nil &&
+			(have.Same(req.Source, req.Version) || !req.Update) {
+			return s.ensurer.Ensure(ctx, extstore.Env{}, req, set, nil)
+		}
 		env, err := s.Env(ctx, p)
 		if err != nil {
 			return extstore.Result{Outcome: extstore.Unavailable, Reason: "the orchestrator cannot fetch now: " +
