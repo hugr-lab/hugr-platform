@@ -1,6 +1,6 @@
 # Spec 023: the orchestrator relays policy-write notices to the platform's nodes
 
-- **Status**: draft
+- **Status**: accepted (2026-12-13)
 - **Date**: 2026-12-12
 
 ## Summary
