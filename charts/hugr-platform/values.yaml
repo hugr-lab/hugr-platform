@@ -14,7 +14,8 @@ operator:
   replicas: 2
   resources:
     requests: {cpu: 100m, memory: 128Mi}
-    limits: {memory: 512Mi}
+    # the extension store (spec 021) holds an extension in memory while it is verified and re-signed
+    limits: {memory: 1Gi}
   # spec 022: the operator reads the secrets granted to its role in tresor (platform.spec.operator.tresorRole, default
   # hugr-orchestrator) with a projected token of its ServiceAccount: the cluster issuer's audience in tresor-server's
   # config. tresor gives the role by that issuer's role_rules (the umbrella writes them for its own tresor).

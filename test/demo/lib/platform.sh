@@ -117,8 +117,15 @@ hugr-platform:
     spec:
       node: {image: "$(img hugr-node)", imagePullPolicy: $PULL$NODE_CATALOG}$audience
       heartbeat: {intervalSeconds: 5}
-      # spec 021: the catalog's scanner filled into the store before any node starts, from duckdb's core
+      # spec 021: the catalog's scanner filled into the store before any node starts, from duckdb's core; the store
+      # filled for the cluster's architecture alone (the run publishes that one's hugr_node)
       catalog: {secret: hugr_policy_catalog, extensions: [{name: postgres_scanner, source: core}]}
+      extensions:
+        platforms: [linux_$ARCH]
+        sources:
+          - {name: core}
+          - {name: community}
+          - {name: kista, url: "$KISTA_PREFIX"}
       front: {replicas: 2}
       # the orchestrator's audit (spec 022): platform A's records and counters go to the collector (spec 018), whose
       # certificate the run's CA in the platform's bundle verifies

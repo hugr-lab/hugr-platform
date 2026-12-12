@@ -44,6 +44,10 @@ func (r *UpgradeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if platform.DeletionTimestamp != nil {
 		return ctrl.Result{}, nil
 	}
+	if platform.Status.Extensions == nil || platform.Status.Extensions.Target == "" {
+		// spec 021: nothing to roll before the store has its first set - a fresh install's release is decided with it
+		return ctrl.Result{RequeueAfter: StatusEvery}, nil
+	}
 	groups, err := r.fleet(ctx, &platform)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -86,7 +90,8 @@ func PhaseEvent(before, after *v1alpha1.UpgradeStatus) (audit.Event, bool) {
 }
 
 // StoreCheck is the rollout's precondition under the extension store (spec 021): the target set holds every boot and
-// catalog entry, fetched, verified and re-signed for the platforms the fleet runs.
+// catalog entry, fetched, verified and re-signed for the platforms the fleet runs. The leader fetches again at every
+// look, so a set that lacks an entry waits (a source down, a release not published yet) - it does not block.
 func StoreCheck(platform *v1alpha1.HugrPlatform) upgrade.Check {
 	return func() (string, error) {
 		ext := platform.Status.Extensions
@@ -94,7 +99,7 @@ func StoreCheck(platform *v1alpha1.HugrPlatform) upgrade.Check {
 		case ext == nil || ext.Target == "":
 			return "", errors.New("the extension store has no set yet")
 		case len(ext.Missing) > 0:
-			return "the extension store's set " + ext.Target + " lacks " + strings.Join(ext.Missing, ", "), nil
+			return "", errors.New("the extension store's set " + ext.Target + " lacks " + strings.Join(ext.Missing, ", "))
 		}
 		return "", nil
 	}

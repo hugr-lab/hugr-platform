@@ -50,6 +50,12 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.name
+        # the Go runtime collects before the container's limit, not after it (an extension is held in memory)
+        - name: GOMEMLIMIT
+          valueFrom:
+            resourceFieldRef:
+              resource: limits.memory
+              divisor: "1"
         - name: POD_SERVICE_ACCOUNT # its own writes are recorded where it makes them, not as resource.change
           valueFrom:
             fieldRef:

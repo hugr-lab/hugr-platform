@@ -44,6 +44,12 @@ hugr-platform:
       heartbeat: {intervalSeconds: 5}
       front: {replicas: 1}
       catalog: {secret: hugr_b_policy_catalog, extensions: [{name: postgres_scanner, source: core}]}
+      extensions:
+        platforms: [linux_$ARCH]
+        sources:
+          - {name: core}
+          - {name: community}
+          - {name: kista, url: "$KISTA_PREFIX"}
       # the first policy needs the console's client (how an administrator gets in): B's console, by B's audience
       console:
         clientID: hugr-console
