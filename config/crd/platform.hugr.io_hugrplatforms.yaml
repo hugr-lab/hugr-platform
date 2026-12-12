@@ -66,6 +66,29 @@ spec:
                 description: Catalog names the policy catalog's reserved secret; its
                   type is the catalog's.
                 properties:
+                  extensions:
+                    description: |-
+                      Extensions the catalog needs, filled into the store before any node starts (spec 021). Without them a node
+                      resolves the catalog's scanner from the secret's type and asks for it at its start.
+                    items:
+                      description: CatalogExtension is an extension the policy catalog
+                        needs, filled into the store before any node starts.
+                      properties:
+                        name:
+                          pattern: ^[a-z0-9_]{1,63}$
+                          type: string
+                        source:
+                          pattern: ^[a-z0-9_]{1,63}$
+                          type: string
+                        version:
+                          pattern: ^[A-Za-z0-9._+-]{1,64}$
+                          type: string
+                      required:
+                      - name
+                      - source
+                      type: object
+                    maxItems: 8
+                    type: array
                   schema:
                     description: Schema is the catalog's schema. Default acl.
                     type: string
@@ -144,6 +167,103 @@ spec:
                 required:
                 - audiences
                 - clientID
+                type: object
+              extensions:
+                description: |-
+                  Extensions is the platform's extension store (spec 021): its volume, the sources the orchestrator fetches
+                  from, the tresor secrets that sign, the platforms it fills.
+                properties:
+                  httpfs:
+                    description: HTTPFS is httpfs's source and version. Default the
+                      source core, no version.
+                    properties:
+                      source:
+                        pattern: ^[a-z0-9_]{1,63}$
+                        type: string
+                      version:
+                        pattern: ^[A-Za-z0-9._+-]{1,64}$
+                        type: string
+                    type: object
+                  platforms:
+                    description: Platforms the store fills its boot and catalog entries
+                      for. Default linux_amd64 and linux_arm64.
+                    items:
+                      type: string
+                    type: array
+                  signing:
+                    description: |-
+                      Signing are the tresor secrets (type hugr_extension_signing) whose keys sign the store; one in steady state.
+                      Default [hugr-extension-signing].
+                    items:
+                      type: string
+                    maxItems: 8
+                    type: array
+                  sources:
+                    description: Sources are the repositories the orchestrator fetches
+                      from, in order. core and community are known by name.
+                    items:
+                      description: ExtensionSourceSpec is a repository the orchestrator
+                        fetches from.
+                      properties:
+                        auth:
+                          description: |-
+                            Auth is a tresor secret of type http (bearer_token, extra_http_headers) granted use to the operator's role. Its
+                            name only: the credential stays in tresor.
+                          pattern: ^[A-Za-z0-9_.-]{1,200}$
+                          type: string
+                        keys:
+                          description: |-
+                            Keys: discovery (the source's own .well-known/duckdb-extension-repo.json, the default), or core or community
+                            (duckdb's keys of that name: a mirror of duckdb's repositories). core and community default to their own.
+                          enum:
+                          - discovery
+                          - core
+                          - community
+                          type: string
+                        name:
+                          description: Name of the source, as an install's FROM names
+                            it.
+                          pattern: ^[a-z0-9_]{1,63}$
+                          type: string
+                        url:
+                          description: URL is the repository's https prefix. core
+                            and community default to duckdb's.
+                          pattern: ^https://[^@?#\s]+$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                      x-kubernetes-validations:
+                      - message: a source other than core and community names its
+                          url
+                        rule: has(self.url) || self.name in ['core', 'community']
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  storage:
+                    description: 'Storage is the store''s volume: ReadWriteMany, the
+                      operator''s read-write, the nodes'' read-only.'
+                    properties:
+                      existingClaim:
+                        pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                        type: string
+                      size:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                      storageClassName:
+                        type: string
+                    type: object
+                    x-kubernetes-validations:
+                    - message: the store is existingClaim or a size (with an optional
+                        storageClassName)
+                      rule: has(self.existingClaim) != has(self.size)
+                required:
+                - storage
                 type: object
               firstPolicy:
                 description: |-
@@ -399,6 +519,17 @@ spec:
                       008). Empty: neither is checked.
                     pattern: ^[A-Za-z0-9._+-]{1,64}$
                     type: string
+                  extension:
+                    description: Extension is hugr_node's source and version, which
+                      the store holds before any node starts (spec 021).
+                    properties:
+                      source:
+                        pattern: ^[a-z0-9_]{1,63}$
+                        type: string
+                      version:
+                        pattern: ^[A-Za-z0-9._+-]{1,64}$
+                        type: string
+                    type: object
                   image:
                     description: Image is the hugr-node image.
                     minLength: 1
@@ -407,6 +538,7 @@ spec:
                     description: ImagePullPolicy of the nodes' container.
                     type: string
                 required:
+                - extension
                 - image
                 type: object
               operator:
@@ -449,8 +581,9 @@ spec:
                 - sizes
                 type: object
               repository:
-                description: Repository is the extension repository the nodes trust
-                  by its discovery document.
+                description: |-
+                  Repository is the installation's kista, which the console mounts (spec 003). The nodes trust no repository but
+                  the platform's own (spec 021).
                 properties:
                   name:
                     description: Name is the repository's name on the nodes (CREATE
@@ -1593,10 +1726,10 @@ spec:
                     type: boolean
                 type: object
             required:
+            - extensions
             - idp
             - node
             - plan
-            - repository
             - sizes
             - tresor
             type: object
@@ -1663,6 +1796,84 @@ spec:
                   - type
                   type: object
                 type: array
+              extensionSet:
+                description: ExtensionSet is the store's set every group runs when
+                  no rollout is under way (spec 021), beside Image.
+                type: string
+              extensions:
+                description: Extensions is the store as the leader keeps it (spec
+                  021).
+                properties:
+                  keys:
+                    items:
+                      description: |-
+                        ExtensionKeyStatus is one signing key: its fingerprint, the secret it is of, when it was first seen, and whether a
+                        set in use still needs it.
+                      properties:
+                        fingerprint:
+                          type: string
+                        firstSeen:
+                          format: date-time
+                          type: string
+                        retirable:
+                          type: boolean
+                        secret:
+                          type: string
+                      required:
+                      - fingerprint
+                      - firstSeen
+                      - secret
+                      type: object
+                    type: array
+                  missing:
+                    description: 'Missing is what the target lacks of its boot and
+                      catalog entries: the upgrade waits for it.'
+                    items:
+                      type: string
+                    type: array
+                  reason:
+                    description: Reason the store is not kept (tresor down, no signing
+                      key), the store's last word.
+                    type: string
+                  signing:
+                    description: Signing is the key that signs now; Keys every key
+                      the discovery document lists.
+                    type: string
+                  sources:
+                    description: Sources as the orchestrator last used them.
+                    items:
+                      description: ExtensionSourceStatus is a source as the orchestrator
+                        last used it.
+                      properties:
+                        authState:
+                          description: 'AuthState: public, usable, missing or not_granted'
+                          type: string
+                        lastFetch:
+                          description: 'ExtensionFetchStatus is a fetch''s outcome:
+                            stored, refused or failed, and a fixed reason.'
+                          properties:
+                            at:
+                              format: date-time
+                              type: string
+                            outcome:
+                              type: string
+                            reason:
+                              type: string
+                          required:
+                          - at
+                          - outcome
+                          type: object
+                        name:
+                          type: string
+                      required:
+                      - authState
+                      - name
+                      type: object
+                    type: array
+                  target:
+                    description: 'Target is the newest set: what the groups move to.'
+                    type: string
+                type: object
               image:
                 description: Image is the node image every group runs when no rollout
                   is under way (spec 008).
