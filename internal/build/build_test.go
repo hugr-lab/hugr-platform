@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -16,6 +17,10 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
+// fixtureExt is the store as a group's pods load from it: a set, and the discovery document's one key
+var fixtureExt = Extensions{Set: "v2.0.1-20261212000000-a1b2c3",
+	Keys: []string{"sha256:5f5729b0e3d3e7b99f2b4f905f71a1137e02aeba9d43d95f75d446e35ac97b4d"}}
+
 // Fixture is the platform and group of the tests: a large size with a spill volume, a CA bundle, the quack door.
 func Fixture() (*v1alpha1.HugrPlatform, *v1alpha1.HugrNodeGroup) {
 	platform := &v1alpha1.HugrPlatform{
@@ -25,7 +30,10 @@ func Fixture() (*v1alpha1.HugrPlatform, *v1alpha1.HugrNodeGroup) {
 			IdP:        v1alpha1.IdPSpec{Issuer: "https://login.example/t/v2.0"},
 			Tresor:     v1alpha1.TresorSpec{Host: "tresor.example:443", Scope: "api://tresor/.default"},
 			Repository: v1alpha1.RepositorySpec{Prefix: "https://kista.example/t/prod"},
-			CABundle:   &v1alpha1.CABundleSpec{ConfigMapRef: v1alpha1.ConfigMapKeyRef{Name: "hugr-ca", Key: "ca.crt"}},
+			Extensions: v1alpha1.ExtensionsSpec{Storage: v1alpha1.ExtensionStorageSpec{Claim: "hugr-extensions"},
+				Sources: []v1alpha1.ExtensionSourceSpec{{Name: "core"},
+					{Name: "kista", URL: "https://kista.example/t/prod", Auth: "kista-token"}}},
+			CABundle: &v1alpha1.CABundleSpec{ConfigMapRef: v1alpha1.ConfigMapKeyRef{Name: "hugr-ca", Key: "ca.crt"}},
 			Sizes: map[string]v1alpha1.SizeSpec{"large": {
 				Resources: corev1.ResourceRequirements{
 					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("16"), corev1.ResourceMemory: resource.MustParse("128Gi")},
@@ -78,7 +86,7 @@ func golden(t *testing.T, name string, obj interface{}) {
 // volume, the two projected tokens, restartedAt in the pod template, the doors' certificate.
 func TestGroupObjects(t *testing.T) {
 	platform, group := Fixture()
-	deployment, err := Deployment(platform, group, Settings{OrchestratorURL: "https://hugr-platform.hugr.svc:8443"})
+	deployment, err := Deployment(platform, group, Settings{OrchestratorURL: "https://hugr-platform.hugr.svc:8443"}, fixtureExt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +104,7 @@ func TestDoorsCertificateByCSI(t *testing.T) {
 	platform, group := Fixture()
 	group.Spec.TLS = v1alpha1.TLSSpec{CSI: &v1alpha1.CSICertificate{
 		IssuerRef: v1alpha1.IssuerRef{Name: "hugr-internal", Kind: "ClusterIssuer"}, Duration: "720h"}}
-	deployment, err := Deployment(platform, group, Settings{})
+	deployment, err := Deployment(platform, group, Settings{}, fixtureExt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,12 +140,12 @@ func TestDoorsCertificateByCSI(t *testing.T) {
 	}
 	// neither form, or both: no Deployment
 	group.Spec.TLS = v1alpha1.TLSSpec{}
-	if _, err := Deployment(platform, group, Settings{}); err == nil {
+	if _, err := Deployment(platform, group, Settings{}, fixtureExt); err == nil {
 		t.Error("a group with no doors' certificate is expanded")
 	}
 	group.Spec.TLS = v1alpha1.TLSSpec{SecretRef: &v1alpha1.SecretRef{Name: "hugr-node-etl-tls"},
 		CSI: &v1alpha1.CSICertificate{IssuerRef: v1alpha1.IssuerRef{Name: "hugr-internal"}}}
-	if _, err := Deployment(platform, group, Settings{}); err == nil {
+	if _, err := Deployment(platform, group, Settings{}, fixtureExt); err == nil {
 		t.Error("a group with two doors' certificates is expanded")
 	}
 }
@@ -145,21 +153,21 @@ func TestDoorsCertificateByCSI(t *testing.T) {
 func TestDeploymentRefusesAnUnknownSize(t *testing.T) {
 	platform, group := Fixture()
 	group.Spec.Size = "huge"
-	if _, err := Deployment(platform, group, Settings{}); err == nil {
+	if _, err := Deployment(platform, group, Settings{}, fixtureExt); err == nil {
 		t.Error("a size the platform does not list is expanded")
 	}
 }
 
 func TestRestartedAtRollsThePods(t *testing.T) {
 	platform, group := Fixture()
-	before, _ := Deployment(platform, group, Settings{})
+	before, _ := Deployment(platform, group, Settings{}, fixtureExt)
 	group.Spec.RestartedAt = "2026-10-19T08:00:00Z"
-	after, _ := Deployment(platform, group, Settings{})
+	after, _ := Deployment(platform, group, Settings{}, fixtureExt)
 	if before.Spec.Template.Annotations[AnnotationRestart] == after.Spec.Template.Annotations[AnnotationRestart] {
 		t.Error("a new restartedAt leaves the pod template as it was: nothing would roll")
 	}
 	group.Spec.RestartedAt = ""
-	none, _ := Deployment(platform, group, Settings{})
+	none, _ := Deployment(platform, group, Settings{}, fixtureExt)
 	if _, ok := none.Spec.Template.Annotations[AnnotationRestart]; ok {
 		t.Error("an empty restartedAt is written into the template")
 	}
@@ -184,9 +192,9 @@ func TestDocument(t *testing.T) {
 	if got := HeartbeatSeconds(platform, nil); got != 2 {
 		t.Errorf("interval = %d, want the platform's 2", got)
 	}
-	before, _ := Deployment(platform, group, Settings{})
+	before, _ := Deployment(platform, group, Settings{}, fixtureExt)
 	platform.Spec.Heartbeat.IntervalSeconds = 30
-	after, _ := Deployment(platform, group, Settings{})
+	after, _ := Deployment(platform, group, Settings{}, fixtureExt)
 	if before.Spec.Template.Annotations[AnnotationHeartbeat] == after.Spec.Template.Annotations[AnnotationHeartbeat] {
 		t.Error("a new interval leaves the pod template as it was: pods would beat at one interval, judged at another")
 	}
@@ -243,5 +251,65 @@ func TestCheckSize(t *testing.T) {
 	platform.Spec.Sizes["bare"] = bare
 	if err := CheckSize(platform, "bare"); err == nil {
 		t.Error("a size without a CPU request: the node would get HUGR_POD_CPU 0")
+	}
+}
+
+// spec 021: a node pod loads from the store - its group's set read-only by subPath, the discovery ConfigMap whole and
+// read-only, both named in its template - and needs nothing else for its extensions: no credential, no repository
+func TestStoreMounts(t *testing.T) {
+	platform, group := Fixture()
+	d, err := Deployment(platform, group, Settings{}, fixtureExt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := d.Spec.Template
+	mounts := map[string]corev1.VolumeMount{}
+	for _, m := range pod.Spec.Containers[0].VolumeMounts {
+		mounts[m.Name] = m
+	}
+	if m := mounts["extensions"]; m.MountPath != ExtensionsDir || m.SubPath != "sets/"+fixtureExt.Set || !m.ReadOnly {
+		t.Errorf("the set: %+v", m)
+	}
+	if m := mounts["repository"]; m.MountPath != RepositoryDir || m.SubPath != "" || !m.ReadOnly {
+		t.Errorf("the discovery folder: %+v", m)
+	}
+	for _, v := range pod.Spec.Volumes {
+		switch v.Name {
+		case "extensions":
+			if v.PersistentVolumeClaim == nil || v.PersistentVolumeClaim.ClaimName != "hugr-extensions" ||
+				!v.PersistentVolumeClaim.ReadOnly {
+				t.Errorf("the store's claim: %+v", v)
+			}
+		case "repository":
+			if v.ConfigMap == nil || v.ConfigMap.Name != DiscoveryConfigMap ||
+				v.ConfigMap.Items[0].Path != ".well-known/"+DiscoveryKey {
+				t.Errorf("the discovery ConfigMap: %+v", v)
+			}
+		}
+	}
+	if pod.Annotations[AnnotationExtensionSet] != fixtureExt.Set ||
+		pod.Annotations[AnnotationExtensionKeys] != fixtureExt.Keys[0] {
+		t.Errorf("the template names the set and the keys: %v", pod.Annotations)
+	}
+	for _, e := range pod.Spec.Containers[0].Env {
+		if strings.Contains(e.Name, "REPOSITOR") && e.Name != "HUGR_REPOSITORY_DIR" || strings.Contains(e.Value, "kista") {
+			t.Errorf("an extension source reaches the pod: %s=%s", e.Name, e.Value)
+		}
+	}
+	// a key added is a template change: the groups roll
+	rotated := fixtureExt
+	rotated.Keys = append(append([]string{}, fixtureExt.Keys...), "sha256:"+strings.Repeat("b", 64))
+	next, _ := Deployment(platform, group, Settings{}, rotated)
+	if next.Spec.Template.Annotations[AnnotationExtensionKeys] == pod.Annotations[AnnotationExtensionKeys] {
+		t.Error("a new key leaves the template as it was")
+	}
+	for name, ext := range map[string]Extensions{"no set": {Keys: fixtureExt.Keys}, "no key": {Set: "s"}} {
+		if _, err := Deployment(platform, group, Settings{}, ext); err == nil {
+			t.Errorf("%s: a Deployment is made", name)
+		}
+	}
+	platform.Spec.Extensions.Storage.Claim = ""
+	if _, err := Deployment(platform, group, Settings{}, fixtureExt); err == nil {
+		t.Error("no store claim: a Deployment is made")
 	}
 }

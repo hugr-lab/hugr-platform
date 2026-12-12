@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -53,6 +54,25 @@ const (
 	TokenSeconds     = 3600
 	NodeUID          = 10001
 )
+
+// The store in a node pod (spec 021, hugr-node spec 056): the group's set, read-only, as its only extension
+// directory, and the platform repository's discovery folder - a ConfigMap, apart from the store's volume.
+const (
+	ExtensionsDir           = "/var/lib/hugr-node/extensions"
+	RepositoryDir           = "/var/lib/hugr-node/repository"
+	DiscoveryConfigMap      = "hugr-extension-repository"
+	DiscoveryKey            = "duckdb-extension-repo.json"
+	DiscoveryFingerprints   = "fingerprints" // the ConfigMap's key of the document's keys' fingerprints
+	AnnotationExtensionSet  = "platform.hugr.io/extension-set"
+	AnnotationExtensionKeys = "platform.hugr.io/extension-keys"
+)
+
+// Extensions is what a group's pods load from: the set they mount, and the keys the discovery document lists (their
+// fingerprints, in the pod template: a new key is a template change, so the groups roll).
+type Extensions struct {
+	Set  string
+	Keys []string
+}
 
 // Settings are the operator's own: where the nodes reach it, and the front's image (its own, spec 002 Q1).
 type Settings struct {
@@ -105,10 +125,20 @@ func ServiceAccount(group *v1alpha1.HugrNodeGroup) *corev1.ServiceAccount {
 
 // Deployment runs the group's nodes. Not a StatefulSet: a scale-down removes the pod with the lowest deletion cost
 // (the fewest sessions), not the highest ordinal.
-func Deployment(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, settings Settings) (*appsv1.Deployment, error) {
+func Deployment(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, settings Settings,
+	ext Extensions) (*appsv1.Deployment, error) {
 	size, ok := platform.Spec.Sizes[group.Spec.Size]
 	if !ok {
 		return nil, fmt.Errorf("the size %q is not one the platform lists", group.Spec.Size)
+	}
+	if ext.Set == "" {
+		return nil, fmt.Errorf("the extension store has no set for the nodes yet")
+	}
+	if len(ext.Keys) == 0 {
+		return nil, fmt.Errorf("the extension store's discovery document lists no key yet")
+	}
+	if platform.Spec.Extensions.Storage.Claim == "" {
+		return nil, fmt.Errorf("the platform names no store claim (spec.extensions.storage.claim)")
 	}
 	drain := group.EffectiveDrainSeconds()
 	env := []corev1.EnvVar{
@@ -118,6 +148,8 @@ func Deployment(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, 
 		{Name: "HUGR_FLIGHT", Value: "grpc+tls://0.0.0.0:" + strconv.Itoa(FlightPort)},
 		{Name: "HUGR_FLIGHT_CERT", Value: TLSDir + "/tls.crt"},
 		{Name: "HUGR_FLIGHT_KEY", Value: TLSDir + "/tls.key"},
+		{Name: "HUGR_EXTENSIONS_DIR", Value: ExtensionsDir},
+		{Name: "HUGR_REPOSITORY_DIR", Value: RepositoryDir},
 	}
 	ports := []corev1.ContainerPort{{Name: "flight", ContainerPort: FlightPort, Protocol: corev1.ProtocolTCP}}
 	if group.Spec.Doors.Quack {
@@ -161,12 +193,20 @@ func Deployment(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, 
 		{Name: "tls", VolumeSource: doors},
 		{Name: "home", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: ptr(resource.MustParse(HomeSize))}}},
 		{Name: "temp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &tempSize}}},
+		{Name: "extensions", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+			ClaimName: platform.Spec.Extensions.Storage.Claim, ReadOnly: true}}},
+		// mounted whole, not by subPath: the kubelet refreshes it, though a node reads it at its start only
+		{Name: "repository", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+			LocalObjectReference: corev1.LocalObjectReference{Name: DiscoveryConfigMap},
+			Items:                []corev1.KeyToPath{{Key: DiscoveryKey, Path: ".well-known/" + DiscoveryKey}}}}},
 	}
 	mounts := []corev1.VolumeMount{
 		{Name: "tokens", MountPath: TokensDir, ReadOnly: true},
 		{Name: "tls", MountPath: TLSDir, ReadOnly: true},
 		{Name: "home", MountPath: HomeDir},
 		{Name: "temp", MountPath: TempDir},
+		{Name: "extensions", MountPath: ExtensionsDir, SubPath: "sets/" + ext.Set, ReadOnly: true},
+		{Name: "repository", MountPath: RepositoryDir, ReadOnly: true},
 	}
 	if platform.Spec.CABundle != nil {
 		ref := platform.Spec.CABundle.ConfigMapRef
@@ -177,7 +217,8 @@ func Deployment(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, 
 	}
 
 	podLabels := labels(group)
-	annotations := map[string]string{AnnotationHeartbeat: strconv.Itoa(int(platform.EffectiveHeartbeatSeconds()))}
+	annotations := map[string]string{AnnotationHeartbeat: strconv.Itoa(int(platform.EffectiveHeartbeatSeconds())),
+		AnnotationExtensionSet: ext.Set, AnnotationExtensionKeys: strings.Join(ext.Keys, ",")}
 	if group.Spec.RestartedAt != "" {
 		annotations[AnnotationRestart] = group.Spec.RestartedAt
 	}
@@ -311,9 +352,14 @@ func HeartbeatSeconds(platform *v1alpha1.HugrPlatform, annotations map[string]st
 
 // Document is the bootstrap document a pod of the group gets: pointers and names only, its interval the pod's own.
 func Document(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, pod string, interval int32) nodeproto.Document {
-	repository := platform.Spec.Repository.Name
-	if repository == "" {
-		repository = v1alpha1.DefaultRepositoryName
+	sources := []string{}
+	for _, s := range platform.Spec.Extensions.Sources {
+		sources = append(sources, s.Name)
+	}
+	var catalogExtensions []nodeproto.CatalogExtension
+	for _, e := range platform.Spec.Catalog.Extensions {
+		catalogExtensions = append(catalogExtensions, nodeproto.CatalogExtension{Name: e.Name, Repository: e.Source,
+			Version: e.Version})
 	}
 	secret := platform.Spec.Catalog.Secret
 	if secret == "" {
@@ -329,8 +375,8 @@ func Document(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, po
 		NodeLabel: pod,
 		Tresor: nodeproto.Tresor{Host: platform.Spec.Tresor.Host, Identity: nodeproto.Identity{
 			Issuer: platform.Spec.IdP.Issuer, ClientID: group.Spec.Identity.ClientID, Scope: platform.Spec.Tresor.Scope}},
-		Repository: nodeproto.Repository{Name: repository, Prefix: platform.Spec.Repository.Prefix},
-		Catalog:    nodeproto.Catalog{Secret: secret, Schema: schema},
+		Extensions: nodeproto.Extensions{Repository: nodeproto.ExtensionsRepository, Sources: sources},
+		Catalog:    nodeproto.Catalog{Secret: secret, Schema: schema, Extensions: catalogExtensions},
 		Heartbeat:  nodeproto.Heartbeat{IntervalSeconds: int(interval)},
 	}
 }

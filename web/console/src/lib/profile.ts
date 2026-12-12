@@ -88,8 +88,10 @@ export function changeProblem(c: ProfileChange): string | undefined {
     case 'install':
     case 'update':
       if (!bare.test(c.extension ?? '')) return 'Name the extension (letters, digits, _).'
-      if (!line(c.version)) return 'Give its version.'
-      if (c.repository && !bare.test(c.repository)) return 'A repository is a plain name.'
+      // spec 021: the version is optional; an install names its source, an update keeps the item's without one
+      if (c.version !== undefined && c.version !== '' && !line(c.version)) return 'A version is one line.'
+      if (c.action === 'install' && !c.repository) return 'Choose the source it comes from.'
+      if (c.repository && !bare.test(c.repository)) return 'A source is a plain name.'
       return undefined
     case 'remove':
       return bare.test(c.extension ?? '') ? undefined : 'Name the extension (letters, digits, _).'

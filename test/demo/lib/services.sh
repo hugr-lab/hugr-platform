@@ -99,6 +99,11 @@ EXCHANGE
       ca_file: "$([ "$private" = false ] || echo /var/run/tresor/cluster/ca.crt)"
       discovery_token_file: "$([ "$private" = false ] || echo /var/run/tresor/cluster/token)"
       service: {claim: kubernetes.io, client_claim: sub}
+      # the platforms' operators (hugr-platform specs 021, 022): the role their secrets - the signing key, a source's
+      # credential, the audit destination's - grant use to, by each operator's exact subject
+      role_rules:
+        - {subject: "system:serviceaccount:hugr:hugr-platform", roles: [hugr-orchestrator]}
+        - {subject: "system:serviceaccount:hugr-b:hugr-platform", roles: [hugr-orchestrator]}
   policy:
     # the platform's hugr-init (it writes the catalog's secret), the seeder (the demo's data) and the console stand's
     # person (spec 003: tresor's console mounted)
@@ -115,6 +120,19 @@ EXCHANGE
     # console's group c's too (tresor-server 0.7.5, spec 031); only the nodes' service accounts hold it
     actors:
       - {principal: "role:hugr_node", issuer: "$IDP_ISSUER", verbs: [use]}
+# spec 021 (tresor-server 0.11.0): the platforms' signing key, made at the first deploy inside tresor (sealed, never
+# exported), its use the operators' role's alone
+seed:
+  enabled: true
+  issuer: "$CLUSTER_ISSUER"
+  # the Job verifies the service by the run's CA (its certificate's)
+  ca: {configMap: hugr-run-ca, key: ca.crt}
+  deleteHandoffs: true
+  secrets:
+    - name: hugr-extension-signing
+      type: hugr_extension_signing
+      params: {algorithm: rsa-2048-pkcs1v15-sha256, sign: "mint+sign://generate"}
+      grants: ["role:hugr-orchestrator"]
 YAML
 }
 
@@ -184,6 +202,9 @@ install_services() {
 	service_database "$KISTA_NS" kista
 	CLUSTER_ISSUER="$(k get --raw /.well-known/openid-configuration |
 		python3 -c 'import json, sys; print(json.load(sys.stdin)["issuer"])')" || fail "the cluster's ServiceAccount issuer"
+	# the seed Job's trust (spec 021): the run's CA, public, in tresor's namespace
+	k -n "$TRESOR_NS" create configmap hugr-run-ca --from-file=ca.crt="$WORK/ca.crt" --dry-run=client -o yaml |
+		k apply -f - >/dev/null || fail "the run's CA for tresor's seed"
 	tresor_values >"$WORK/tresor-values.yaml"
 	kista_values >"$WORK/kista-values.yaml"
 	helm_ upgrade --install tresor oci://ghcr.io/hugr-lab/charts/tresor-server --version "$tresor_version" \

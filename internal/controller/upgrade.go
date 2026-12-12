@@ -2,10 +2,8 @@ package controller
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
-	"net/http"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -25,12 +23,10 @@ import (
 
 // UpgradeReconciler moves a platform's groups onto a new node image in order (spec 008): it reads what each group
 // runs and writes the platform's status.image and status.upgrade. The group reconciler gives each group its image
-// (upgrade.ImageFor), and the node API serves the canary its migration flag.
+// (upgrade.ReleaseFor), and the node API serves the canary its migration flag.
 type UpgradeReconciler struct {
 	client.Client
-	// Repository answers what the repository lacks for the target (upgrade.Repository by default)
-	Repository func(ctx context.Context, platform *v1alpha1.HugrPlatform, platforms, extensions []string) (string, error)
-	Now        func() time.Time
+	Now func() time.Time
 	// Audit records each phase the rollout enters (spec 022). Nil records nothing.
 	Audit *audit.Auditor
 }
@@ -48,22 +44,22 @@ func (r *UpgradeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if platform.DeletionTimestamp != nil {
 		return ctrl.Result{}, nil
 	}
-	groups, platforms, extensions, err := r.fleet(ctx, &platform)
+	if platform.Status.Extensions == nil || platform.Status.Extensions.Target == "" {
+		// spec 021: nothing to roll before the store has its first set - a fresh install's release is decided with it
+		return ctrl.Result{RequeueAfter: StatusEvery}, nil
+	}
+	groups, err := r.fleet(ctx, &platform)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	check := func() (string, error) {
-		if platform.Spec.Node.DuckDBVersion == "" || len(platforms) == 0 || len(extensions) == 0 {
-			return "", nil // nothing to judge by: a release that names no DuckDB, or a fleet that reports none
-		}
-		return r.repository(ctx, &platform, platforms, extensions)
-	}
-	image, up := upgrade.Decide(r.now(), upgrade.TargetOf(&platform), platform.Status.Image, platform.Status.Upgrade,
-		groups, check)
-	if image != platform.Status.Image || !equality.Semantic.DeepEqual(up, platform.Status.Upgrade) {
+	release, up := upgrade.Decide(r.now(), upgrade.TargetOf(&platform), upgrade.StatusRelease(&platform),
+		platform.Status.Upgrade, groups, StoreCheck(&platform))
+	image, set := upgrade.SplitRelease(release)
+	if image != platform.Status.Image || set != platform.Status.ExtensionSet ||
+		!equality.Semantic.DeepEqual(up, platform.Status.Upgrade) {
 		// the rollout's fields are this reconciler's alone: a merge patch of them, whatever else the status holds
 		original := platform.DeepCopy()
-		platform.Status.Image, platform.Status.Upgrade = image, up
+		platform.Status.Image, platform.Status.ExtensionSet, platform.Status.Upgrade = image, set, up
 		if err := r.Status().Patch(ctx, &platform, client.MergeFrom(original)); err != nil {
 			return ctrl.Result{}, client.IgnoreNotFound(err)
 		}
@@ -93,16 +89,29 @@ func PhaseEvent(before, after *v1alpha1.UpgradeStatus) (audit.Event, bool) {
 	return e, true
 }
 
-// fleet is the platform's groups as the rollout sees them, with the platforms its nodes run and the catalog's
-// extensions they installed from the repository (what a new release must find there).
-func (r *UpgradeReconciler) fleet(ctx context.Context, platform *v1alpha1.HugrPlatform) ([]upgrade.Group, []string,
-	[]string, error) {
+// StoreCheck is the rollout's precondition under the extension store (spec 021): the target set holds every boot and
+// catalog entry, fetched, verified and re-signed for the platforms the fleet runs. The leader fetches again at every
+// look, so a set that lacks an entry waits (a source down, a release not published yet) - it does not block.
+func StoreCheck(platform *v1alpha1.HugrPlatform) upgrade.Check {
+	return func() (string, error) {
+		ext := platform.Status.Extensions
+		switch {
+		case ext == nil || ext.Target == "":
+			return "", errors.New("the extension store has no set yet")
+		case len(ext.Missing) > 0:
+			return "", errors.New("the extension store's set " + ext.Target + " lacks " + strings.Join(ext.Missing, ", "))
+		}
+		return "", nil
+	}
+}
+
+// fleet is the platform's groups as the rollout sees them: each one's release (its image and set) and its nodes'.
+func (r *UpgradeReconciler) fleet(ctx context.Context, platform *v1alpha1.HugrPlatform) ([]upgrade.Group, error) {
 	var groups v1alpha1.HugrNodeGroupList
 	if err := r.List(ctx, &groups, client.InNamespace(platform.Namespace)); err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	var out []upgrade.Group
-	var platforms, extensions []string
 	now := r.now()
 	defaultGroup := ""
 	if platform.Spec.FirstPolicy != nil {
@@ -120,20 +129,20 @@ func (r *UpgradeReconciler) fleet(ctx context.Context, platform *v1alpha1.HugrPl
 		switch {
 		case apierrors.IsNotFound(err):
 		case err != nil:
-			return nil, nil, nil, err
+			return nil, err
 		default:
-			g.Image = build.NodeImage(&deployment.Spec.Template.Spec)
+			g.Image = ReleaseOf(&deployment.Spec.Template)
 			g.Rolled, g.Failed = DeploymentRolled(&deployment)
 		}
 		var pods corev1.PodList
 		if err := r.List(ctx, &pods, client.InNamespace(group.Namespace),
 			client.MatchingLabels(build.SelectorLabels(group))); err != nil {
-			return nil, nil, nil, err
+			return nil, err
 		}
 		var leases coordinationv1.LeaseList
 		if err := r.List(ctx, &leases, client.InNamespace(group.Namespace),
 			client.MatchingLabels{build.LabelGroup: group.Name}); err != nil {
-			return nil, nil, nil, err
+			return nil, err
 		}
 		byPod := map[string]*coordinationv1.Lease{}
 		for j := range leases.Items {
@@ -153,15 +162,19 @@ func (r *UpgradeReconciler) fleet(ctx context.Context, platform *v1alpha1.HugrPl
 			if s.GroupDefault && defaultGroup == "" {
 				g.Default = true // no first policy names it: the nodes say which group the policy's default is
 			}
-			g.Nodes = append(g.Nodes, upgrade.Node{Name: pod.Name, Image: build.NodeImage(&pod.Spec),
+			g.Nodes = append(g.Nodes, upgrade.Node{Name: pod.Name,
+				Image:         upgrade.Release(build.NodeImage(&pod.Spec), pod.Annotations[build.AnnotationExtensionSet]),
 				DuckDBVersion: s.DuckDBVersion, CatalogBuild: s.CatalogBuild, CatalogSchema: s.CatalogSchema,
 				CatalogMinReader: s.CatalogMinReader})
-			platforms = append(platforms, s.Platform)
-			extensions = append(extensions, s.CatalogExtension)
 		}
 		out = append(out, g)
 	}
-	return out, platforms, extensions, nil
+	return out, nil
+}
+
+// ReleaseOf a pod template: its node image and the set it mounts.
+func ReleaseOf(t *corev1.PodTemplateSpec) string {
+	return upgrade.Release(build.NodeImage(&t.Spec), t.Annotations[build.AnnotationExtensionSet])
 }
 
 // DeploymentRolled says whether a Deployment runs only its template - its generation observed, every replica updated
@@ -182,32 +195,6 @@ func DeploymentRolled(d *appsv1.Deployment) (bool, string) {
 	}
 	s := d.Status
 	return s.UpdatedReplicas == want && s.AvailableReplicas == want && s.Replicas == want, ""
-}
-
-// repository asks the platform's repository, trusting the platform's CA bundle (the one its nodes trust) or else the
-// operator's own roots.
-func (r *UpgradeReconciler) repository(ctx context.Context, platform *v1alpha1.HugrPlatform, platforms,
-	extensions []string) (string, error) {
-	if r.Repository != nil {
-		return r.Repository(ctx, platform, platforms, extensions)
-	}
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	if ref := platform.Spec.CABundle; ref != nil {
-		var cm corev1.ConfigMap
-		key := types.NamespacedName{Namespace: platform.Namespace, Name: ref.ConfigMapRef.Name}
-		if err := r.Get(ctx, key, &cm); err != nil {
-			return "", err
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM([]byte(cm.Data[ref.ConfigMapRef.Key])) {
-			return "", errors.New("the platform's CA bundle holds no certificate")
-		}
-		tlsConfig.RootCAs = pool
-	}
-	httpClient := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsConfig,
-		Proxy: http.ProxyFromEnvironment}}
-	return upgrade.Repository(ctx, httpClient, platform.Spec.Repository.Prefix, platform.Spec.Node.DuckDBVersion,
-		platforms, extensions)
 }
 
 func (r *UpgradeReconciler) now() time.Time {

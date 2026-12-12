@@ -157,7 +157,13 @@ func start(t *testing.T) *cluster {
 	}
 	cl := &cluster{client: c, clientset: clientset, api: api.Handler(), recorded: rec}
 	must(t, c.Create(context.Background(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))
-	must(t, c.Create(context.Background(), platform()))
+	p := platform()
+	must(t, c.Create(context.Background(), p))
+	// spec 021: the store as its leader writes it - a set and the discovery document's key - so groups are built
+	p.Status.Extensions = &v1alpha1.ExtensionsStatus{Target: "v2.0.1-20261212000000-a1b2c3"}
+	must(t, c.Status().Update(context.Background(), p))
+	must(t, c.Create(context.Background(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: build.DiscoveryConfigMap,
+		Namespace: ns}, Data: map[string]string{build.DiscoveryFingerprints: "sha256:" + strings.Repeat("a", 64)}}))
 	return cl
 }
 
@@ -174,6 +180,7 @@ func platform() *v1alpha1.HugrPlatform {
 			IdP:        v1alpha1.IdPSpec{Issuer: "https://login.example/t/v2.0"},
 			Tresor:     v1alpha1.TresorSpec{Host: "tresor.example:443"},
 			Repository: v1alpha1.RepositorySpec{Prefix: "https://kista.example/t/prod"},
+			Extensions: v1alpha1.ExtensionsSpec{Storage: v1alpha1.ExtensionStorageSpec{Claim: "hugr-extensions"}},
 			Heartbeat:  v1alpha1.HeartbeatSpec{IntervalSeconds: 1},
 			Sizes:      map[string]v1alpha1.SizeSpec{"small": size},
 			Plan:       v1alpha1.PlanSpec{MaxNodes: 4, Sizes: []string{"small"}},

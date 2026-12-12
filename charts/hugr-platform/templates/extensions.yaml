@@ -1,0 +1,22 @@
+{{/* The extension store's volume (spec 021): ReadWriteMany, the operator's read-write, the node pods' read-only.
+Kept when the release goes (resource-policy keep): the store is re-filled from the sources, but a set in use is not
+taken from running nodes. */}}
+{{- if not .Values.extensions.storage.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "hugr.extensionsClaim" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hugr.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteMany]
+  {{- with .Values.extensions.storage.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.extensions.storage.size }}
+{{- end }}

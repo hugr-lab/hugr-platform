@@ -29,6 +29,9 @@ global:
   clusterIssuer: {url: "$CLUSTER_ISSUER", private: $private}
   duckdbVersion: "$DUCKDB_VERSION"
 hugr-platform:
+  # spec 021: B's own store on a volume of its own
+  extensions:
+    storage: {storageClassName: $STORE_CLASS, size: 10Gi}
   operator:
     image: {repository: "${operator%:*}", tag: "${operator##*:}", pullPolicy: $PULL}
     replicas: 1
@@ -40,7 +43,13 @@ hugr-platform:
       node: {image: "$(img hugr-node)", imagePullPolicy: $PULL$NODE_CATALOG}$([ -z "$IDP_FEDERATION_AUDIENCE" ] || printf '\n      idp: {federationAudience: "%s"}' "$IDP_FEDERATION_AUDIENCE")
       heartbeat: {intervalSeconds: 5}
       front: {replicas: 1}
-      catalog: {secret: hugr_b_policy_catalog}
+      catalog: {secret: hugr_b_policy_catalog, extensions: [{name: postgres_scanner, source: core}]}
+      extensions:
+        platforms: [linux_$ARCH]
+        sources:
+          - {name: core}
+          - {name: community}
+          - {name: kista, url: "$KISTA_PREFIX"}
       # the first policy needs the console's client (how an administrator gets in): B's console, by B's audience
       console:
         clientID: hugr-console
@@ -83,6 +92,7 @@ install_platform_b() {
 	k -n "$B_NS" delete secret hugr-init-db-admin --ignore-not-found >/dev/null
 	k -n "$B_NS" create secret generic hugr-init-db-admin --from-literal=username=postgres \
 		--from-file=password="$WORK/secrets/pg" >/dev/null || fail "B's hugr-init administrator Secret"
+	install_store_volume hugr-extension-store-b /tmp/hugr-extension-store-b
 	b_chart_values >"$WORK/chart-values-b.yaml"
 	local cas=(--set-file "global.database.caCert=$WORK/ca.crt")
 	[ "$IDP_NAME" != Keycloak ] || cas+=(--set-file "global.idp.caCert=$WORK/ca.crt")
@@ -114,8 +124,8 @@ install_platform_b() {
 seed_b() {
 	step "B's data and its consumer: the source sales_b, the catalog shared, platform_a for A's nodes - one Job"
 	cat >"$WORK/seed-b.sql" <<SQL
-INSTALL postgres_scanner FROM core;
-LOAD postgres_scanner FROM core;
+INSTALL postgres_scanner FROM platform;
+LOAD postgres_scanner FROM platform;
 CREATE OR REPLACE PERSISTENT SECRET sales_b IN owner (TYPE postgres, HOST 'pg.db.svc', PORT '5432', DATABASE 'sales_b',
     USER 'sales_reader', PASSWORD '$(secret_value pg-sales)');
 CALL owner.grant_secret('sales_b', '$B_PRINCIPAL', ['use']);

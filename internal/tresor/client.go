@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -256,4 +257,59 @@ func readToken(path string) (string, error) {
 		return "", errors.New("the operator's projected token file for tresor holds no token")
 	}
 	return token, nil
+}
+
+// ErrRateLimited: tresor refused a mint for the caller's rate (429): try again later.
+var ErrRateLimited = errors.New("tresor limits the operator's mints for now")
+
+// SigningKeys are a signing secret's public keys (spec 021: a hugr_extension_signing secret, tresor's sign): base64
+// DER SPKI, computed by tresor on each read, never empty, with when they must be read again.
+func (c *Client) SigningKeys(ctx context.Context, name string) ([]string, time.Time, error) {
+	s, err := c.Secret(ctx, name)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	p, ok := s.Params["public_keys"]
+	if !ok {
+		return nil, time.Time{}, fmt.Errorf("the secret %q lists no public_keys", name)
+	}
+	var keys []string
+	if err := json.Unmarshal(p.Value, &keys); err != nil || len(keys) == 0 {
+		return nil, time.Time{}, fmt.Errorf("the secret %q: public_keys is not a list of keys", name)
+	}
+	if sign, ok := s.Params["sign"]; !ok || !strings.HasPrefix(sign.Text, "mint+sign://") {
+		return nil, time.Time{}, fmt.Errorf("the secret %q signs nothing: no mint+sign:// param", name)
+	}
+	expires := time.Now().Add(time.Minute)
+	if s.ExpiresAt != nil {
+		expires = *s.ExpiresAt
+	}
+	return keys, expires, nil
+}
+
+// Sign asks tresor to sign a digest with the secret's key named by its fingerprint (tresor's sign operation): the
+// signature, which tresor verified before answering.
+func (c *Client) Sign(ctx context.Context, secret string, digest []byte, fingerprint string) ([]byte, error) {
+	api, err := c.discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body, _ := json.Marshal(map[string]any{"param": "sign", "operation": "sign",
+		"input": base64.StdEncoding.EncodeToString(digest), "context": map[string]string{"key": fingerprint}})
+	var answer struct {
+		Value string `json:"value"`
+	}
+	err = c.do(ctx, http.MethodPost, api+"/v1/secrets/"+url.PathEscape(secret)+"/mint", body, true, &answer)
+	var refused *Error
+	if errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests {
+		return nil, ErrRateLimited
+	}
+	if err != nil {
+		return nil, err
+	}
+	sig, err := base64.StdEncoding.DecodeString(answer.Value)
+	if err != nil {
+		return nil, errors.New("tresor's signature is not base64")
+	}
+	return sig, nil
 }

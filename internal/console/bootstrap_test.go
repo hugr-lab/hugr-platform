@@ -63,14 +63,14 @@ func TestGroupBootstrap(t *testing.T) {
 	if code != 200 || !out.Served || out.Refused != "" || d.NodeGroup != "etl" || d.NodeLabel != PodPlaceholder ||
 		d.Tresor.Host != "tresor.hugr-tresor.svc:443" || d.Tresor.Identity.ClientID != "hugr-node-etl" ||
 		d.Tresor.Identity.Issuer != "https://login.example.org" || d.Catalog.Secret != v1alpha1.DefaultCatalogSecret ||
-		d.Catalog.Migrate || d.Repository.Prefix != "https://kista.example.org/ext/corp/prod" ||
+		d.Catalog.Migrate || d.Extensions.Repository != "platform" ||
 		d.Heartbeat.IntervalSeconds != 7 || d.FirstPolicy == nil || d.FirstPolicy.Administrators != "platform_admin" {
 		t.Fatalf("a complete platform's document: %d %+v", code, out)
 	}
 	sameAsAPod(t, h, &out)
 
 	// the rollout's canary: the group's new nodes, made from the target image, migrate the catalog; another group not
-	platform.Status.Upgrade = &v1alpha1.UpgradeStatus{To: platform.Spec.Node.Image, Phase: upgrade.PhaseCanary,
+	platform.Status.Upgrade = &v1alpha1.UpgradeStatus{To: upgrade.TargetRelease(&platform), Phase: upgrade.PhaseCanary,
 		Group: "etl", Migrate: true}
 	if err := h.kube.Update(ctx, &platform); err != nil { // the fake keeps the status with the object
 		t.Fatal(err)
@@ -110,13 +110,16 @@ func sameAsAPod(t *testing.T, h *harness, out *BootstrapAnswer) {
 	_ = h.kube.Get(ctx, client.ObjectKey{Namespace: "hugr", Name: "etl"}, &etl)
 	_ = h.kube.List(ctx, &groups, client.InNamespace("hugr"))
 	with := platform.DeepCopy()
-	with.Spec.Node.Image = upgrade.ImageFor(&platform, etl.Name, "")
-	deployment, err := build.Deployment(with, &etl, build.Settings{OrchestratorURL: "https://hugr-platform.hugr.svc"})
+	image, set := upgrade.SplitRelease(upgrade.ReleaseFor(&platform, etl.Name, ""))
+	with.Spec.Node.Image = image
+	deployment, err := build.Deployment(with, &etl, build.Settings{OrchestratorURL: "https://hugr-platform.hugr.svc"},
+		build.Extensions{Set: set, Keys: []string{"sha256:k"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	pod := deployment.Spec.Template
-	served, err := nodeapi.NodeDocument(&platform, &etl, groups.Items, "hugr-node-etl-a", build.NodeImage(&pod.Spec),
+	served, err := nodeapi.NodeDocument(&platform, &etl, groups.Items, "hugr-node-etl-a",
+		upgrade.Release(build.NodeImage(&pod.Spec), pod.Annotations[build.AnnotationExtensionSet]),
 		build.HeartbeatSeconds(&platform, pod.Annotations))
 	served.NodeLabel = PodPlaceholder
 	a, _ := json.Marshal(served)

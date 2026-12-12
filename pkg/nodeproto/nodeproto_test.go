@@ -13,9 +13,10 @@ func validDocument() Document {
 	return Document{
 		Version: 2, NodeGroup: "etl", NodeLabel: "hugr-node-etl-7f9c-x2k8p",
 		Tresor:     Tresor{Host: "tresor.example:443", Identity: Identity{Issuer: "https://login.example/t/v2.0", ClientID: "etl-app"}},
-		Repository: Repository{Name: "hugr", Prefix: "https://kista.example/t/prod"},
-		Catalog:    Catalog{Secret: "hugr_policy_catalog", Schema: "acl"},
-		Heartbeat:  Heartbeat{IntervalSeconds: 15},
+		Extensions: Extensions{Repository: ExtensionsRepository, Sources: []string{"core", "kista"}},
+		Catalog: Catalog{Secret: "hugr_policy_catalog", Schema: "acl",
+			Extensions: []CatalogExtension{{Name: "postgres_scanner", Repository: "core"}}},
+		Heartbeat: Heartbeat{IntervalSeconds: 15},
 	}
 }
 
@@ -24,17 +25,18 @@ func TestDocumentValidate(t *testing.T) {
 		t.Fatalf("a complete document is refused: %v", err)
 	}
 	cases := map[string]func(*Document){
-		"another version":         func(d *Document) { d.Version = 1 },
-		"no group":                func(d *Document) { d.NodeGroup = "" },
-		"a label with a dot":      func(d *Document) { d.NodeLabel = "hugr.node" },
-		"an upper-case label":     func(d *Document) { d.NodeLabel = "Node-1" },
-		"a label past 63":         func(d *Document) { d.NodeLabel = strings.Repeat("a", 64) },
-		"no client id":            func(d *Document) { d.Tresor.Identity.ClientID = "" },
-		"a repository over http":  func(d *Document) { d.Repository.Prefix = "http://kista.example" },
-		"a repository's userinfo": func(d *Document) { d.Repository.Prefix = "https://u:p@kista.example" },
-		"no catalog secret":       func(d *Document) { d.Catalog.Secret = "" },
-		"a heartbeat of 0":        func(d *Document) { d.Heartbeat.IntervalSeconds = 0 },
-		"a heartbeat past 3600":   func(d *Document) { d.Heartbeat.IntervalSeconds = 3601 },
+		"another version":              func(d *Document) { d.Version = 1 },
+		"no group":                     func(d *Document) { d.NodeGroup = "" },
+		"a label with a dot":           func(d *Document) { d.NodeLabel = "hugr.node" },
+		"an upper-case label":          func(d *Document) { d.NodeLabel = "Node-1" },
+		"a label past 63":              func(d *Document) { d.NodeLabel = strings.Repeat("a", 64) },
+		"no client id":                 func(d *Document) { d.Tresor.Identity.ClientID = "" },
+		"another repository":           func(d *Document) { d.Extensions.Repository = "hugr" },
+		"a source twice":               func(d *Document) { d.Extensions.Sources = []string{"core", "core"} },
+		"a catalog extension's source": func(d *Document) { d.Catalog.Extensions[0].Repository = "community" },
+		"no catalog secret":            func(d *Document) { d.Catalog.Secret = "" },
+		"a heartbeat of 0":             func(d *Document) { d.Heartbeat.IntervalSeconds = 0 },
+		"a heartbeat past 3600":        func(d *Document) { d.Heartbeat.IntervalSeconds = 3601 },
 	}
 	for name, change := range cases {
 		d := validDocument()

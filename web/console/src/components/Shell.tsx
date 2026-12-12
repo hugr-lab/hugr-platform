@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { KeyRound, Layers, LogOut, Moon, Package, ScrollText, SlidersHorizontal, SquareTerminal, Sun } from 'lucide-react'
+import { Boxes, KeyRound, Layers, LogOut, Moon, Package, ScrollText, SlidersHorizontal, SquareTerminal, Sun } from 'lucide-react'
 import { readsPolicy } from '../lib/policy'
 import { NavLink } from 'react-router-dom'
 import logo from '../assets/hugr-logo-on-dark.svg'
@@ -44,6 +44,14 @@ export function Shell({ children }: { children: ReactNode }) {
               <NavLink to="/cluster" className={({ isActive }) => `${nav} ${isActive ? 'bg-navy-line text-white' : ''}`}>
                 <SlidersHorizontal size={20} aria-hidden="true" />
                 Cluster
+              </NavLink>
+            </li>
+          )}
+          {rights.fleet && (
+            <li>
+              <NavLink to="/repositories" className={({ isActive }) => `${nav} ${isActive ? 'bg-navy-line text-white' : ''}`}>
+                <Boxes size={20} aria-hidden="true" />
+                Repositories
               </NavLink>
             </li>
           )}
