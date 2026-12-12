@@ -181,6 +181,12 @@ func group(name string, replicas int32, created time.Time) *v1alpha1.HugrNodeGro
 	}
 }
 
+// the store's set and key the tests' groups load from (spec 021)
+const (
+	testSet = "v2.0.1-20261212000000-a1b2c3"
+	testKey = "sha256:5f5729b0e3d3e7b99f2b4f905f71a1137e02aeba9d43d95f75d446e35ac97b4d"
+)
+
 func newWorld(t *testing.T, objs ...client.Object) *world {
 	t.Helper()
 	scheme := runtime.NewScheme()
@@ -188,8 +194,13 @@ func newWorld(t *testing.T, objs ...client.Object) *world {
 	_ = v1alpha1.AddToScheme(scheme)
 	platform := &v1alpha1.HugrPlatform{ObjectMeta: metav1.ObjectMeta{Name: "hugr", Namespace: "hugr"},
 		Spec: v1alpha1.HugrPlatformSpec{Node: v1alpha1.NodeSpec{Image: "img"},
-			Sizes: map[string]v1alpha1.SizeSpec{"small": size()},
-			Plan:  v1alpha1.PlanSpec{MaxNodes: 4, Sizes: []string{"small"}}}}
+			Extensions: v1alpha1.ExtensionsSpec{Storage: v1alpha1.ExtensionStorageSpec{Claim: "hugr-extensions"}},
+			Sizes:      map[string]v1alpha1.SizeSpec{"small": size()},
+			Plan:       v1alpha1.PlanSpec{MaxNodes: 4, Sizes: []string{"small"}}},
+		// spec 021: the store has its first set, and its discovery document one key
+		Status: v1alpha1.HugrPlatformStatus{Extensions: &v1alpha1.ExtensionsStatus{Target: testSet}}}
+	objs = append(objs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: build.DiscoveryConfigMap, Namespace: "hugr"},
+		Data: map[string]string{build.DiscoveryFingerprints: testKey}})
 	// server-side apply over typed and our own resources alike: the deduced converter (the API server types them for
 	// real in envtest)
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objs, platform)...).

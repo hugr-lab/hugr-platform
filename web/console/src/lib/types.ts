@@ -475,3 +475,51 @@ export interface SessionScriptTried {
   rows: Record<string, unknown>[]
 }
 
+
+/** spec 021: a source the orchestrator fetches from - names and a URL, its credential a tresor secret's name */
+export interface ExtensionSource {
+  name: string
+  url: string
+  keys: string
+  auth: string
+  /** public, usable, missing, not_granted */
+  authState: string
+  lastFetch: { at: string; outcome: string; reason: string } | null
+}
+
+export interface ExtensionEntry {
+  name: string
+  platform: string
+  source: string
+  version?: string
+  footer_version: string
+  source_key: string
+  signed_by: string
+  sha256: string
+  size: number
+  fetched_at: string
+}
+
+/** `GET extensions` (spec 021): the sources, the keys and the store's sets */
+export interface Extensions {
+  sources: ExtensionSource[]
+  target: string
+  rolled: string
+  missing: string[]
+  reason: string
+  signing: string
+  keys: { fingerprint: string; secret: string; firstSeen: string; retirable: boolean }[]
+  sets: { id: string; duckdb: string; created: string; from: string; reason: string; groups: string[];
+    entries: ExtensionEntry[] }[]
+  /** the operator's role in tresor: what "Grant to the orchestrator" grants */
+  role: string
+  known: Record<string, string>
+}
+
+/** a source as the console writes it: no field for a credential */
+export interface ExtensionSourceWrite {
+  name: string
+  url?: string
+  keys?: string
+  auth?: string
+}

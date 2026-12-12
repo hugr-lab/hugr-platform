@@ -22,8 +22,13 @@ type HugrPlatformSpec struct {
 	// Operator is the operator's own identity as a client of the nodes (reads only: the observe bundle).
 	// +optional
 	Operator OperatorSpec `json:"operator,omitempty"`
-	// Repository is the extension repository the nodes trust by its discovery document.
-	Repository RepositorySpec `json:"repository"`
+	// Repository is the installation's kista, which the console mounts (spec 003). The nodes trust no repository but
+	// the platform's own (spec 021).
+	// +optional
+	Repository RepositorySpec `json:"repository,omitempty"`
+	// Extensions is the platform's extension store (spec 021): its volume, the sources the orchestrator fetches
+	// from, the tresor secrets that sign, the platforms it fills.
+	Extensions ExtensionsSpec `json:"extensions"`
 	// Catalog names the policy catalog's reserved secret; its type is the catalog's.
 	// +optional
 	Catalog CatalogSpec `json:"catalog,omitempty"`
@@ -79,6 +84,83 @@ type NodeSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	CatalogMinReader int64 `json:"catalogMinReader,omitempty"`
+	// Extension is hugr_node's source and version, which the store holds before any node starts (spec 021).
+	Extension ExtensionRef `json:"extension"`
+}
+
+// ExtensionsSpec is the platform's extension store (spec 021).
+type ExtensionsSpec struct {
+	// Storage is the store's volume: ReadWriteMany, the operator's read-write, the nodes' read-only.
+	Storage ExtensionStorageSpec `json:"storage"`
+	// Sources are the repositories the orchestrator fetches from, in order. core and community are known by name.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	Sources []ExtensionSourceSpec `json:"sources,omitempty"`
+	// Signing are the tresor secrets (type hugr_extension_signing) whose keys sign the store; one in steady state.
+	// Default [hugr-extension-signing].
+	// +kubebuilder:validation:MaxItems=8
+	// +optional
+	Signing []string `json:"signing,omitempty"`
+	// Platforms the store fills its boot and catalog entries for. Default linux_amd64 and linux_arm64.
+	// +optional
+	Platforms []string `json:"platforms,omitempty"`
+	// HTTPFS is httpfs's source and version. Default the source core, no version.
+	// +optional
+	HTTPFS ExtensionRef `json:"httpfs,omitempty"`
+}
+
+// ExtensionStorageSpec is the store's volume: a ReadWriteMany claim of the namespace, which the operator mounts
+// read-write and every node pod read-only. The chart makes it (its size and class are the chart's values), since the
+// operator's own pod mounts it.
+type ExtensionStorageSpec struct {
+	// Claim is the PersistentVolumeClaim's name.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
+	Claim string `json:"claim"`
+}
+
+// ExtensionSourceSpec is a repository the orchestrator fetches from.
+// +kubebuilder:validation:XValidation:rule="has(self.url) || self.name in ['core', 'community']",message="a source other than core and community names its url"
+type ExtensionSourceSpec struct {
+	// Name of the source, as an install's FROM names it.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9_]{1,63}$`
+	Name string `json:"name"`
+	// URL is the repository's https prefix. core and community default to duckdb's.
+	// +kubebuilder:validation:Pattern=`^https://[^@?#\s]+$`
+	// +optional
+	URL string `json:"url,omitempty"`
+	// Keys: discovery (the source's own .well-known/duckdb-extension-repo.json, the default), or core or community
+	// (duckdb's keys of that name: a mirror of duckdb's repositories). core and community default to their own.
+	// +kubebuilder:validation:Enum=discovery;core;community
+	// +optional
+	Keys string `json:"keys,omitempty"`
+	// Auth is a tresor secret of type http (bearer_token, extra_http_headers) granted use to the operator's role. Its
+	// name only: the credential stays in tresor.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.-]{1,200}$`
+	// +optional
+	Auth string `json:"auth,omitempty"`
+}
+
+// ExtensionRef is an extension's source and version ("" the source's build for the duckdb version).
+type ExtensionRef struct {
+	// +kubebuilder:validation:Pattern=`^[a-z0-9_]{1,63}$`
+	// +optional
+	Source string `json:"source,omitempty"`
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._+-]{1,64}$`
+	// +optional
+	Version string `json:"version,omitempty"`
+}
+
+// CatalogExtension is an extension the policy catalog needs, filled into the store before any node starts.
+type CatalogExtension struct {
+	// +kubebuilder:validation:Pattern=`^[a-z0-9_]{1,63}$`
+	Name string `json:"name"`
+	// +kubebuilder:validation:Pattern=`^[a-z0-9_]{1,63}$`
+	Source string `json:"source"`
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._+-]{1,64}$`
+	// +optional
+	Version string `json:"version,omitempty"`
 }
 
 // UpgradeSpec is the administrator's say over a rollout (spec 008).
@@ -182,6 +264,11 @@ type CatalogSpec struct {
 	// Schema is the catalog's schema. Default acl.
 	// +optional
 	Schema string `json:"schema,omitempty"`
+	// Extensions the catalog needs, filled into the store before any node starts (spec 021). Without them a node
+	// resolves the catalog's scanner from the secret's type and asks for it at its start.
+	// +kubebuilder:validation:MaxItems=8
+	// +optional
+	Extensions []CatalogExtension `json:"extensions,omitempty"`
 }
 
 // CABundleSpec is a CA bundle in a ConfigMap of the namespace.
@@ -398,12 +485,73 @@ type HugrPlatformStatus struct {
 	// Image is the node image every group runs when no rollout is under way (spec 008).
 	// +optional
 	Image string `json:"image,omitempty"`
+	// ExtensionSet is the store's set every group runs when no rollout is under way (spec 021), beside Image.
+	// +optional
+	ExtensionSet string `json:"extensionSet,omitempty"`
+	// Extensions is the store as the leader keeps it (spec 021).
+	// +optional
+	Extensions *ExtensionsStatus `json:"extensions,omitempty"`
 	// Upgrade is the latest rollout of a node image: where it stands, or how it ended.
 	// +optional
 	Upgrade *UpgradeStatus `json:"upgrade,omitempty"`
 	// Telemetry is how the orchestrator's audit export goes (spec 022), as the leader sees it.
 	// +optional
 	Telemetry *TelemetryStatus `json:"telemetry,omitempty"`
+}
+
+// ExtensionsStatus is the store's state (spec 021).
+type ExtensionsStatus struct {
+	// Target is the newest set: what the groups move to.
+	// +optional
+	Target string `json:"target,omitempty"`
+	// Missing is what the target lacks of its boot and catalog entries: the upgrade waits for it.
+	// +optional
+	Missing []string `json:"missing,omitempty"`
+	// Signing is the key that signs now; Keys every key the discovery document lists.
+	// +optional
+	Signing string `json:"signing,omitempty"`
+	// +optional
+	Keys []ExtensionKeyStatus `json:"keys,omitempty"`
+	// Sources as the orchestrator last used them.
+	// +optional
+	Sources []ExtensionSourceStatus `json:"sources,omitempty"`
+	// Reason the store is not kept (tresor down, no signing key), the store's last word.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+}
+
+// ExtensionKeyStatus is one signing key: its fingerprint, the secret it is of, when it was first seen, and whether a
+// set in use still needs it.
+type ExtensionKeyStatus struct {
+	Fingerprint string      `json:"fingerprint"`
+	Secret      string      `json:"secret"`
+	FirstSeen   metav1.Time `json:"firstSeen"`
+	// +optional
+	Retirable bool `json:"retirable,omitempty"`
+}
+
+// ExtensionSourceStatus is a source as the orchestrator last used it.
+type ExtensionSourceStatus struct {
+	Name string `json:"name"`
+	// URL, Keys and Auth as last seen: a change of them is the audit's extension.source
+	// +optional
+	URL string `json:"url,omitempty"`
+	// +optional
+	Keys string `json:"keys,omitempty"`
+	// +optional
+	Auth string `json:"auth,omitempty"`
+	// AuthState: public, usable, missing or not_granted
+	AuthState string `json:"authState"`
+	// +optional
+	LastFetch *ExtensionFetchStatus `json:"lastFetch,omitempty"`
+}
+
+// ExtensionFetchStatus is a fetch's outcome: stored, refused or failed, and a fixed reason.
+type ExtensionFetchStatus struct {
+	At      metav1.Time `json:"at"`
+	Outcome string      `json:"outcome"`
+	// +optional
+	Reason string `json:"reason,omitempty"`
 }
 
 // TelemetryStatus is the audit export's state (spec 022).

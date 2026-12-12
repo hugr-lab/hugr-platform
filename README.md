@@ -23,7 +23,8 @@ What the orchestrator does not hold:
   (`ACL CLUSTER …`, `CREATE RESOURCE GROUP …`) on any node. A group's three faces - its pool here, its resource
   group and its profile there - are joined by its name;
 - secrets: these live in tresor-server;
-- extensions: these live in a repository speaking duckdb's protocol (kista, for one).
+- extensions: they come from repositories speaking duckdb's protocol (duckdb's own, kista, a mirror), which the
+  orchestrator fetches from, verifies and re-signs into the platform's extension store (spec 021).
 
 When the orchestrator is down, running nodes keep running; new and restarted nodes wait for it.
 
@@ -202,6 +203,28 @@ platform:
   `status.telemetry` and the console's platform page say whether the export is healthy. The Kubernetes API's own audit
   log stays the authoritative trail of resource changes.
 
+The extension store (spec 021) is what every node loads its extensions from, and the only place it may:
+
+- **A ReadWriteMany volume.** The chart makes the claim (`extensions.storage`: size and class, or `existingClaim`)
+  on NFS, CephFS, EFS, Azure Files or Filestore. The operator writes it; each node pod mounts its group's set of it
+  read-only as its only extension directory. A cluster without ReadWriteMany is not served.
+- **Sources.** `spec.extensions.sources` lists where the orchestrator fetches from: `core` and `community` by name,
+  a kista channel, a mirror. It verifies each file as duckdb's `INSTALL` does, against the source's keys, re-signs it
+  with the platform's key and writes it. The nodes need no egress and no credential for extensions; the operator needs
+  egress to its sources.
+- **A protected source.** Make a tresor secret of type `http` (`bearer_token`, or `extra_http_headers` for Basic or
+  an API key's header), grant its `use` to `role:hugr-orchestrator`, and name it in the source's `auth`. The console's
+  Repositories section does both through tresor as the person, or a tresor administrator does them by hand; the
+  umbrella's own tresor can seed it (tresor-server's `seed`).
+- **The signing key** lives in tresor (tresor-server 0.11.0): a secret of type `hugr_extension_signing` whose key
+  tresor generated and never exports, used by the operator's role alone. The umbrella's own tresor seeds
+  `hugr-extension-signing` at the first deploy. The nodes trust its public half through a discovery document the
+  operator writes into a ConfigMap, apart from the store's volume. A new key is listed at once, signs once every group
+  runs a document with it, and the console says when an old one may be retired: with a vault (`sign.keys: transit`)
+  by the vault's rotation, without one by a new secret appended to `spec.extensions.signing`.
+- **Sets.** A set only grows; a replacement (a new `hugr_node`, an update, a new key) is a new set, and the groups
+  move to it by the rollout (spec 008), whose target is the node image and the set together.
+
 The front (spec 002) is the clients' one address: `spec.front` in the HugrPlatform makes the operator run it - the
 operator's own image, a Service with the Flight SQL (32010) and quack (9494) doors, of `serviceType` `ClusterIP` or
 `LoadBalancer`. It needs the public certificate's Secret (`hugr-front` by default; a cert-manager Certificate can
@@ -259,8 +282,9 @@ whose URL `kubectl get --raw /.well-known/openid-configuration` gives. `global.i
 principal in tresor, for native users. With `install.tresor` it is required, and the chart lists it in its tresor's
 configuration as the administrators of the type `acl_user` (tresor-server 0.10.0). An install that runs its own tresor
 sets it at its next upgrade. Back up tresor's volume before that upgrade: its SQLite state migrates at the first
-start, and an older tresor-server refuses it afterwards. The chart pins `hugr-node:v0.4.4`, whose DuckDB
-is v2.0.1 (`global.duckdbVersion`'s default); the two change together.
+start, and an older tresor-server refuses it afterwards. The chart pins `hugr-node:v0.5.0`, which loads its extensions
+from the platform's store (spec 021); its DuckDB is v2.0.1 (`global.duckdbVersion`'s default), and the two change
+together.
 
 ```sh
 helm dependency build charts/hugr

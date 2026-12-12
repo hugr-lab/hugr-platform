@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -35,9 +36,38 @@ type Target struct {
 	AllowCatalogDowntime bool
 }
 
-// TargetOf a platform.
+// Release is what a group runs (spec 021): its node image and the store's set, as one string the rollout compares.
+// No set (before the store's first): the image alone.
+func Release(image, set string) string {
+	if set == "" {
+		return image
+	}
+	return image + "#" + set
+}
+
+// SplitRelease is a release's image and set.
+func SplitRelease(release string) (string, string) {
+	image, set, _ := strings.Cut(release, "#")
+	return image, set
+}
+
+// TargetRelease is what the groups move to: the spec's image and the store's newest set.
+func TargetRelease(platform *v1alpha1.HugrPlatform) string {
+	set := ""
+	if platform.Status.Extensions != nil {
+		set = platform.Status.Extensions.Target
+	}
+	return Release(platform.Spec.Node.Image, set)
+}
+
+// StatusRelease is what every group runs when no rollout is under way: status.image and status.extensionSet.
+func StatusRelease(platform *v1alpha1.HugrPlatform) string {
+	return Release(platform.Status.Image, platform.Status.ExtensionSet)
+}
+
+// TargetOf a platform: its release (the image and the store's newest set) and what the image's release says.
 func TargetOf(platform *v1alpha1.HugrPlatform) Target {
-	return Target{Image: platform.Spec.Node.Image, DuckDBVersion: platform.Spec.Node.DuckDBVersion,
+	return Target{Image: TargetRelease(platform), DuckDBVersion: platform.Spec.Node.DuckDBVersion,
 		CatalogSchema: platform.Spec.Node.CatalogSchema, CatalogMinReader: platform.Spec.Node.CatalogMinReader,
 		Paused: platform.Spec.Upgrade.Paused, AllowCatalogDowntime: platform.Spec.Upgrade.AllowCatalogDowntime}
 }
@@ -306,10 +336,11 @@ func runningImage(order []Group) string {
 	return best
 }
 
-// ImageFor a group's Deployment: the target once the rollout has reached the group, otherwise what the group runs.
-// `current` is its Deployment's image ("": none yet).
-func ImageFor(platform *v1alpha1.HugrPlatform, group string, current string) string {
-	target := platform.Spec.Node.Image
+// ReleaseFor a group's Deployment: the target once the rollout has reached the group, otherwise what the group runs.
+// `current` is its Deployment's release ("": none yet).
+func ReleaseFor(platform *v1alpha1.HugrPlatform, group string, current string) string {
+	target := TargetRelease(platform)
+	status := StatusRelease(platform)
 	up := platform.Status.Upgrade
 	if up != nil && up.To == target && up.Phase != PhaseComplete {
 		if slices.Contains(up.Moved, group) || (group == up.Group && up.Phase != PhasePreconditions) {
@@ -323,10 +354,10 @@ func ImageFor(platform *v1alpha1.HugrPlatform, group string, current string) str
 		}
 		return target
 	}
-	if platform.Status.Image == target || current == "" {
-		// rolled, or a new group: the target, or the fleet's image while the rollout to a new target has not begun
-		if current == "" && platform.Status.Image != "" && platform.Status.Image != target {
-			return platform.Status.Image
+	if status == target || current == "" {
+		// rolled, or a new group: the target, or the fleet's release while the rollout to a new target has not begun
+		if current == "" && platform.Status.Image != "" && status != target {
+			return status
 		}
 		return target
 	}

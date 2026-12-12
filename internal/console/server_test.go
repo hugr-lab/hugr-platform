@@ -168,9 +168,11 @@ func newHarness(t *testing.T, info *Result, nodes ...fleet.Node) *harness {
 	platform := &v1alpha1.HugrPlatform{ObjectMeta: metav1.ObjectMeta{Name: "hugr", Namespace: "hugr"},
 		Spec: v1alpha1.HugrPlatformSpec{IdP: v1alpha1.IdPSpec{Issuer: "https://login.example.org"},
 			Repository: v1alpha1.RepositorySpec{Prefix: "https://kista.example.org/ext/corp/prod"},
+			Extensions: v1alpha1.ExtensionsSpec{Storage: v1alpha1.ExtensionStorageSpec{Claim: "hugr-extensions"}},
 			Plan:       v1alpha1.PlanSpec{MaxNodes: 12, Sizes: []string{"small"}},
 			Console: &v1alpha1.ConsoleSpec{ClientID: "console", Audiences: v1alpha1.ConsoleAudiences{
-				Nodes: "hugr-nodes", Tresor: "duckdb-secrets", Kista: "kista"}}}}
+				Nodes: "hugr-nodes", Tresor: "duckdb-secrets", Kista: "kista"}}},
+		Status: v1alpha1.HugrPlatformStatus{Extensions: &v1alpha1.ExtensionsStatus{Target: "v2.0.1-20261212000000-a1b2c3"}}}
 	group := func(name, platform string) *v1alpha1.HugrNodeGroup {
 		return &v1alpha1.HugrNodeGroup{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "hugr"},
 			Spec: v1alpha1.HugrNodeGroupSpec{Platform: platform, Replicas: 2, Size: "small"}}

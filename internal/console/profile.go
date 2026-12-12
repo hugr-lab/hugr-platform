@@ -134,14 +134,21 @@ func (c ProfileChange) statement() (string, error) {
 	var err error
 	switch c.Action {
 	case "install", "update":
+		// spec 021: the version is optional (an item from core or community names none), the source required for an
+		// install (an update without one keeps the item's) and one of the platform's sources - the node refuses
+		// another
 		b.WriteString("CLUSTER " + strings.ToUpper(c.Action) + " EXTENSION ")
-		if err = name("the extension", c.Extension); err == nil {
+		err = name("the extension", c.Extension)
+		if err == nil && c.Version != "" {
 			b.WriteString(" VERSION ")
 			err = text("the version", c.Version)
 		}
-		if err == nil && c.Action == "install" && c.Repository != "" {
+		if err == nil && c.Action == "install" && c.Repository == "" {
+			err = errors.New("an install names its source (FROM): one of the platform's sources")
+		}
+		if err == nil && c.Repository != "" {
 			b.WriteString(" FROM ")
-			err = name("the repository", c.Repository)
+			err = name("the source", c.Repository)
 		}
 	case "remove":
 		b.WriteString("CLUSTER REMOVE EXTENSION ")

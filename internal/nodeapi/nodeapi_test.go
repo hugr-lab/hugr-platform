@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,6 +26,9 @@ import (
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
 	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
+	"github.com/hugr-lab/hugr-platform/internal/extstore"
+	"github.com/hugr-lab/hugr-platform/internal/storeop"
+	"github.com/hugr-lab/hugr-platform/internal/tresor"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
 
@@ -494,5 +498,91 @@ func TestHeartbeatAnswersTheScaleDown(t *testing.T) {
 	_ = w.client.Update(ctx, &pod)
 	if rec := w.call(http.MethodPost, "/v1/heartbeat", etlToken, beat); rec.Code != http.StatusNoContent {
 		t.Errorf("unmarked: %d %q", rec.Code, rec.Body)
+	}
+}
+
+// spec 021: the extension routes - a token refused before anything, an untrusted source refused before the store is
+// asked, a conflict answered with what the set holds, present answered from the set, the views read the platform
+func TestExtensionRoutes(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	store := &extstore.Store{Root: t.TempDir()}
+	set, err := store.CreateSet("v2.0.1", "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(set.ID, extstore.Entry{Name: "spatial", Platform: "linux_amd64", Source: "core",
+		FooterVersion: "1.4.0", SignedBy: "sha256:k"}, make([]byte, 600)); err != nil {
+		t.Fatal(err)
+	}
+	w.server.Store = &storeop.Service{Store: store, Reader: w.client,
+		Tresor: func(context.Context, *v1alpha1.HugrPlatform) (*tresor.Client, error) {
+			return nil, errors.New("tresor is not reached in this test")
+		}}
+	var p v1alpha1.HugrPlatform
+	_ = w.client.Get(ctx, types.NamespacedName{Namespace: "hugr", Name: "hugr"}, &p)
+	p.Spec.Extensions.Sources = []v1alpha1.ExtensionSourceSpec{{Name: "core"}, {Name: "kista", URL: "https://k", Auth: "kista-token"}}
+	if err := w.client.Update(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	var pod corev1.Pod
+	_ = w.client.Get(ctx, types.NamespacedName{Namespace: "hugr", Name: "hugr-node-etl-7f9c-x2k8p"}, &pod)
+	pod.Annotations = map[string]string{build.AnnotationExtensionSet: set.ID}
+	if err := w.client.Update(ctx, &pod); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(token, body string) *httptest.ResponseRecorder {
+		return w.call(http.MethodPost, "/v1/extensions", token, body)
+	}
+	body := func(name, source, version string) string {
+		return `{"name": "` + name + `", "source": "` + source + `", "version": "` + version +
+			`", "update": false, "duckdb": "v2.0.1", "platform": "linux_amd64"}`
+	}
+	if rec := ask(jwt("unknown"), body("spatial", "core", "")); rec.Code != http.StatusForbidden {
+		t.Errorf("a refused token: %d", rec.Code)
+	}
+	if rec := ask(etlToken, body("spatial", "elsewhere", "")); rec.Code != http.StatusForbidden ||
+		!strings.Contains(rec.Body.String(), "does not trust the source elsewhere") {
+		t.Errorf("an untrusted source: %d %s", rec.Code, rec.Body)
+	}
+	rec := ask(etlToken, body("spatial", "core", ""))
+	var answer EnsureAnswer
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &answer) != nil || answer.Set != set.ID ||
+		answer.NextStart {
+		t.Errorf("present: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ask(etlToken, body("spatial", "kista", "")); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "holds spatial from core at 1.4.0") {
+		t.Errorf("a conflict: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ask(etlToken, `{"name": "../x"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a malformed ask: %d", rec.Code)
+	}
+	if rec := ask(etlToken, body("postgres_scanner", "core", "")); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("a fetch while tresor is down: %d %s", rec.Code, rec.Body)
+	}
+	var ensures []audit.Event
+	for _, e := range w.recorded {
+		if e.Kind == "extension.ensure" {
+			ensures = append(ensures, e)
+		}
+	}
+	if len(ensures) != 3 { // untrusted, conflict, unavailable - never "present"
+		t.Errorf("extension.ensure records: %+v", ensures)
+	}
+
+	rec = w.call(http.MethodGet, "/v1/extensions/sources", etlToken, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"kista"`) ||
+		!strings.Contains(rec.Body.String(), `"auth":"kista-token"`) || !strings.Contains(rec.Body.String(),
+		`"url":"`+extstore.CoreURL+`"`) {
+		t.Errorf("the sources: %d %s", rec.Code, rec.Body)
+	}
+	rec = w.call(http.MethodGet, "/v1/extensions/store", etlToken, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"set":"`+set.ID+`"`) ||
+		!strings.Contains(rec.Body.String(), `"footer_version":"1.4.0"`) {
+		t.Errorf("the store: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.call(http.MethodGet, "/v1/extensions/store", "", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("the store without a token: %d", rec.Code)
 	}
 }

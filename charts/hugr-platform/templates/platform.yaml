@@ -4,7 +4,14 @@ the values leave it unset: the CA bundle (the ConfigMap the operator writes) and
 {{- $spec := tpl (toYaml .Values.platform.spec) . | fromYaml }}
 {{- $_ := required "platform.spec.idp.issuer is required" $spec.idp.issuer }}
 {{- $_ := required "platform.spec.tresor.host is required" $spec.tresor.host }}
-{{- $_ := required "platform.spec.repository.prefix is required" $spec.repository.prefix }}
+{{- $_ := required "platform.spec.node.extension.source names hugr_node's source (spec 021)" ($spec.node.extension).source }}
+{{- $ext := default (dict) $spec.extensions }}
+{{- $storage := default (dict) $ext.storage }}
+{{- if not $storage.claim }}
+{{- $_ := set $storage "claim" (include "hugr.extensionsClaim" .) }}
+{{- end }}
+{{- $_ := set $ext "storage" $storage }}
+{{- $_ := set $spec "extensions" $ext }}
 {{- if not $spec.caBundle }}
 {{- $_ := set $spec "caBundle" (dict "configMapRef" (dict "name" (include "hugr.bundleName" .) "key" "ca.crt")) }}
 {{- end }}

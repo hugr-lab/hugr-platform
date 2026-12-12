@@ -379,7 +379,11 @@ describe('a change of the profile from a form (spec 010 stage 2)', () => {
   })
   it('says what the form lacks, and nothing once it may be sent', () => {
     expect(changeProblem({ action: 'install', extension: 'x y', version: '1' })).toMatch(/extension/)
-    expect(changeProblem({ action: 'install', extension: 'x', version: '' })).toMatch(/version/)
+    // spec 021: no version is the source's build; an install names its source, an update keeps the item's
+    expect(changeProblem({ action: 'install', extension: 'x', version: '' })).toMatch(/source/)
+    expect(changeProblem({ action: 'install', extension: 'x', repository: 'core' })).toBeUndefined()
+    expect(changeProblem({ action: 'update', extension: 'x' })).toBeUndefined()
+    expect(changeProblem({ action: 'install', extension: 'x', version: 'a\nb', repository: 'core' })).toMatch(/version/)
     expect(changeProblem({ action: 'attach', path: ':memory:', alias: 'a', type: 'duckdb) --' })).toMatch(/type/)
     expect(changeProblem({ action: 'attach', path: 'a\nb', alias: 'a', type: 'duckdb' })).toMatch(/path/)
     expect(changeProblem({ action: 'attach', alias: 'a', type: 'duckdb' })).toMatch(/path/)
