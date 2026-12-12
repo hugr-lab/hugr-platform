@@ -120,7 +120,7 @@ type OperatorSpec struct {
 	Identity WorkloadIdentity `json:"identity,omitempty"`
 	// TresorRole is the role tresor gives the operator's ServiceAccount through the cluster issuer's role_rules
 	// (spec 022): a secret the orchestrator reads grants it use. Default hugr-orchestrator.
-	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.:-]{1,128}$`
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.-]{1,128}$`
 	// +optional
 	TresorRole string `json:"tresorRole,omitempty"`
 }

@@ -425,7 +425,7 @@ spec:
                     description: |-
                       TresorRole is the role tresor gives the operator's ServiceAccount through the cluster issuer's role_rules
                       (spec 022): a secret the orchestrator reads grants it use. Default hugr-orchestrator.
-                    pattern: ^[A-Za-z0-9_.:-]{1,128}$
+                    pattern: ^[A-Za-z0-9_.-]{1,128}$
                     type: string
                 type: object
               plan:

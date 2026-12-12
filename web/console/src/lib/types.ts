@@ -144,6 +144,8 @@ export interface Fleet {
   groups: Group[]
   /** whether the console makes a group, and the subject a new group's identity trusts (its prefix) */
   newGroup: { available: boolean; subjectPrefix: string }
+  /** the orchestrator's audit export (spec 022); absent when the platform names no destination */
+  telemetry?: { healthy: boolean; lastError?: string; dropped: number }
 }
 
 /** `POST groups` (spec 006): the identity is given - an existing one's client id */

@@ -75,6 +75,9 @@ hugr-platform:
       node: {image: "$(img hugr-node)", imagePullPolicy: $PULL$NODE_CATALOG}$audience
       heartbeat: {intervalSeconds: 5}
       front: {replicas: 2}
+      # the orchestrator's audit (spec 022): platform A's records and counters go to the collector (spec 018), whose
+      # certificate the run's CA in the platform's bundle verifies
+      telemetry: {endpoint: "$OTEL_ENDPOINT", protocol: http/protobuf}
       # the console (spec 003): the realm's public client hugr-console - a browser signs the person operator in through
       # the console stand (run.sh <provider> console); the checks call the API with a principal's token
       console:

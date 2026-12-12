@@ -137,6 +137,8 @@ type harness struct {
 	http   http.Handler
 	kube   client.Client // the platform and its groups, as a test changes them
 	audit  *auditTap     // the records the console emitted (spec 022)
+	// lastTraceresponse is the last answer's traceresponse header
+	lastTraceresponse string
 }
 
 // auditTap keeps the events an auditor emits.
@@ -228,6 +230,7 @@ func (h *harness) do(t *testing.T, method, path, token, body string) (int, map[s
 	}
 	w := httptest.NewRecorder()
 	h.http.ServeHTTP(w, r)
+	h.lastTraceresponse = w.Header().Get("Traceresponse")
 	raw := w.Body.String()
 	var out map[string]any
 	_ = json.Unmarshal([]byte(raw), &out)

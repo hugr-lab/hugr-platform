@@ -112,6 +112,9 @@ func TestConsoleStatementsCarryTheActionsTrace(t *testing.T) {
 			t.Errorf("a statement outside the action's trace: %q", c.traceparent)
 		}
 	}
+	if got := h.lastTraceresponse; got != calls[0].traceparent {
+		t.Errorf("the answer's traceresponse %q is not its statements' trace %q", got, calls[0].traceparent)
+	}
 	ctx := audit.StartTrace(context.Background())
 	md, _ := metadata.FromOutgoingContext(outgoing(ctx, "t"))
 	if got := md.Get("traceparent"); len(got) != 1 || got[0] != audit.Traceparent(ctx) {

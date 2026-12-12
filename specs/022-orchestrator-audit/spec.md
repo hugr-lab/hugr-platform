@@ -1,6 +1,6 @@
 # Spec 022: the orchestrator's audit through OpenTelemetry
 
-- **Status**: accepted (2026-12-11)
+- **Status**: implemented (2026-12-12; accepted 2026-12-11)
 - **Date**: 2026-12-11
 
 ## Summary
@@ -41,7 +41,11 @@ audit too.
   - `endpoint`: https;
   - `protocol`: `http/protobuf` (the default) or `grpc`;
   - `auth`: optional, a tresor secret's name, of type `http` (`bearer_token`, or `extra_http_headers` for a key in a
-    header). The operator reads it with its tresor role, `hugr-orchestrator`, as it reads a source's in spec 021.
+    header). The operator reads it with its tresor role, as it reads a source's in spec 021:
+    - its projected ServiceAccount token is the bearer (the chart's `operator.tresor.audience`, the cluster issuer's
+      audience in tresor), tresor at `spec.tresor.host`, verified by the CA bundle;
+    - the role is `spec.operator.tresorRole` (default `hugr-orchestrator`), which tresor gives by the cluster issuer's
+      `role_rules` on the operator's exact subject. The umbrella writes that rule for its own tresor.
   - `resourceAttributes`: added to every record's resource.
 
   TLS uses the platform's CA bundle.
@@ -84,9 +88,11 @@ It is shaped like acl-otel's (its logs.md), so one query reads both.
     - the event's own measurements, such as `hugr.from` and `hugr.to` for a scale;
   - **`hugr.seq`:** a counter per process, as acl's `acl.seq`.
 - **Trace.**
-  - A console action starts a trace, and its records carry it.
-  - When the action runs a statement on a node, the console sets `acl_traceparent` on its connection first
-    (duckdb-acl's observability page). acl's records of that statement share the trace id.
+  - A console action starts a trace, and its records carry it. The console's answer names it in its `traceresponse`
+    header (W3C trace context).
+  - When the action runs a statement on a node, the console sends the trace as the Flight call's `traceparent`
+    header, which the node's door takes as the statement's (duckdb-acl's observability page). acl's records of that
+    statement share the trace id.
   - A node API request carries no trace.
 - **Never on a record**, as acl's spec 069:
   - a token, a credential, a header's value or a secret's material;
@@ -97,27 +103,30 @@ It is shaped like acl-otel's (its logs.md), so one query reads both.
 
 | kind | when | who |
 | --- | --- | --- |
-| `console.signin` | a token the console has not seen is accepted by a node, with the rights it gives | person |
+| `console.signin` | a token the console has not seen is accepted by a node, with its bundles, once per token | person |
 | `console.unauthenticated` | the nodes refuse a token | — |
-| `console.refused` | a person without the right asks for a route | person |
+| `console.refused` | a person without the right asks for a route: any 403 the console answers them | person |
 | `group.create`, `group.change`, `group.delete` | the console writes a HugrNodeGroup | person, `via=console` |
 | `resource.change` | a HugrNodeGroup or the HugrPlatform is created, updated or deleted through the API | kubernetes, `via=api` |
-| `group.refused` | the plan refuses a group | orchestrator |
+| `group.refused` | the plan refuses a group (when the refusal starts or its reason changes) | orchestrator |
 | `autoscale` | a group's replicas change, with from, to and the reason | orchestrator |
 | `drain` | a node is marked for a scale-down drain | orchestrator |
 | `demand` | the operator answers a front's demand by starting a node | orchestrator |
-| `rollout` | a group's pods are replaced: a restart, a new image or set, an upgrade's step | person or orchestrator |
+| `rollout` | a group's pods are replaced: a restart, a new image or set, a new size, an upgrade's step | orchestrator |
 | `upgrade.phase` | Preconditions, Canary, Groups, Complete, Blocked or Paused, with the target and the reason | orchestrator |
 | `node.refused` | the node API refuses a token, a pod or a heartbeat for another node | node |
 | `node.bootstrap` | a pod's document cannot be made (incomplete) | node |
 | `extension.*` | spec 021's events | as there |
 
 - **`resource.change`** is recorded by the webhook, which sees the API server's user.
-  - It gains HugrPlatform, and deletes. Those parts only record, with `failurePolicy: Ignore`: while the operator is
-    down they are not recorded, and nothing is refused for it.
-  - The HugrNodeGroup validation keeps `fail`.
-  - The console's own writes reach the webhook as the operator's ServiceAccount. They are recorded once, as
-    `group.*`, by the console.
+  - A recording webhook gains HugrPlatform (create, update, delete) and a HugrNodeGroup's delete. It only records, with
+    `failurePolicy: Ignore`: while the operator is down they are not recorded, and nothing is refused for it.
+  - The HugrNodeGroup validation keeps `fail`, and records its verdict: a refused change is `resource.change` refused.
+  - The console's own writes, and the autoscaler's, reach the webhook as the operator's ServiceAccount. They are
+    recorded once, where they are made (`group.*`, `autoscale`).
+  - A dry run, and an update that changes no field of the spec, are not recorded (`sideEffects: NoneOnDryRun`).
+- **`rollout`** is the orchestrator's doing, recorded when the Deployment it applies replaces the pods. Who asked is
+  recorded where they asked (`group.change`, `resource.change`).
 - **Not records, only counters:** heartbeats, bootstraps that succeed, and ensures answered "present" (spec 021).
 - **Writers.**
   - The controllers' events come from the leader alone, so two replicas never write one event twice.
@@ -128,7 +137,8 @@ It is shaped like acl-otel's (its logs.md), so one query reads both.
 On the same destination:
 - `hugr.audit.records` by kind and outcome, `hugr.audit.dropped` by cause (queue full, no exporter, export failed),
   and `hugr.audit.healthy`;
-- the fleet: `hugr.groups`, `hugr.nodes` by state, `hugr.autoscale.decisions`, and the upgrade's phase;
+- the fleet, from the leader alone: `hugr.groups`, `hugr.nodes` by state (live, draining, lost),
+  `hugr.autoscale.decisions`, and the upgrade's phase (`hugr.upgrade.phase`);
 - spec 021's extension store metrics.
 
 controller-runtime's Prometheus endpoint stays as it is.
@@ -141,23 +151,29 @@ controller-runtime's Prometheus endpoint stays as it is.
   - metrics: a periodic reader.
 - **It never waits.** A reconcile, a console answer or a node API answer never waits on the export. A full queue
   drops the record and counts it. Nothing is retried after a restart.
-- **Status.** `status.telemetry` holds:
+- **Status.** `status.telemetry`, the leader's, written when it changes, holds:
   - `healthy`;
-  - `lastError`: the exporter's message, with no URL query and no header;
-  - `dropped`.
+  - `lastError`: a fixed sentence and a status code, never the exporter's own text (which names the URL and may quote
+    the destination's answer);
+  - `dropped`: every cause together.
 
-  The console's platform page shows it.
+  The console's fleet page shows it.
+- **Before a replica reads its destination** (its first seconds), a record has none: it is counted "no exporter".
 
 ### The charts and the demo
 
 - **The hugr-platform chart:** `platform.spec.telemetry`, empty by default.
 - **The umbrella:** the same, passed through. The destination's credential is a tresor secret, seeded like a source's
   (spec 021, tresor-server spec 044) and granted to `role:hugr-orchestrator`.
-- **The demo:** platform A's `spec.telemetry` is spec 018's collector (https, the run's CA). Its checks:
+- **The demo:** platform A's `spec.telemetry` is spec 018's collector (https, the run's CA). Its checks
+  (`check_orchestrator_audit`):
   - a group changed in the console arrives as `group.change`, with the person's subject and the change;
   - the same group changed with `kubectl` arrives as `resource.change`, with the Kubernetes user;
-  - the console's write to a node's policy shares a trace id with acl's record of it;
-  - spec 021's `extension.fetch` records arrive;
+  - a console action's statement on a node (the person's rights, read for a token it has not seen) shares the trace id
+    the console's answer names with acl's record of it;
+  - the autoscaler's decisions arrive; the orchestrator's counters say healthy and nothing lost, as `status.telemetry`
+    does;
+  - spec 021's `extension.fetch` records arrive (with spec 021);
   - `check_no_secrets` finds nothing of the run's in the collector's files.
 
 ## Security
@@ -194,7 +210,10 @@ controller-runtime's Prometheus endpoint stays as it is.
 - **The console:**
   - each write records once, with the person;
   - a route without the right records `console.refused`;
-  - a statement run for an action sets `acl_traceparent` on the node's connection first (a fake node).
+  - a statement run for an action carries the action's trace, sent as the Flight call's `traceparent`, and the answer
+    names it in `traceresponse`.
+- **envtest:** a group's create and delete and the platform's change through a real API server reach the webhooks
+  and are recorded with its user.
 - **The demo:** the checks above.
 
 ## Alternatives considered

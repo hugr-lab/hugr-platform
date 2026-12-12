@@ -178,6 +178,11 @@ tresor:
         ca_file: "{{ if .Values.global.clusterIssuer.private }}/var/run/tresor/cluster/ca.crt{{ end }}"
         discovery_token_file: "{{ if .Values.global.clusterIssuer.private }}/var/run/tresor/cluster/token{{ end }}"
         service: {claim: kubernetes.io, client_claim: sub}
+        # the operator's role (hugr-platform spec 022): the secrets it reads - the audit destination's credential, a
+        # source's (spec 021) - grant it use. By its ServiceAccount's exact subject; the role is
+        # platform.spec.operator.tresorRole's default
+        role_rules:
+          - {subject: "system:serviceaccount:{{ .Release.Namespace }}:hugr-platform", roles: [hugr-orchestrator]}
     policy:
       # hugr-init, by its subject (beside another issuer, a client: name could be that issuer's client of the name);
       # a list of your own keeps this entry (checked)

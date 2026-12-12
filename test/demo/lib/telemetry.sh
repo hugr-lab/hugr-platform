@@ -129,7 +129,7 @@ for line in sys.stdin:
             scope = sl.get("scope", {}).get("name", "")
             for r in sl.get("logRecords", []):
                 print(json.dumps({"scope": scope, "severity": r.get("severityText", ""),
-                                  "body": r.get("body", {}).get("stringValue", ""),
+                                  "body": r.get("body", {}).get("stringValue", ""), "trace": r.get("traceId", ""),
                                   "attrs": attrs(r.get("attributes")), "resource": resource}))'
 }
 
@@ -230,6 +230,60 @@ check_telemetry() {
 	! otel_has_log 'r["scope"] == "tresor" and r["attrs"].get("tresor.kind") == "session_grant" and r["attrs"].get("tresor.outcome") == "error" and r["attrs"].get("tresor.detail") == "failed"' ||
 		fail "tresor refused a session's delegation grant (a session_grant error reached the collector)"
 	ok "tresor's events arrive as tresor.events, and no session went without its delegation grant"
+}
+
+# check_orchestrator_audit (spec 022): the orchestrator's own records reach the collector - a group changed in the
+# console as group.change with the person and the change, the same group changed with kubectl as resource.change with
+# the Kubernetes user, a console action's statement in acl's records under the console's trace, the autoscaler's
+# decisions; its counters healthy, and status.telemetry says so
+check_orchestrator_audit() {
+	step "the orchestrator's audit (spec 022): its records and counters on the collector, linked to acl's by the trace"
+	local trace orchestrator='r["resource"].get("service.name") == "hugr-orchestrator"'
+	console_api admin PATCH groups/b '{"scaling": {"mode": "manual", "min": 1, "max": 3}}' >/dev/null ||
+		fail "the console changed group b's bounds"
+	eventually 60 "the console's change as group.change, with the person and the change" otel_has_log \
+		"$orchestrator"' and r["attrs"].get("hugr.kind") == "group.change" and r["attrs"].get("hugr.actor") == "person" and "|" in str(r["attrs"].get("hugr.subject")) and "scaling.max" in str(r["attrs"].get("hugr.change")) and r["severity"] == "INFO"'
+	k -n hugr patch hng b --type=merge -p '{"spec":{"scaling":{"max":4}}}' >/dev/null || fail "kubectl changed group b"
+	eventually 60 "kubectl's change as resource.change, with the Kubernetes user" otel_has_log \
+		"$orchestrator"' and r["attrs"].get("hugr.kind") == "resource.change" and r["attrs"].get("hugr.actor") == "kubernetes" and r["attrs"].get("hugr.resource") == "HugrNodeGroup/b" and r["attrs"].get("hugr.subject") not in (None, "", "system:serviceaccount:hugr:hugr-platform") and "scaling.max" in str(r["attrs"].get("hugr.change"))'
+	k -n hugr patch hng b --type=merge -p '{"spec":{"scaling":null}}' >/dev/null || fail "group b's bounds back"
+	ok "group b changed in the console arrived as group.change with the person, and with kubectl as resource.change with the Kubernetes user"
+
+	# the console's answer names its trace; acl's record of the statement it ran for it (the person's rights, read
+	# with a token the console has not seen) carries the same trace id
+	CONSOLE_TRACE_FILE="$WORK/console.trace" console_api admin GET me >/dev/null || fail "the console's me"
+	trace="$(cut -d- -f2 "$WORK/console.trace")"
+	[[ "$trace" =~ ^[0-9a-f]{32}$ ]] || fail "the console's answer names no trace: $(cat "$WORK/console.trace")"
+	eventually 90 "acl's record of the console's statement under its trace" otel_has_log \
+		'r["resource"].get("service.name") != "hugr-orchestrator" and r["attrs"].get("acl.kind") == "statement" and r["trace"] == "'"$trace"'"'
+	ok "acl's record of the console's statement carries the console action's trace $trace"
+
+	# check 17's autoscaling, as the orchestrator recorded it
+	otel_has_log "$orchestrator"' and r["attrs"].get("hugr.kind") == "autoscale" and r["attrs"].get("hugr.group") == "a"' ||
+		fail "no autoscale record of group a"
+	eventually 90 "the orchestrator's audit healthy" otel_metric_ok hugr.audit.healthy 'v == 1'
+	# before a replica read its destination (its first seconds) a record has none: only a failed export or a full
+	# queue is a loss
+	orchestrator_lost || fail "the orchestrator lost records: $(k -n hugr get hp -o jsonpath='{.items[0].status.telemetry}')"
+	eventually 60 "status.telemetry healthy" platform_telemetry_healthy
+	ok "the autoscaler's decisions are records; the orchestrator's counters say healthy, no export failed, as status.telemetry does"
+}
+
+# orchestrator_lost: no orchestrator replica counted a record dropped for a failed export or a full queue (the last
+# value of each)
+orchestrator_lost() {
+	otel_metrics | python3 -c '
+import json, sys
+last = {}
+for m in map(json.loads, filter(str.strip, sys.stdin)):
+    if m["name"] == "hugr.audit.dropped" and m["attrs"].get("cause") in ("export failed", "queue full"):
+        last[(m["resource"].get("service.instance.id"), m["attrs"]["cause"])] = m["value"]
+sys.exit(0 if all(v == 0 for v in last.values()) else 1)'
+}
+
+# platform_telemetry_healthy: platform A's status.telemetry says the export is healthy
+platform_telemetry_healthy() {
+	[ "$(k -n hugr get hp -o jsonpath='{.items[0].status.telemetry.healthy}')" = true ]
 }
 
 # otel_metric_from <name> <n>: at least n nodes sent the metric

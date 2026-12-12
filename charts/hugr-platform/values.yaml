@@ -15,6 +15,11 @@ operator:
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 512Mi}
+  # spec 022: the operator reads the secrets granted to its role in tresor (platform.spec.operator.tresorRole, default
+  # hugr-orchestrator) with a projected token of its ServiceAccount: the cluster issuer's audience in tresor-server's
+  # config. tresor gives the role by that issuer's role_rules (the umbrella writes them for its own tresor).
+  tresor:
+    audience: duckdb-secrets
 
 # The platform's internal CA and its Issuer (hugr-internal) are this namespace's own, so only a pod or a Certificate of
 # this namespace is issued from them (spec 001's boundary). The CA issues the operator's certificate and the doors'
@@ -84,6 +89,12 @@ platform:
     plan:
       maxNodes: 0
       sizes: []
+    # The orchestrator's audit (spec 022): its records and counters over OTLP. Empty: nothing leaves the process.
+    #   telemetry:
+    #     endpoint: https://otel-collector.observability.svc:4318   # https; for grpc the host and port
+    #     protocol: http/protobuf                                   # or grpc
+    #     auth: otel-destination   # optional: a tresor secret of type http, granted use to the operator's role
+    #     resourceAttributes: {deployment.environment: prod}
 
 # hugr-init, the install Job (spec 005): makes the policy catalog's database and its login (a generated password that
 # goes to tresor only), writes the login into tresor as platform.spec.catalog.secret, grants it to the groups'

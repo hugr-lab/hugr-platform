@@ -55,6 +55,7 @@ func main() {
 		body       = flag.String("body", "", "the console call's JSON body")
 		door       = flag.String("door", "", "with -console (its origin): the doors' secret read through the console's "+
 			"/tresor, its minted token then the bearer of the console's me (spec 009)")
+		traceFile = flag.String("trace-file", "", "with -console: where the answer's traceresponse goes (spec 022)")
 	)
 	flag.Parse()
 	idp := tokenRequest{url: *tokenURL, host: *tokenHost, client: *client, secretFile: *secretFile, scope: *scope}
@@ -63,7 +64,7 @@ func main() {
 	case *door != "":
 		err = doorThroughTresor(idp, *consoleURL, *door, *serverName, *caFile)
 	case *consoleURL != "":
-		err = console(idp, *consoleURL, *method, *body, *serverName, *caFile)
+		err = console(idp, *consoleURL, *method, *body, *serverName, *caFile, *traceFile)
 	default:
 		err = run(idp, *node, *serverName, *caFile, *sql, *hold, *timezone, *wait)
 	}
@@ -165,7 +166,7 @@ func run(idp tokenRequest, node, serverName, caFile, sql string, hold bool, time
 
 // console calls the console's API as the principal (spec 003): the answer's body to stdout, a refusal's to stderr with
 // exit code 1; the token is the bearer and never printed.
-func console(idp tokenRequest, target, method, body, serverName, caFile string) error {
+func console(idp tokenRequest, target, method, body, serverName, caFile, traceFile string) error {
 	pem, err := os.ReadFile(caFile)
 	if err != nil {
 		return err
@@ -208,6 +209,11 @@ func console(idp tokenRequest, target, method, body, serverName, caFile string) 
 	}
 	if strings.Contains(string(answer), token) {
 		return errors.New("the console's answer carries the token")
+	}
+	if traceFile != "" {
+		if err := os.WriteFile(traceFile, []byte(resp.Header.Get("Traceresponse")), 0o600); err != nil {
+			return err
+		}
 	}
 	fmt.Println(strings.TrimSpace(string(answer)))
 	return nil

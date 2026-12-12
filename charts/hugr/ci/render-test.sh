@@ -93,6 +93,15 @@ entry = ("      - issuer: https://login.microsoftonline.com/00000000-0000-0000-0
 assert out.count(entry) == 1, "the nodes' entry"
 PY1
 echo "ok: its own tresor lets the nodes administer the native users"
+# spec 022: its own tresor gives the operator its role, by the operator's exact subject at the cluster issuer
+python3 - "$OUT" <<'PY022' || fail "its own tresor's role for the operator"
+import sys
+out = open(sys.argv[1]).read()
+rule = ("      role_rules:\n      - roles:\n        - hugr-orchestrator\n"
+        "        subject: system:serviceaccount:hugr:hugr-platform\n")
+assert out.count(rule) == 1, "the operator's role rule"
+PY022
+echo "ok: its own tresor gives the operator its role"
 init_entry='subject:{{ .Values.global.clusterIssuer.url }}|system:serviceaccount:{{ .Release.Namespace }}:hugr-init'
 nodes_entry='{"principal":"{{ .Values.global.idp.nodesPrincipal }}","issuer":"{{ .Values.global.idp.issuer }}","types":["acl_user"]}'
 own "a list of its own keeping both entries" '^      - role:x$' \

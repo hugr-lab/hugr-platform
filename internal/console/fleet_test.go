@@ -292,3 +292,18 @@ func TestScalingOfKeepsOne(t *testing.T) {
 		t.Errorf("a manual group answers the bounds it keeps: %+v", got)
 	}
 }
+
+// spec 022: the fleet answer carries the audit export's state while the platform names a destination
+func TestFleetOfTelemetry(t *testing.T) {
+	p := &v1alpha1.HugrPlatform{}
+	p.Namespace = "hugr"
+	p.Status.Telemetry = &v1alpha1.TelemetryStatus{Healthy: false, LastError: "the destination answered 503", Dropped: 7}
+	if FleetOf(p, nil, nil, testNow, KubeState{}).Telemetry != nil {
+		t.Error("no destination, no export state")
+	}
+	p.Spec.Telemetry = &v1alpha1.TelemetrySpec{Endpoint: "https://otel:4318"}
+	got := FleetOf(p, nil, nil, testNow, KubeState{}).Telemetry
+	if got == nil || got.Healthy || got.LastError != "the destination answered 503" || got.Dropped != 7 {
+		t.Errorf("the export state: %+v", got)
+	}
+}

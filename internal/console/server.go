@@ -268,6 +268,8 @@ func (s *Server) person(allowed func(Rights) bool, next personHandler) http.Hand
 			return
 		}
 		r = r.WithContext(audit.StartTrace(r.Context()))
+		// the answer names its trace (W3C trace context's traceresponse), so what it ran can be found by it
+		w.Header().Set("Traceresponse", audit.Traceparent(r.Context()))
 		p, err := s.lookup(r.Context(), token)
 		switch {
 		case errors.Is(err, errRefused):
