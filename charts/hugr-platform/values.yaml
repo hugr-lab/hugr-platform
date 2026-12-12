@@ -78,8 +78,9 @@ platform:
       # reads and writes and the oldest build that reads what it writes. An upgrade checks the repository and orders
       # the catalog's migration by them; change them with the image.
       duckdbVersion: v2.0.1
-      # hugr_node: from a source that signs it (kista: the release publishes it there); required
-      extension: {source: "", version: ""}
+      # hugr_node: from a source that signs it (kista: the release publishes it there) - required: {source: kista} and
+      # an optional version (none: the source's build for duckdbVersion)
+      extension: {}
       catalogSchema: 29
       catalogMinReader: 28
     idp:
