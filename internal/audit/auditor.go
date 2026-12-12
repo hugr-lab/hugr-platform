@@ -284,7 +284,7 @@ func (a *Auditor) build(ctx context.Context, cfg *Config, key string) error {
 	if err != nil {
 		a.failed = true
 		a.setError(err)
-		a.log.Info("the audit's destination is not set up", "reason", err.Error())
+		a.log.Info("the audit's destination is not set up", "reason", Sanitize(err))
 		return err
 	}
 	a.sink = s
@@ -384,6 +384,9 @@ func (a *Auditor) export(ctx context.Context, batch []queued) {
 		return
 	}
 	a.dropped[DropExportFailed].Add(int64(len(batch)))
+	if errors.Is(err, errReplaced) {
+		return
+	}
 	a.setError(err)
 	a.log.Info("audit records not exported", "records", len(batch), "reason", Sanitize(err))
 	if errors.Is(err, errUnauthorized) {

@@ -73,8 +73,8 @@ func (w *Watcher) once(ctx context.Context) {
 	defer cancel()
 	platform, err := w.Platform(ctx)
 	if err != nil {
-		// no platform yet, or more than one: no destination
-		_ = w.Auditor.Configure(ctx, nil)
+		// no platform yet, more than one, or a read that failed: the destination stays as it is (none at the start)
+		w.Log.V(1).Info("the platform not read: the audit's destination stays as it is", "reason", err.Error())
 		return
 	}
 	var ca []byte

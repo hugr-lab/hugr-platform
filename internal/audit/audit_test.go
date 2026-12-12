@@ -33,6 +33,7 @@ type fakeCollector struct {
 	mu     sync.Mutex
 	logs   []*collogs.ExportLogsServiceRequest
 	auth   []string
+	paths  []string
 	status int    // the status to answer with (0: 200)
 	body   string // the body of a refusal: what an exporter error could quote
 }
@@ -44,6 +45,7 @@ func newCollector(t *testing.T) *fakeCollector {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.auth = append(c.auth, r.Header.Get("Authorization"))
+		c.paths = append(c.paths, r.URL.Path)
 		if c.status != 0 && c.status != http.StatusOK {
 			w.WriteHeader(c.status)
 			_, _ = w.Write([]byte(c.body))
@@ -481,5 +483,60 @@ func valueOf(kv otellog.KeyValue) any {
 		return kv.Value.AsBool()
 	default:
 		return kv.Value.AsString()
+	}
+}
+
+// a batch that goes through a sink shut down by a new destination is counted lost, never passed for sent
+func TestABatchThroughAReplacedSinkIsCounted(t *testing.T) {
+	c := newCollector(t)
+	a := newAuditor(funcr.New(func(string, string) {}, funcr.Options{}), nil, 8)
+	if err := a.Configure(context.Background(), c.config()); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.RLock()
+	s := a.sink
+	a.mu.RUnlock()
+	s.shutdown(context.Background())
+	a.export(context.Background(), []queued{{event: Event{Kind: "drain"}, seq: 1, at: time.Now()}})
+	if a.Dropped(DropExportFailed) != 1 {
+		t.Errorf("the lost record is not counted: %d", a.Dropped(DropExportFailed))
+	}
+	if !a.State().Healthy {
+		t.Error("a replaced exporter is no unhealthy destination")
+	}
+}
+
+// the counters go to the same destination, at <endpoint>/v1/metrics, with the metrics added to the auditor
+func TestMetricsAreExported(t *testing.T) {
+	c := newCollector(t)
+	a := New(funcr.New(func(string, string) {}, funcr.Options{}), nil)
+	read := make(chan struct{}, 1)
+	a.Observe(Gauge{Name: "hugr.groups", Read: func(context.Context) []Point {
+		select {
+		case read <- struct{}{}:
+		default:
+		}
+		return []Point{{Value: 2}}
+	}})
+	run(t, a)
+	cfg := c.config()
+	cfg.MetricInterval = 100 * time.Millisecond
+	if err := a.Configure(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a metrics export", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for _, p := range c.paths {
+			if p == "/otlp/v1/metrics" {
+				return true
+			}
+		}
+		return false
+	})
+	select {
+	case <-read:
+	default:
+		t.Error("an observed metric was not read for the export")
 	}
 }

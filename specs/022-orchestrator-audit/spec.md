@@ -186,6 +186,10 @@ controller-runtime's Prometheus endpoint stays as it is.
   `status`.
 - **Who reads the audit** is whoever reads the destination. The console only links to it (spec 003) and proxies
   nothing of it.
+- **The webhook's port is the cluster's.** The API server is no pod a NetworkPolicy can name, so the webhook listens to
+  the cluster, and it does not authenticate its caller. A forged admission review sent to it can add a
+  `resource.change` record, never change a resource: the recording webhook allows everything, and the validation's
+  verdict reaches only the forger.
 - **Best effort, counted.** As acl-otel's, the audit can drop under pressure or while the destination is down, and
   every drop is counted.
   - It is not a tamper-proof log.

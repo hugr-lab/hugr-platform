@@ -77,6 +77,10 @@ func (c *Config) protocol() string {
 // errUnauthorized: the destination refused the credential (401, or gRPC's Unauthenticated) - read it again.
 var errUnauthorized = errors.New("the destination refused the credential")
 
+// errReplaced: the sink was shut down while a batch went through it (a new destination): what it did not take is
+// lost, and counted, but the destination is not unhealthy for it.
+var errReplaced = errors.New("the exporter was replaced during the export")
+
 // sink is one destination set up: a log exporter fed by the auditor's worker alone, and a meter provider.
 type sink struct {
 	logs      *sdklog.LoggerProvider
@@ -214,7 +218,12 @@ func (s *sink) export(ctx context.Context, batch []queued) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	return s.collector.flush(ctx)
+	taken, err := s.collector.flush(ctx)
+	if err == nil && taken < len(batch) {
+		// a provider shut down takes no record: nothing is sent, and nothing may pass for sent
+		return errReplaced
+	}
+	return err
 }
 
 func (s *sink) shutdown(ctx context.Context) {
@@ -228,6 +237,10 @@ type collector struct {
 	exporter sdklog.Exporter
 	mu       sync.Mutex
 	records  []sdklog.Record
+	// exportMu is held through an export, and by Shutdown: an exporter shut down answers nil and sends nothing, so a
+	// batch is never handed to one - it is errReplaced
+	exportMu sync.Mutex
+	stopped  bool
 }
 
 func (c *collector) Enabled(context.Context, sdklog.EnabledParameters) bool { return true }
@@ -239,24 +252,38 @@ func (c *collector) OnEmit(_ context.Context, r *sdklog.Record) error {
 	return nil
 }
 
-func (c *collector) flush(ctx context.Context) error {
+// flush exports what was emitted since the last flush, and says how many records that was.
+func (c *collector) flush(ctx context.Context) (int, error) {
 	c.mu.Lock()
 	records := c.records
 	c.records = nil
 	c.mu.Unlock()
 	if len(records) == 0 {
-		return nil
+		return 0, nil
+	}
+	c.exportMu.Lock()
+	defer c.exportMu.Unlock()
+	if c.stopped {
+		return len(records), errReplaced
 	}
 	err := c.exporter.Export(ctx, records)
 	if err != nil && unauthorized(err) {
-		return fmt.Errorf("%w: %w", errUnauthorized, err)
+		return len(records), fmt.Errorf("%w: %w", errUnauthorized, err)
 	}
+	return len(records), err
+}
+
+func (c *collector) ForceFlush(ctx context.Context) error {
+	_, err := c.flush(ctx)
 	return err
 }
 
-func (c *collector) ForceFlush(ctx context.Context) error { return c.flush(ctx) }
-
-func (c *collector) Shutdown(ctx context.Context) error { return c.exporter.Shutdown(ctx) }
+func (c *collector) Shutdown(ctx context.Context) error {
+	c.exportMu.Lock()
+	defer c.exportMu.Unlock()
+	c.stopped = true
+	return c.exporter.Shutdown(ctx)
+}
 
 var httpStatus = regexp.MustCompile(`: ([1-5][0-9]{2}) [A-Za-z]`)
 
