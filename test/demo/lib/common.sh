@@ -78,6 +78,9 @@ diagnose() {
 		k get events -A --sort-by=.lastTimestamp | tail -80
 		k -n hugr get hng,hp -o yaml
 		k -n hugr logs deploy/hugr-platform --tail 100
+		# an operator that exited: how, and its last run's log
+		k -n hugr get pods -l app.kubernetes.io/component=operator -o jsonpath='{range .items[*]}{.metadata.name}{" last: "}{.status.containerStatuses[0].lastState.terminated.reason}{" "}{.status.containerStatuses[0].lastState.terminated.exitCode}{"\n"}{end}'
+		k -n hugr logs deploy/hugr-platform --previous --tail 60 2>/dev/null | sed 's/^/previous: /'
 		k -n hugr logs -l app.kubernetes.io/component=init --tail 40 --prefix
 		local ns
 		for ns in "$TRESOR_NS" "$KISTA_NS"; do

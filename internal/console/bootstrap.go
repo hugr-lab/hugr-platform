@@ -8,6 +8,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/nodeapi"
+	"github.com/hugr-lab/hugr-platform/internal/upgrade"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
 
@@ -38,7 +39,7 @@ func (s *Server) groupBootstrap(w http.ResponseWriter, r *http.Request, _ string
 		groups = list.Items
 	}
 	// a valid label for the node's check, shown as the placeholder: every pod gets its own
-	document, err := nodeapi.NodeDocument(platform, group, groups, "pod", platform.Spec.Node.Image,
+	document, err := nodeapi.NodeDocument(platform, group, groups, "pod", upgrade.TargetRelease(platform),
 		build.HeartbeatSeconds(platform, nil))
 	document.NodeLabel = PodPlaceholder
 	out := BootstrapAnswer{Document: document, Served: err == nil}

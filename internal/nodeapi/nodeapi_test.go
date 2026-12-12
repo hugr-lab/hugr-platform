@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,7 +24,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
+	"github.com/hugr-lab/hugr-platform/internal/extstore"
+	"github.com/hugr-lab/hugr-platform/internal/storeop"
+	"github.com/hugr-lab/hugr-platform/internal/tresor"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
 
@@ -49,6 +54,7 @@ func ref(owner metav1.Object, kind, apiVersion string) metav1.OwnerReference {
 }
 
 type world struct {
+	recorded []audit.Event // what the node API recorded (spec 022)
 	client   client.Client
 	server   *Server
 	reviewer *fakeReviewer
@@ -92,9 +98,11 @@ func newWorld(t *testing.T) *world {
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 	w := &world{client: c, reviewer: &fakeReviewer{answers: map[string]authenticationv1.TokenReviewStatus{}},
 		now: time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)}
+	auditor := audit.New(logr.Discard(), nil)
+	auditor.Tap(func(e audit.Event, _ uint64) { w.recorded = append(w.recorded, e) })
 	w.server = &Server{Auth: &Authenticator{Reviewer: w.reviewer, Reader: c, Direct: c, Namespace: "hugr",
 		Now: func() time.Time { return w.now }},
-		Leases: c, Direct: c, Log: logr.Discard(), Now: func() time.Time { return w.now }}
+		Leases: c, Direct: c, Log: logr.Discard(), Now: func() time.Time { return w.now }, Audit: auditor}
 	// the good token: etl's pod
 	w.reviewer.answers[etlToken] = review("hugr", "hugr-node-etl", "hugr-node-etl-7f9c-x2k8p", "pod-etl")
 	return w
@@ -216,6 +224,22 @@ func TestTokenReviewRefusals(t *testing.T) {
 	if w.reviewer.calls != calls {
 		t.Errorf("garbage bearers cost %d reviews", w.reviewer.calls-calls)
 	}
+	// spec 022: a refusal that names an account is recorded, with its fixed reason; a garbage bearer is not
+	var refused []audit.Event
+	for _, e := range w.recorded {
+		if e.Kind == "node.refused" {
+			refused = append(refused, e)
+		}
+	}
+	if len(refused) != 8 { // every named token but "unknown" and "not-authenticated", which name no account
+		t.Errorf("refusals recorded: %d, want 8: %+v", len(refused), refused)
+	}
+	for _, e := range refused {
+		if e.Outcome != audit.Refused || e.Actor != audit.Node || e.Via != audit.ViaNodeAPI || e.Reason == "" ||
+			strings.Contains(e.Reason, "jwt") || e.Subject == "" {
+			t.Errorf("a refusal's record: %+v", e)
+		}
+	}
 }
 
 func TestPodNotOfTheGroupsDeployment(t *testing.T) {
@@ -289,6 +313,10 @@ func TestHeartbeatForAnotherNode(t *testing.T) {
 	if rec := w.call(http.MethodPost, "/v1/heartbeat", etlToken, body); rec.Code != http.StatusConflict {
 		t.Errorf("a node beating for another: status %d, want 409", rec.Code)
 	}
+	if len(w.recorded) != 1 || w.recorded[0].Kind != "node.refused" || w.recorded[0].Pod != "hugr-node-etl-7f9c-x2k8p" ||
+		w.recorded[0].ReasonCode != "foreign" {
+		t.Errorf("a heartbeat for another node is recorded as the node's refusal: %+v", w.recorded)
+	}
 	var lease coordinationv1.Lease
 	if err := w.client.Get(context.Background(), types.NamespacedName{Namespace: "hugr", Name: "hugr-node-bi-7f9c-x2k8p"}, &lease); err == nil {
 		t.Error("the other node's Lease was written")
@@ -319,6 +347,10 @@ func TestIncompletePlatformIsNotServed(t *testing.T) {
 	}
 	if rec := w.call(http.MethodGet, "/v1/bootstrap", etlToken, ""); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("a document the node would refuse: status %d, want 503", rec.Code)
+	}
+	if len(w.recorded) != 1 || w.recorded[0].Kind != "node.bootstrap" || w.recorded[0].Outcome != audit.Failed ||
+		w.recorded[0].Group != "etl" {
+		t.Errorf("a document not made is recorded: %+v", w.recorded)
 	}
 }
 
@@ -466,5 +498,91 @@ func TestHeartbeatAnswersTheScaleDown(t *testing.T) {
 	_ = w.client.Update(ctx, &pod)
 	if rec := w.call(http.MethodPost, "/v1/heartbeat", etlToken, beat); rec.Code != http.StatusNoContent {
 		t.Errorf("unmarked: %d %q", rec.Code, rec.Body)
+	}
+}
+
+// spec 021: the extension routes - a token refused before anything, an untrusted source refused before the store is
+// asked, a conflict answered with what the set holds, present answered from the set, the views read the platform
+func TestExtensionRoutes(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	store := &extstore.Store{Root: t.TempDir()}
+	set, err := store.CreateSet("v2.0.1", "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(set.ID, extstore.Entry{Name: "spatial", Platform: "linux_amd64", Source: "core",
+		FooterVersion: "1.4.0", SignedBy: "sha256:k"}, make([]byte, 600)); err != nil {
+		t.Fatal(err)
+	}
+	w.server.Store = &storeop.Service{Store: store, Reader: w.client,
+		Tresor: func(context.Context, *v1alpha1.HugrPlatform) (*tresor.Client, error) {
+			return nil, errors.New("tresor is not reached in this test")
+		}}
+	var p v1alpha1.HugrPlatform
+	_ = w.client.Get(ctx, types.NamespacedName{Namespace: "hugr", Name: "hugr"}, &p)
+	p.Spec.Extensions.Sources = []v1alpha1.ExtensionSourceSpec{{Name: "core"}, {Name: "kista", URL: "https://k", Auth: "kista-token"}}
+	if err := w.client.Update(ctx, &p); err != nil {
+		t.Fatal(err)
+	}
+	var pod corev1.Pod
+	_ = w.client.Get(ctx, types.NamespacedName{Namespace: "hugr", Name: "hugr-node-etl-7f9c-x2k8p"}, &pod)
+	pod.Annotations = map[string]string{build.AnnotationExtensionSet: set.ID}
+	if err := w.client.Update(ctx, &pod); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(token, body string) *httptest.ResponseRecorder {
+		return w.call(http.MethodPost, "/v1/extensions", token, body)
+	}
+	body := func(name, source, version string) string {
+		return `{"name": "` + name + `", "source": "` + source + `", "version": "` + version +
+			`", "update": false, "duckdb": "v2.0.1", "platform": "linux_amd64"}`
+	}
+	if rec := ask(jwt("unknown"), body("spatial", "core", "")); rec.Code != http.StatusForbidden {
+		t.Errorf("a refused token: %d", rec.Code)
+	}
+	if rec := ask(etlToken, body("spatial", "elsewhere", "")); rec.Code != http.StatusForbidden ||
+		!strings.Contains(rec.Body.String(), "does not trust the source elsewhere") {
+		t.Errorf("an untrusted source: %d %s", rec.Code, rec.Body)
+	}
+	rec := ask(etlToken, body("spatial", "core", ""))
+	var answer EnsureAnswer
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &answer) != nil || answer.Set != set.ID ||
+		answer.NextStart {
+		t.Errorf("present: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ask(etlToken, body("spatial", "kista", "")); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "holds spatial from core at 1.4.0") {
+		t.Errorf("a conflict: %d %s", rec.Code, rec.Body)
+	}
+	if rec := ask(etlToken, `{"name": "../x"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a malformed ask: %d", rec.Code)
+	}
+	if rec := ask(etlToken, body("postgres_scanner", "core", "")); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("a fetch while tresor is down: %d %s", rec.Code, rec.Body)
+	}
+	var ensures []audit.Event
+	for _, e := range w.recorded {
+		if e.Kind == "extension.ensure" {
+			ensures = append(ensures, e)
+		}
+	}
+	if len(ensures) != 3 { // untrusted, conflict, unavailable - never "present"
+		t.Errorf("extension.ensure records: %+v", ensures)
+	}
+
+	rec = w.call(http.MethodGet, "/v1/extensions/sources", etlToken, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"kista"`) ||
+		!strings.Contains(rec.Body.String(), `"auth":"kista-token"`) || !strings.Contains(rec.Body.String(),
+		`"url":"`+extstore.CoreURL+`"`) {
+		t.Errorf("the sources: %d %s", rec.Code, rec.Body)
+	}
+	rec = w.call(http.MethodGet, "/v1/extensions/store", etlToken, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"set":"`+set.ID+`"`) ||
+		!strings.Contains(rec.Body.String(), `"footer_version":"1.4.0"`) {
+		t.Errorf("the store: %d %s", rec.Code, rec.Body)
+	}
+	if rec := w.call(http.MethodGet, "/v1/extensions/store", "", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("the store without a token: %d", rec.Code)
 	}
 }

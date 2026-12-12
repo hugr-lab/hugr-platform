@@ -8,6 +8,7 @@ import { AppContext } from './lib/context'
 import type { Config, Rights } from './lib/types'
 import { Broken, NoNode, Refused, SignIn } from './screens/Entry'
 import { Fleet } from './screens/Fleet'
+import { Repositories } from './screens/Repositories'
 import { Group } from './screens/Group'
 import { Catalog, Catalogs, FunctionCategories, Identity, Keyed, Part, PolicyHome, ResourceGroups, Role, Roles, Sources } from './screens/Policy'
 import { readsPolicy } from './lib/policy'
@@ -70,6 +71,7 @@ export function App({ config, session }: { config: Config; session: Session }) {
             {rights.fleet && <Route path="/" element={<Fleet />} />}
             {rights.fleet && <Route path="/groups/:name" element={<Group />} />}
             {rights.fleet && <Route path="/cluster" element={<Cluster />} />}
+            {rights.fleet && <Route path="/repositories" element={<Repositories />} />}
             {rights.fleet && <Route path="/nodes/:label" element={<Overview />} />}
             {rights.sessions && <Route path="/nodes/:label/sessions" element={<Sessions />} />}
             {rights.fleet && <Route path="/nodes/:label/inventory" element={<Inventory />} />}

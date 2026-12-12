@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/upgrade"
 )
@@ -38,8 +40,7 @@ func TestRolloutMovesTheCanaryFirst(t *testing.T) {
 	w := newWorld(t, group("a", 1, t0), group("b", 1, t0))
 	w.reconcile(t, "a")
 	w.reconcile(t, "b")
-	up := &UpgradeReconciler{Client: w.client, Now: func() time.Time { return w.now },
-		Repository: func(context.Context, *v1alpha1.HugrPlatform, []string, []string) (string, error) { return "", nil }}
+	up := &UpgradeReconciler{Client: w.client, Now: func() time.Time { return w.now }}
 	run := func() {
 		t.Helper()
 		if _, err := up.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{
@@ -99,5 +100,63 @@ func TestDeploymentRolled(t *testing.T) {
 		Status: corev1.ConditionFalse, Reason: "ProgressDeadlineExceeded", Message: "timed out progressing"}}
 	if ok, failed := DeploymentRolled(stuck); ok || failed != "timed out progressing" {
 		t.Errorf("past its deadline: %v %q", ok, failed)
+	}
+}
+
+func TestPhaseEvent(t *testing.T) {
+	canary := &v1alpha1.UpgradeStatus{From: "a:1", To: "a:2", Phase: upgrade.PhaseCanary, Group: "etl"}
+	if _, ok := PhaseEvent(nil, nil); ok {
+		t.Error("no rollout, no record")
+	}
+	if e, ok := PhaseEvent(nil, canary); !ok || e.Kind != "upgrade.phase" || e.Outcome != "" && e.Outcome != audit.Done || e.Group != "etl" {
+		t.Errorf("a rollout starting: %+v", e)
+	}
+	if _, ok := PhaseEvent(canary, canary.DeepCopy()); ok {
+		t.Error("the same phase again is not recorded")
+	}
+	blocked := canary.DeepCopy()
+	blocked.Phase, blocked.Reason = upgrade.PhaseBlocked, "the canary did not roll"
+	if e, ok := PhaseEvent(canary, blocked); !ok || e.Outcome != audit.Failed || e.Reason != blocked.Reason {
+		t.Errorf("blocked is a failure with its reason: %+v", e)
+	}
+	again := blocked.DeepCopy()
+	again.Reason = "another reason"
+	if _, ok := PhaseEvent(blocked, again); !ok {
+		t.Error("a blocked rollout whose reason changes is recorded")
+	}
+}
+
+// spec 021: the rollout waits for the store's first set, and for a set that lacks a boot or catalog entry
+func TestStoreCheck(t *testing.T) {
+	p := &v1alpha1.HugrPlatform{}
+	if _, err := StoreCheck(p)(); err == nil {
+		t.Error("no set yet: the rollout waits")
+	}
+	p.Status.Extensions = &v1alpha1.ExtensionsStatus{Target: "v2.0.1-1",
+		Missing: []string{"hugr_node for linux_arm64 (the source kista serves no hugr_node for duckdb v2.0.1 on linux_arm64)"}}
+	if missing, err := StoreCheck(p)(); err == nil || missing != "" || !strings.Contains(err.Error(), "lacks hugr_node for linux_arm64") {
+		t.Errorf("a set that lacks an entry holds the rollout, waiting: %q %v", missing, err)
+	}
+	p.Status.Extensions.Missing = nil
+	if missing, err := StoreCheck(p)(); err != nil || missing != "" {
+		t.Errorf("a filled set: %q %v", missing, err)
+	}
+}
+
+// spec 021: before the store's first set nothing is decided - a fresh install takes the image and the set together
+func TestNoRolloutBeforeTheStore(t *testing.T) {
+	w := newWorld(t, group("a", 1, t0))
+	p := w.platform(t)
+	p.Status.Extensions = nil
+	if err := w.client.Status().Update(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	up := &UpgradeReconciler{Client: w.client, Now: func() time.Time { return w.now }}
+	if _, err := up.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{
+		Namespace: "hugr", Name: "hugr"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.platform(t).Status; got.Image != "" || got.Upgrade != nil {
+		t.Errorf("a release decided before the store's set: %+v", got)
 	}
 }

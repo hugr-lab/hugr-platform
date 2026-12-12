@@ -90,6 +90,43 @@ func (c *rightsCache) put(hash string, p *person, now time.Time) {
 	c.entries[hash] = p
 }
 
+// seenTokens are the tokens whose sign-in was recorded, by their hash, until the token's own time: a token's rights
+// are read again every minute, its sign-in is recorded once (spec 022).
+type seenTokens struct {
+	mu    sync.Mutex
+	until map[string]time.Time
+}
+
+// first says whether the token is new to the console, and remembers it until `until`.
+func (s *seenTokens) first(hash string, until, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.until == nil {
+		s.until = map[string]time.Time{}
+	}
+	if t, ok := s.until[hash]; ok && now.Before(t) {
+		return false
+	}
+	if len(s.until) >= rightsMax {
+		for h, t := range s.until {
+			if !now.Before(t) {
+				delete(s.until, h)
+			}
+		}
+		for len(s.until) >= rightsMax {
+			var soonest string
+			for h, t := range s.until {
+				if soonest == "" || t.Before(s.until[soonest]) {
+					soonest = h
+				}
+			}
+			delete(s.until, soonest)
+		}
+	}
+	s.until[hash] = until
+	return true
+}
+
 func (c *rightsCache) forget(hash string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

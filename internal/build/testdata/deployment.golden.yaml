@@ -22,6 +22,8 @@ spec:
   template:
     metadata:
       annotations:
+        platform.hugr.io/extension-keys: sha256:5f5729b0e3d3e7b99f2b4f905f71a1137e02aeba9d43d95f75d446e35ac97b4d
+        platform.hugr.io/extension-set: v2.0.1-20261212000000-a1b2c3
         platform.hugr.io/heartbeat-seconds: "15"
         platform.hugr.io/restartedAt: "2026-10-18T12:00:00Z"
       labels:
@@ -46,6 +48,10 @@ spec:
           value: /etc/hugr/tls/tls.crt
         - name: HUGR_FLIGHT_KEY
           value: /etc/hugr/tls/tls.key
+        - name: HUGR_EXTENSIONS_DIR
+          value: /var/lib/hugr-node/extensions
+        - name: HUGR_REPOSITORY_DIR
+          value: /var/lib/hugr-node/repository
         - name: HUGR_QUACK
           value: quack:0.0.0.0:9494
         - name: HUGR_QUACK_CERT
@@ -108,6 +114,13 @@ spec:
           name: home
         - mountPath: /var/lib/hugr-node/tmp
           name: temp
+        - mountPath: /var/lib/hugr-node/extensions
+          name: extensions
+          readOnly: true
+          subPath: sets/v2.0.1-20261212000000-a1b2c3
+        - mountPath: /var/lib/hugr-node/repository
+          name: repository
+          readOnly: true
         - mountPath: /etc/hugr/ca
           name: ca
           readOnly: true
@@ -144,6 +157,16 @@ spec:
       - emptyDir:
           sizeLimit: 600Gi
         name: temp
+      - name: extensions
+        persistentVolumeClaim:
+          claimName: hugr-extensions
+          readOnly: true
+      - configMap:
+          items:
+          - key: duckdb-extension-repo.json
+            path: .well-known/duckdb-extension-repo.json
+          name: hugr-extension-repository
+        name: repository
       - configMap:
           items:
           - key: ca.crt

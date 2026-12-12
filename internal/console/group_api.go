@@ -14,6 +14,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 	"github.com/hugr-lab/hugr-platform/pkg/plan"
 )
@@ -184,6 +185,9 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request, token strin
 		return
 	}
 	s.Log.Info("group made", "group", in.Name, "by", p.subject, "size", in.Size, "replicas", in.Replicas)
+	s.Audit.Emit(r.Context(), audit.Event{Kind: "group.create", Actor: audit.Person, Subject: p.subject,
+		Via: audit.ViaConsole, Resource: "HugrNodeGroup/" + in.Name, Group: in.Name,
+		Change: audit.Diff(nil, group.Spec)})
 	w.WriteHeader(http.StatusCreated)
 }
 
@@ -277,6 +281,9 @@ func (s *Server) patchGroup(w http.ResponseWriter, r *http.Request, _ string, p 
 		return
 	}
 	s.Log.Info("group changed", "group", group.Name, "by", p.subject, "field", change.Owner())
+	s.Audit.Emit(r.Context(), audit.Event{Kind: "group.change", Actor: audit.Person, Subject: p.subject,
+		Via: audit.ViaConsole, Resource: "HugrNodeGroup/" + group.Name, Group: group.Name,
+		Change: audit.Diff(group.Spec, change.Applied(group.Spec))})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -297,6 +304,8 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request, token strin
 		return
 	}
 	s.Log.Info("group deleted", "group", group.Name, "by", p.subject)
+	s.Audit.Emit(r.Context(), audit.Event{Kind: "group.delete", Actor: audit.Person, Subject: p.subject,
+		Via: audit.ViaConsole, Resource: "HugrNodeGroup/" + group.Name, Group: group.Name})
 	w.WriteHeader(http.StatusNoContent)
 }
 

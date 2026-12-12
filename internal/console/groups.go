@@ -119,6 +119,39 @@ func (c GroupChange) Content() map[string]any {
 	}
 }
 
+// Applied is the group's spec with the change in it: what the audit records the change against (spec 022).
+func (c GroupChange) Applied(spec v1alpha1.HugrNodeGroupSpec) v1alpha1.HugrNodeGroupSpec {
+	out := *spec.DeepCopy()
+	switch {
+	case c.Replicas != nil:
+		out.Replicas = *c.Replicas
+	case c.Size != "":
+		out.Size = c.Size
+	case c.Quack != nil:
+		out.Doors.Quack = *c.Quack
+	case c.DrainSeconds != nil:
+		d := *c.DrainSeconds
+		out.DrainSeconds = &d
+	case c.Scaling != nil:
+		scaling := out.Scaling
+		if scaling == nil {
+			scaling = &v1alpha1.ScalingSpec{}
+		}
+		scaling.Mode = c.Scaling.Mode
+		if c.Scaling.Max > 0 {
+			scaling.Min, scaling.Max = c.Scaling.Min, c.Scaling.Max
+			scaling.Idle = nil
+			if c.Scaling.Idle > 0 {
+				scaling.Idle = &metav1.Duration{Duration: c.Scaling.Idle}
+			}
+		}
+		out.Scaling = scaling
+	case c.RestartedAt != "":
+		out.RestartedAt = c.RestartedAt
+	}
+	return out
+}
+
 // Change applies the change.
 func (w ApplyWriter) Change(ctx context.Context, change GroupChange) error {
 	applied := client.ApplyConfigurationFromUnstructured(&unstructured.Unstructured{Object: change.Content()})

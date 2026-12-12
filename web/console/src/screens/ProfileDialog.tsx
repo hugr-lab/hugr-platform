@@ -3,7 +3,7 @@
 // bundle) and says how the change reaches the nodes.
 import { useState } from 'react'
 import { Dialog, messageOf } from '../components/ui'
-import { useApp } from '../lib/context'
+import { useApp, useLoad } from '../lib/context'
 import { actions, changeOf, changeProblem, places, policiesOf, reachOf, type Action } from '../lib/profile'
 import type { Place, Policy, ProfileChange, ProfileWritten } from '../lib/types'
 
@@ -51,6 +51,8 @@ export interface ProfileStart {
 export function ProfileDialog({ group, start, onDone }: { group?: string; start?: ProfileStart;
   onDone: (changed: boolean) => void }) {
   const { api } = useApp()
+  // spec 021: an extension's source is one of the platform's (the orchestrator fetches from it)
+  const sources = useLoad(() => api.extensions().then((e) => e.sources.map((s) => s.name)).catch(() => [] as string[]), [api])
   const [action, setAction] = useState<Action>(start?.action ?? 'attach')
   const [f, setF] = useState<Partial<ProfileChange>>(start?.fields ?? {})
   const [depends, setDepends] = useState('')
@@ -96,9 +98,18 @@ export function ProfileDialog({ group, start, onDone }: { group?: string; start?
           {(action === 'install' || action === 'update' || action === 'remove') && (
             <div className="grid grid-cols-2 gap-4">
               <Text id="pc-ext" title="Extension" value={s('extension')} onChange={set('extension')} />
-              {action !== 'remove' && <Text id="pc-version" title="Version" value={s('version')} onChange={set('version')} />}
-              {action === 'install' && <Text id="pc-repo" title="Repository" value={s('repository')} onChange={set('repository')}
-                hint="Its name; with one repository it may stay empty." />}
+              {action !== 'remove' && <Text id="pc-version" title="Version" value={s('version')} onChange={set('version')}
+                hint="Optional: without one, the source's build for the nodes' duckdb." />}
+              {action !== 'remove' && (
+                <div className="flex flex-col gap-2">
+                  <label htmlFor="pc-repo" className={label}>From</label>
+                  <select id="pc-repo" className={field} value={s('repository')} onChange={(e) => set('repository')(e.target.value)}>
+                    <option value="">{action === 'install' ? 'Choose a source' : 'The source it has'}</option>
+                    {(sources.data ?? []).map((name) => <option key={name} value={name}>{name}</option>)}
+                  </select>
+                  <p className="text-sm text-ink-muted">One of the platform's sources: the orchestrator fetches, verifies and re-signs it.</p>
+                </div>
+              )}
             </div>
           )}
           {action === 'attach' && (

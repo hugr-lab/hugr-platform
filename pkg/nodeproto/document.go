@@ -20,7 +20,7 @@ type Document struct {
 	NodeGroup  string     `json:"node_group"`
 	NodeLabel  string     `json:"node_label"`
 	Tresor     Tresor     `json:"tresor"`
-	Repository Repository `json:"repository"`
+	Extensions Extensions `json:"extensions"`
 	Catalog    Catalog    `json:"catalog"`
 	Heartbeat  Heartbeat  `json:"heartbeat"`
 	// FirstPolicy is written by the node that attaches a catalog nobody administers yet (hugr-node spec 015).
@@ -68,16 +68,30 @@ type Identity struct {
 	Scope    string `json:"scope,omitempty"`
 }
 
-// Repository is the extension repository the node trusts by its discovery document.
-type Repository struct {
-	Name   string `json:"name"`
-	Prefix string `json:"prefix"`
+// ExtensionsRepository is the one repository a node trusts (spec 021, hugr-node spec 056): the platform's, created
+// from its mounted discovery folder.
+const ExtensionsRepository = "platform"
+
+// Extensions is where a node's extensions come from: the platform's repository, and the sources an install may name
+// (names only; the orchestrator fetches).
+type Extensions struct {
+	Repository string   `json:"repository"`
+	Sources    []string `json:"sources"`
+}
+
+// CatalogExtension is an extension the policy catalog needs: its name, its source and its version ("" none).
+type CatalogExtension struct {
+	Name       string `json:"name"`
+	Repository string `json:"repository"`
+	Version    string `json:"version,omitempty"`
 }
 
 // Catalog names the policy catalog's reserved secret.
 type Catalog struct {
 	Secret string `json:"secret"`
 	Schema string `json:"schema"`
+	// Extensions the catalog needs, each from a source of Extensions.Sources (empty: the node resolves the scanner)
+	Extensions []CatalogExtension `json:"extensions,omitempty"`
 	// Migrate tells the upgrade's canary to migrate the catalog at its step 5 (spec 008, hugr-node spec 017)
 	Migrate bool `json:"migrate,omitempty"`
 }
@@ -118,8 +132,20 @@ func (d Document) Validate() error {
 	if d.Tresor.Host == "" || d.Tresor.Identity.Issuer == "" || d.Tresor.Identity.ClientID == "" {
 		problems = append(problems, "tresor needs a host, an issuer and a client_id")
 	}
-	if !strings.HasPrefix(d.Repository.Prefix, "https://") || strings.Contains(d.Repository.Prefix, "@") {
-		problems = append(problems, "the repository's prefix is an https URL without userinfo")
+	if d.Extensions.Repository != ExtensionsRepository {
+		problems = append(problems, "extensions.repository is not "+ExtensionsRepository)
+	}
+	sources := map[string]bool{}
+	for _, s := range d.Extensions.Sources {
+		if !plainName.MatchString(s) || sources[s] {
+			problems = append(problems, fmt.Sprintf("the source %q is not a plain name of its own", s))
+		}
+		sources[s] = true
+	}
+	for _, e := range d.Catalog.Extensions {
+		if !plainName.MatchString(e.Name) || !sources[e.Repository] {
+			problems = append(problems, fmt.Sprintf("the catalog's extension %q is not from one of the sources", e.Name))
+		}
 	}
 	if d.Catalog.Secret == "" {
 		problems = append(problems, "no catalog secret")

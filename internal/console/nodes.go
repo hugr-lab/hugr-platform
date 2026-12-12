@@ -25,6 +25,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 	"github.com/hugr-lab/hugr-platform/internal/front/route"
 )
@@ -428,8 +429,15 @@ func (p *Pool) Prune(live func(label string) bool) {
 }
 
 // outgoing is a call's metadata: the person's bearer, nothing else.
+// outgoing is the call's metadata: the person's bearer, and the console action's trace as the Flight call's
+// traceparent, which the node's door takes as the statement's (duckdb-acl's observability page), so acl's records of
+// it share the console's trace id (spec 022).
 func outgoing(ctx context.Context, token string) context.Context {
-	return metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+token))
+	md := metadata.Pairs("authorization", "Bearer "+token)
+	if tp := audit.Traceparent(ctx); tp != "" {
+		md.Set("traceparent", tp)
+	}
+	return metadata.NewOutgoingContext(ctx, md)
 }
 
 func (p *Pool) client(ctx context.Context, node fleet.Node) (*flightsql.Client, error) {

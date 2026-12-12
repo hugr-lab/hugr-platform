@@ -38,3 +38,8 @@ name: {{ include "hugr.issuerName" . }}
 kind: Issuer
 group: cert-manager.io
 {{- end -}}
+
+{{/* The extension store's claim (spec 021): the one named, or the chart's own. */}}
+{{- define "hugr.extensionsClaim" -}}
+{{- default "hugr-extensions" .Values.extensions.storage.existingClaim -}}
+{{- end -}}

@@ -77,6 +77,17 @@ metadata:
 type: Opaque
 stringData:
   idp.crt: {{ $.Values.global.idp.caCert | quote }}
+---
+# tresor's own CA, public, in its namespace: its seed Job verifies the service by it (spec 021, tresor-server's seed.ca)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hugr-tresor-ca
+  namespace: {{ $ns }}
+  labels:
+    {{- include "hugr.umbrella.labels" $ | nindent 4 }}
+data:
+  ca.crt: {{ $crt | quote }}
 {{- end }}
 {{- end }}
 ---

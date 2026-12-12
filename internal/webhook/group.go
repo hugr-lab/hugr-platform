@@ -25,43 +25,55 @@ import (
 	"github.com/hugr-lab/hugr-platform/pkg/plan"
 )
 
-// GroupValidator checks a group's change.
+// GroupValidator checks a group's change, and records it (spec 022: resource.change).
 type GroupValidator struct {
 	Reader client.Reader
+	// Recorder records the change with the API server's user; nil records nothing.
+	Recorder *Recorder
 }
 
-// +kubebuilder:webhook:path=/validate-platform-hugr-io-v1alpha1-hugrnodegroup,mutating=false,failurePolicy=fail,sideEffects=None,groups=platform.hugr.io,resources=hugrnodegroups,verbs=create;update,versions=v1alpha1,name=vhugrnodegroup.platform.hugr.io,admissionReviewVersions=v1
+// +kubebuilder:webhook:path=/validate-platform-hugr-io-v1alpha1-hugrnodegroup,mutating=false,failurePolicy=fail,sideEffects=NoneOnDryRun,groups=platform.hugr.io,resources=hugrnodegroups,verbs=create;update,versions=v1alpha1,name=vhugrnodegroup.platform.hugr.io,admissionReviewVersions=v1
 
 // ValidateCreate checks a new group.
 func (v *GroupValidator) ValidateCreate(ctx context.Context, group *v1alpha1.HugrNodeGroup) (admission.Warnings, error) {
-	if err := CheckScaling(group.Spec.Scaling); err != nil {
-		return nil, err
+	err := CheckScaling(group.Spec.Scaling)
+	if err == nil {
+		err = v.check(ctx, group)
 	}
-	return nil, v.check(ctx, group)
+	v.Recorder.Record(ctx, requestOf(ctx), nil, group.Spec, err)
+	return nil, err
 }
 
 // ValidateUpdate checks a changed group. A change that does not grow it - a scale-down, a restart (restartedAt), its
 // identity - is let through even while the namespace is past the plan: it is how a group gets back within it.
 func (v *GroupValidator) ValidateUpdate(ctx context.Context, old, group *v1alpha1.HugrNodeGroup) (admission.Warnings, error) {
+	err := v.validateUpdate(ctx, old, group)
+	if group.DeletionTimestamp == nil {
+		v.Recorder.Record(ctx, requestOf(ctx), old.Spec, group.Spec, err)
+	}
+	return nil, err
+}
+
+func (v *GroupValidator) validateUpdate(ctx context.Context, old, group *v1alpha1.HugrNodeGroup) error {
 	if group.DeletionTimestamp != nil {
-		return nil, nil // a group going (the garbage collector's finalizer removal is an update)
+		return nil // a group going (the garbage collector's finalizer removal is an update)
 	}
 	if group.Spec.ResourceGroup != old.Spec.ResourceGroup {
 		if err := CheckResourceGroup(group.Spec.ResourceGroup); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	// the scaling is judged when it changes, as the resource group is: an object written before a rule (an idle time
 	// past its bounds) is not frozen by it - every update refused, the autoscaler's own replicas included (the review)
 	if !equality.Semantic.DeepEqual(old.Spec.Scaling, group.Spec.Scaling) {
 		if err := CheckScaling(group.Spec.Scaling); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if old.Spec.Size == group.Spec.Size && old.Spec.Platform == group.Spec.Platform && Demand(group) <= Demand(old) {
-		return nil, CheckTLS(group.Spec.TLS)
+		return CheckTLS(group.Spec.TLS)
 	}
-	return nil, v.check(ctx, group)
+	return v.check(ctx, group)
 }
 
 // ValidateDelete lets a group go: deleting never exceeds a plan.

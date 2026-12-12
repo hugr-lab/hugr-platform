@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"github.com/go-logr/logr"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
@@ -147,6 +149,18 @@ type world struct {
 	client     client.Client
 	reconciler *GroupReconciler
 	now        time.Time
+	recorded   []audit.Event // what the reconciles recorded (spec 022)
+}
+
+// events the reconciles recorded of a kind
+func (w *world) events(kind string) []audit.Event {
+	var out []audit.Event
+	for _, e := range w.recorded {
+		if e.Kind == kind {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func size() v1alpha1.SizeSpec {
@@ -167,6 +181,12 @@ func group(name string, replicas int32, created time.Time) *v1alpha1.HugrNodeGro
 	}
 }
 
+// the store's set and key the tests' groups load from (spec 021)
+const (
+	testSet = "v2.0.1-20261212000000-a1b2c3"
+	testKey = "sha256:5f5729b0e3d3e7b99f2b4f905f71a1137e02aeba9d43d95f75d446e35ac97b4d"
+)
+
 func newWorld(t *testing.T, objs ...client.Object) *world {
 	t.Helper()
 	scheme := runtime.NewScheme()
@@ -174,16 +194,23 @@ func newWorld(t *testing.T, objs ...client.Object) *world {
 	_ = v1alpha1.AddToScheme(scheme)
 	platform := &v1alpha1.HugrPlatform{ObjectMeta: metav1.ObjectMeta{Name: "hugr", Namespace: "hugr"},
 		Spec: v1alpha1.HugrPlatformSpec{Node: v1alpha1.NodeSpec{Image: "img"},
-			Sizes: map[string]v1alpha1.SizeSpec{"small": size()},
-			Plan:  v1alpha1.PlanSpec{MaxNodes: 4, Sizes: []string{"small"}}}}
+			Extensions: v1alpha1.ExtensionsSpec{Storage: v1alpha1.ExtensionStorageSpec{Claim: "hugr-extensions"}},
+			Sizes:      map[string]v1alpha1.SizeSpec{"small": size()},
+			Plan:       v1alpha1.PlanSpec{MaxNodes: 4, Sizes: []string{"small"}}},
+		// spec 021: the store has its first set, and its discovery document one key
+		Status: v1alpha1.HugrPlatformStatus{Extensions: &v1alpha1.ExtensionsStatus{Target: testSet}}}
+	objs = append(objs, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: build.DiscoveryConfigMap, Namespace: "hugr"},
+		Data: map[string]string{build.DiscoveryFingerprints: testKey}})
 	// server-side apply over typed and our own resources alike: the deduced converter (the API server types them for
 	// real in envtest)
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objs, platform)...).
 		WithTypeConverters(managedfields.NewDeducedTypeConverter()).
 		WithStatusSubresource(&v1alpha1.HugrNodeGroup{}, &v1alpha1.HugrPlatform{}).Build()
 	w := &world{client: c, now: t0}
+	auditor := audit.New(logr.Discard(), nil)
+	auditor.Tap(func(e audit.Event, _ uint64) { w.recorded = append(w.recorded, e) })
 	w.reconciler = &GroupReconciler{Client: c, Scheme: scheme, Settings: build.Settings{OrchestratorURL: "https://op"},
-		Now: func() time.Time { return w.now }}
+		Now: func() time.Time { return w.now }, Audit: auditor}
 	return w
 }
 
@@ -250,6 +277,11 @@ func TestReconcileRechecksThePlan(t *testing.T) {
 	g := w.reconcile(t, "late")
 	if !meta.IsStatusConditionTrue(g.Status.Conditions, ConditionRefused) {
 		t.Fatalf("a group past the plan is not refused: %v", g.Status.Conditions)
+	}
+	w.reconcile(t, "late") // refused again, the same reason: one record
+	if refused := w.events("group.refused"); len(refused) != 1 || refused[0].Group != "late" ||
+		refused[0].Outcome != audit.Refused || refused[0].Actor != audit.Orchestrator {
+		t.Errorf("a refusal is recorded once, when it starts: %+v", refused)
 	}
 	if d := w.deployment(t, "late"); d == nil || *d.Spec.Replicas != 1 {
 		t.Errorf("a refused group's running node is taken away or grown: %+v", d)
@@ -438,6 +470,10 @@ func TestAutoscaleShrinksAnIdleNode(t *testing.T) {
 	if last == nil || last.From != 2 || last.To != 1 || !strings.Contains(last.Reason, "hugr-node-etl-b") {
 		t.Errorf("the decision in the status: %+v", last)
 	}
+	if rec := w.events("autoscale"); len(rec) != 1 || rec[0].Reason != last.Reason ||
+		rec[0].Attrs[0] != audit.Int("hugr.from", 2) || rec[0].Attrs[1] != audit.Int("hugr.to", 1) {
+		t.Errorf("the decision recorded, from and to: %+v", rec)
+	}
 	var b corev1.Pod
 	_ = w.client.Get(context.Background(), types.NamespacedName{Namespace: "hugr", Name: "hugr-node-etl-b"}, &b)
 	if b.Annotations[AnnotationDeletionCost] != "-2" {
@@ -545,6 +581,13 @@ func TestDemandWakesAGroupAtZero(t *testing.T) {
 	_ = w.client.Get(context.Background(), types.NamespacedName{Namespace: "hugr", Name: nodeproto.DemandLeaseName("etl")}, &answered)
 	if answered.Annotations[nodeproto.AnnotationStarting] != "etl" {
 		t.Errorf("the demand is not answered: %v", answered.Annotations)
+	}
+	if rec := w.events("demand"); len(rec) != 1 || rec[0].Group != "etl" {
+		t.Errorf("the answer to the front's demand is recorded: %+v", rec)
+	}
+	w.reconcile(t, "etl")
+	if len(w.events("demand")) != 1 {
+		t.Error("an answer given already is not recorded again")
 	}
 
 	// later: the node serves, nobody waits, it has been idle past idle - the last node of a min-0 group stops
@@ -718,6 +761,10 @@ func TestScaleDownMarksTheDrainedNode(t *testing.T) {
 	if a := pod("hugr-node-etl-a"); a.Annotations[nodeproto.AnnotationScaleDown] != "" {
 		t.Errorf("a's pod is marked: %v", a.Annotations)
 	}
+	w.reconcile(t, "etl")
+	if drains := w.events("drain"); len(drains) != 1 || drains[0].Pod != "hugr-node-etl-b" || drains[0].Group != "etl" {
+		t.Errorf("the drained node is recorded once: %+v", drains)
+	}
 	// b drains (its heartbeat says so), its sessions end; idle 5 min it costs -2 and goes
 	var beat coordinationv1.Lease
 	_ = w.client.Get(context.Background(), types.NamespacedName{Namespace: "hugr", Name: "hugr-node-etl-b"}, &beat)
@@ -752,5 +799,46 @@ func TestKeptStateReadsTheMarkBack(t *testing.T) {
 		[]corev1.Pod{marked}, t0)
 	if withStatus.Surplus != "hugr-node-etl-c" {
 		t.Errorf("the status is the word when it has one: %+v", withStatus)
+	}
+}
+
+// TestRolloutRecorded (spec 022): a Deployment whose pods are replaced is recorded with why; a look that changes
+// nothing is not
+func TestRolloutRecorded(t *testing.T) {
+	w := newWorld(t, group("etl", 2, t0))
+	w.reconcile(t, "etl")
+	w.reconcile(t, "etl")
+	if len(w.events("rollout")) != 0 {
+		t.Fatalf("the group's first Deployment and a look that changes nothing are no rollout: %+v", w.events("rollout"))
+	}
+	ctx := context.Background()
+	var g v1alpha1.HugrNodeGroup
+	_ = w.client.Get(ctx, types.NamespacedName{Namespace: "hugr", Name: "etl"}, &g)
+	g.Spec.RestartedAt = "2026-12-12T10:00:00Z"
+	if err := w.client.Update(ctx, &g); err != nil {
+		t.Fatal(err)
+	}
+	w.reconcile(t, "etl")
+	w.reconcile(t, "etl")
+	if rec := w.events("rollout"); len(rec) != 1 || rec[0].Reason != "a restart" || rec[0].Group != "etl" {
+		t.Errorf("a restart is one rollout: %+v", rec)
+	}
+}
+
+func TestRolloutReason(t *testing.T) {
+	tmpl := func(image, restart string) *corev1.PodTemplateSpec {
+		return &corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{build.AnnotationRestart: restart}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: build.NodeName, Image: image}}}}
+	}
+	if r, attrs := RolloutReason(tmpl("a:1", ""), tmpl("a:2", "")); r != "a new node image" ||
+		attrs[0] != audit.String("hugr.from", "a:1") || attrs[1] != audit.String("hugr.to", "a:2") {
+		t.Errorf("image: %q %+v", r, attrs)
+	}
+	if r, _ := RolloutReason(tmpl("a:1", ""), tmpl("a:1", "now")); r != "a restart" {
+		t.Errorf("restart: %q", r)
+	}
+	if r, _ := RolloutReason(tmpl("a:1", "x"), tmpl("a:1", "x")); r != "" {
+		t.Errorf("the same: %q", r)
 	}
 }

@@ -38,6 +38,16 @@ function show(rights: Rights, answer: FleetAnswer = fleet) {
 }
 
 describe('the fleet page', () => {
+  it('shows the audit export when the platform has a destination (spec 022)', async () => {
+    show(none)
+    await waitFor(() => expect(screen.getByRole('link', { name: 'etl' })).toBeTruthy())
+    expect(screen.queryByText('Audit export')).toBeNull()
+    cleanup()
+    show(none, { ...fleet, telemetry: { healthy: false, lastError: 'the destination answered 503', dropped: 7 } })
+    await waitFor(() => expect(screen.getByText('Audit export')).toBeTruthy())
+    expect(screen.getByText('Failing')).toBeTruthy()
+    expect(screen.getByText(/the destination answered 503 · 7 records dropped/)).toBeTruthy()
+  })
   it('shows scale and restart only with the cluster right', async () => {
     show(none)
     await waitFor(() => expect(screen.getByRole('link', { name: 'etl' })).toBeTruthy())

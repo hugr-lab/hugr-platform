@@ -96,6 +96,12 @@ export function Fleet() {
             <Stat label="Nodes ready" value={`${ready} of ${running}`} />
             <Stat label="Plan" value={`${running} of ${data.plan.maxNodes} nodes running`} />
             <Stat label="Sizes allowed" value={data.plan.sizes.join(', ') || '-'} />
+            {data.telemetry && (
+              <Stat label="Audit export"
+                value={data.telemetry.healthy ? 'Healthy' : 'Failing'}
+                sub={[data.telemetry.healthy ? '' : data.telemetry.lastError ?? '',
+                  data.telemetry.dropped > 0 ? `${data.telemetry.dropped} records dropped` : ''].filter(Boolean).join(' · ') || undefined} />
+            )}
           </section>
           <section aria-labelledby="groups-h" className="flex flex-col gap-4">
             <h2 id="groups-h" className="text-[22px] font-semibold leading-[30px]">Groups</h2>

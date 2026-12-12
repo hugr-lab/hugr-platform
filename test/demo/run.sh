@@ -55,6 +55,7 @@ trap 'stop_forwards' EXIT
 . "$HERE/lib/platform.sh"
 . "$HERE/lib/checks.sh"
 . "$HERE/lib/telemetry.sh"
+. "$HERE/lib/extstore.sh"
 . "$HERE/lib/stand.sh"
 . "$HERE/lib/federation.sh"
 . "$HERE/lib/provider-$PROVIDER.sh"

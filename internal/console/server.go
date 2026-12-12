@@ -16,7 +16,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
+	"github.com/hugr-lab/hugr-platform/internal/extstore"
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 )
 
@@ -50,8 +52,15 @@ type Server struct {
 	Log   logr.Logger
 	// Now is time.Now unless a test sets it.
 	Now func() time.Time
+	// Audit records the console's sign-ins, refusals and writes (spec 022). Nil records nothing.
+	Audit *audit.Auditor
+	// Store is the extension store's volume, read for its sets and manifest (spec 021); nil shows none.
+	Store *extstore.Store
+	// Applier writes the platform's sources by server-side apply (spec 021); nil writes none.
+	Applier client.Writer
 
 	rights rightsCache
+	seen   seenTokens
 	rndMu  sync.Mutex
 	rnd    *rand.Rand
 }
@@ -185,6 +194,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST "+APIPrefix+"nodes/{label}/sessions/{id}/tracing",
 		s.person(func(r Rights) bool { return r.Tracing }, s.tracing))
 	mux.Handle("GET "+APIPrefix+"cluster", s.person(fleetRight, s.cluster))
+	// spec 021: the platform's extension sources and store - read by the fleet's readers, written by the cluster bundle
+	mux.Handle("GET "+APIPrefix+"extensions", s.person(fleetRight, s.extensions))
+	mux.Handle("PUT "+APIPrefix+"extensions/sources", s.person(groupsRight, s.writeSources))
 	// spec 010 stage 2: the profile changed by a CLUSTER statement, the cluster bundle's; the node judges it again
 	mux.Handle("POST "+APIPrefix+"cluster/profile", s.person(func(r Rights) bool { return r.Infrastructure }, s.changeProfile))
 	// the console keeps no session on a node (each call is one of its own): signing out forgets the rights it read
@@ -254,7 +266,8 @@ func (s *Server) bearer(next func(w http.ResponseWriter, r *http.Request, token 
 	})
 }
 
-// person resolves the token's rights (cached by its hash) and lets the request through when `allowed` says so.
+// person resolves the token's rights (cached by its hash) and lets the request through when `allowed` says so. The
+// request starts a trace (spec 022): its records carry it, and so does every statement it runs on a node.
 func (s *Server) person(allowed func(Rights) bool, next personHandler) http.Handler {
 	return s.bearer(func(w http.ResponseWriter, r *http.Request, token string) {
 		if !current(token, s.now()) {
@@ -262,9 +275,15 @@ func (s *Server) person(allowed func(Rights) bool, next personHandler) http.Hand
 			problem(w, http.StatusUnauthorized, "unauthenticated", "your sign-in has expired; sign in again")
 			return
 		}
+		r = r.WithContext(audit.StartTrace(r.Context()))
+		// the answer names its trace (W3C trace context's traceresponse), so what it ran can be found by it
+		w.Header().Set("Traceresponse", audit.Traceparent(r.Context()))
 		p, err := s.lookup(r.Context(), token)
 		switch {
 		case errors.Is(err, errRefused):
+			s.Audit.Emit(r.Context(), audit.Event{Kind: "console.unauthenticated", Outcome: audit.Refused,
+				ReasonCode: "token", Reason: "the nodes refused the token", Via: audit.ViaConsole,
+				Attrs: []audit.Attr{audit.String("hugr.route", r.Method+" "+r.URL.Path)}})
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			problem(w, http.StatusUnauthorized, "unauthenticated", "the nodes refused your sign-in; sign in again")
 			return
@@ -278,12 +297,55 @@ func (s *Server) person(allowed func(Rights) bool, next personHandler) http.Hand
 			return
 		}
 		if allowed != nil && !allowed(p.rights) {
+			s.refused(r, p)
 			problem(w, http.StatusForbidden, "forbidden", "your rights do not include this")
 			return
 		}
-		next(w, r, token, p)
+		// a handler's own refusal (a right it judges by the request) is recorded too
+		watch := &statusWriter{ResponseWriter: w}
+		next(watch, r, token, p)
+		if watch.status == http.StatusForbidden {
+			s.refused(r, p)
+		}
 	})
 }
+
+// refused records a person's request for a route their rights do not include.
+func (s *Server) refused(r *http.Request, p *person) {
+	s.Audit.Emit(r.Context(), audit.Event{Kind: "console.refused", Outcome: audit.Refused, ReasonCode: "rights",
+		Reason: "the person's rights do not include this", Actor: audit.Person, Subject: p.subject,
+		Via: audit.ViaConsole, Attrs: []audit.Attr{audit.String("hugr.route", r.Method+" "+r.URL.Path)}})
+}
+
+// statusWriter keeps the status a handler answered.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Flush passes a streamed answer on.
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap lets http.ResponseController reach the connection.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *Server) lookup(ctx context.Context, token string) (*person, error) {
 	hash := tokenHash(token)
@@ -305,6 +367,10 @@ func (s *Server) lookup(ctx context.Context, token string) (*person, error) {
 	}
 	p := &person{rights: RightsOf(info), subject: subjectOf(token), until: until, used: now}
 	s.rights.put(hash, p, now)
+	if s.seen.first(hash, claimsOf(token).exp.Add(tokenSkew), now) {
+		s.Audit.Emit(ctx, audit.Event{Kind: "console.signin", Actor: audit.Person, Subject: p.subject,
+			Via: audit.ViaConsole, Attrs: []audit.Attr{audit.String("hugr.bundles", strings.Join(p.rights.Bundles, ","))}})
+	}
 	return p, nil
 }
 
