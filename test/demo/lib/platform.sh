@@ -38,6 +38,46 @@ install_cert_manager() {
 	ok "cert-manager $CERT_MANAGER_VERSION, csi-driver $CSI_DRIVER_VERSION"
 }
 
+# spec 021: the extension store's volume on the demo's one machine - a hostPath PersistentVolume offered as
+# ReadWriteMany, of a class of its own so the chart's claim binds to it alone, its directory made writable for the
+# operator (a hostPath is root's). Every up starts it afresh, as the cluster.
+STORE_CLASS=hugr-demo-store
+STORE_PATH=/tmp/hugr-extension-store
+# install_store_volume [<pv name> <path>]: platform A's by default
+install_store_volume() {
+	local pv="${1:-hugr-extension-store}" path="${2:-$STORE_PATH}"
+	k delete pv "$pv" --ignore-not-found --wait >/dev/null
+	k -n default delete pod hugr-store-prep --ignore-not-found --wait >/dev/null
+	k -n default apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: hugr-store-prep}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: prep
+      image: $PROBE_IMAGE
+      command: [sh, -c, "rm -rf /store/* && chmod 0777 /store"]
+      volumeMounts: [{name: store, mountPath: /store}]
+  volumes: [{name: store, hostPath: {path: $path, type: DirectoryOrCreate}}]
+YAML
+	k -n default wait --for=jsonpath='{.status.phase}'=Succeeded pod/hugr-store-prep --timeout=120s >/dev/null ||
+		fail "the store's directory was not made"
+	k -n default delete pod hugr-store-prep --ignore-not-found >/dev/null
+	k apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: $pv}
+spec:
+  capacity: {storage: 10Gi}
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Delete
+  storageClassName: $STORE_CLASS
+  hostPath: {path: $path, type: Directory}
+YAML
+	ok "the extension store's volume $pv: $path on the machine, ReadWriteMany"
+}
+
 # chart_values: the umbrella's values for this run - no credential (spec 005): the images, the IdP, the vault, the
 # database, the sizes, the groups. The CAs (public certificates) are given as files (--set-file)
 chart_values() {
@@ -62,6 +102,9 @@ global:
   clusterIssuer: {url: "$CLUSTER_ISSUER", private: $private}
   duckdbVersion: "$DUCKDB_VERSION"
 hugr-platform:
+  # spec 021: the extension store on the demo's hostPath volume (ReadWriteMany: the cluster is one machine)
+  extensions:
+    storage: {storageClassName: $STORE_CLASS, size: 10Gi}
   operator:
     image: {repository: "${operator%:*}", tag: "${operator##*:}", pullPolicy: $PULL}
     replicas: 1
@@ -74,6 +117,8 @@ hugr-platform:
     spec:
       node: {image: "$(img hugr-node)", imagePullPolicy: $PULL$NODE_CATALOG}$audience
       heartbeat: {intervalSeconds: 5}
+      # spec 021: the catalog's scanner filled into the store before any node starts, from duckdb's core
+      catalog: {secret: hugr_policy_catalog, extensions: [{name: postgres_scanner, source: core}]}
       front: {replicas: 2}
       # the orchestrator's audit (spec 022): platform A's records and counters go to the collector (spec 018), whose
       # certificate the run's CA in the platform's bundle verifies
@@ -192,6 +237,7 @@ install_chart() {
 		--from-file=password="$(secret_file pg openssl rand -hex 24)" >/dev/null || fail "hugr-init's administrator Secret"
 	CLUSTER_ISSUER="$(k get --raw /.well-known/openid-configuration |
 		python3 -c 'import json, sys; print(json.load(sys.stdin)["issuer"])')" || fail "the cluster's ServiceAccount issuer"
+	install_store_volume hugr-extension-store "$STORE_PATH"
 	chart_values >"$WORK/chart-values.yaml"
 	# the nodes' logs are kept from here on, each from its pod's start
 	rm -rf "$WORK/logs"

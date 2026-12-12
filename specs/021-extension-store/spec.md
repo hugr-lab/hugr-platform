@@ -1,6 +1,6 @@
 # Spec 021: the platform's extension store - a node loads only what the orchestrator verified and signed
 
-- **Status**: accepted (2026-12-11)
+- **Status**: implemented (2026-12-12; accepted 2026-12-11)
 - **Date**: 2026-12-11
 
 ## Summary
@@ -604,3 +604,27 @@ Still open:
 - **`hugr_node` from the hugr-node release directly**, verified by its SHA256SUMS and provenance and signed at intake by
   the orchestrator: until then it comes from a repository that signs it (kista). This is hugr-node 055's open item on a
   release key.
+
+## As built (2026-12-12)
+
+Where the text above left a choice open, the code took these:
+- **The claim is the chart's.** The operator's own pod mounts the store, so it cannot make the claim it mounts:
+  the chart makes it from its values (`extensions.storage`: size and class, or `existingClaim`), and the resource
+  names it, `spec.extensions.storage.claim`.
+- **The release is a pair in one string.** The rollout (spec 008) compares `<image>#<set>`: a group's from its
+  Deployment's template, a node's from its pod. `status.image` and `status.extensionSet` hold the two halves;
+  `status.extensions.target` is the newest set, and the precondition is `status.extensions.missing` empty.
+- **The store's state** is `status.extensions`: the target, what it lacks, the key that signs, every listed key
+  (its secret, when first seen, whether it may be retired), each source's credential state and last fetch, and the
+  reason the leader could not keep the store. Any replica fetches, so a source's last fetch is kept on the volume,
+  and the leader copies it into the status.
+- **A change of the sources is recorded where it is made:** `extension.source` by the console, with the person;
+  `resource.change` through the API, with the Kubernetes user (spec 022). The leader records no second one.
+- **A group from before the store** has no keys in its template: it does not hold back the choice of the signing
+  key, and takes the current keys when it rolls.
+- **The console's routes:** `GET extensions` (the fleet's readers) and `PUT extensions/sources` (the cluster
+  bundle). "Create in tresor" opens tresor's own form (`/secrets/create/secret`); that form does not take the name
+  from the address yet, which is asked of tresor-server.
+- **The demo** gives each platform a hostPath volume offered as ReadWriteMany, publishes `hugr_node` to its kista
+  channel, gives both operators the role in its tresor and seeds the signing key there. Its new checks
+  (`check_extension_store`) need a node built from hugr-node spec 056; they are written and not run yet.

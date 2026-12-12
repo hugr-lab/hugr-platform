@@ -9,12 +9,21 @@
 # ConfigMap or a log, and is removed here. It trusts what a node trusts: the platform's CA bundle (the operator's -
 # the system roots, the internal CA, tresor's and kista's, the database's). Its log is left in $WORK/<name>.log
 tresor_job() {
-	local name="$1" sql="$2" scope="" ns="${TJ_NS:-hugr}"
+	local name="$1" sql="$2" scope="" ns="${TJ_NS:-hugr}" set
+	# the set every group runs, else the newest (spec 021)
+	set="$(k -n "$ns" get hp -o jsonpath='{.items[0].status.extensionSet}')"
+	[ -n "$set" ] || set="$(k -n "$ns" get hp -o jsonpath='{.items[0].status.extensions.target}')"
+	[ -n "$set" ] || fail "tresor_job $name: the platform's store has no set yet"
 	# the Job's file is written from the input: the same file would be read while it grows, without end
 	[ "$sql" != "$WORK/$name.sql" ] || fail "tresor_job $name: the input must not be $WORK/$name.sql"
 	[ -z "$TRESOR_SCOPE" ] || scope=", OAUTH_SCOPE '$TRESOR_SCOPE'"
 	{
 		cat <<SQL
+-- spec 021: the platform's store as a node mounts it - its set the only extension directory, read-only, and the one
+-- repository its discovery folder names - so the Job loads only what the orchestrator verified and signed
+SET GLOBAL extension_directories = ['/var/lib/hugr-node/extensions'];
+SET GLOBAL allow_extension_repositories = 'allowed';
+CREATE OR REPLACE EXTENSION REPOSITORY platform WITH PREFIX '/var/lib/hugr-node/repository';
 SET GLOBAL ca_cert_file = '/etc/hugr/ca/ca.crt';
 SET GLOBAL tresor_http_client = 'duckdb';
 SET GLOBAL autoinstall_known_extensions = false;
@@ -49,10 +58,17 @@ spec:
             - {name: job, mountPath: /job, readOnly: true}
             - {name: ca, mountPath: /etc/hugr/ca, readOnly: true}
             - {name: home, mountPath: /var/lib/hugr-node}
+            - {name: extensions, mountPath: /var/lib/hugr-node/extensions, subPath: sets/$set, readOnly: true}
+            - {name: repository, mountPath: /var/lib/hugr-node/repository, readOnly: true}
       volumes:
         - {name: job, secret: {secretName: $name}}
         - {name: ca, configMap: {name: hugr-ca-bundle}}
         - {name: home, emptyDir: {}}
+        - {name: extensions, persistentVolumeClaim: {claimName: hugr-extensions, readOnly: true}}
+        - name: repository
+          configMap:
+            name: hugr-extension-repository
+            items: [{key: duckdb-extension-repo.json, path: .well-known/duckdb-extension-repo.json}]
 YAML
 	local done=1
 	k -n "$ns" wait --for=condition=complete "job/$name" --timeout=300s >/dev/null 2>&1 || done=""
@@ -77,9 +93,9 @@ seed() {
 	telemetry="$(telemetry_profile)" || fail "the telemetry's profile items"
 	# every node's identity is the one tresor principal: the source's secret goes to it
 	cat >"$WORK/seed.sql" <<SQL
--- postgres_scanner first, from duckdb's core (hugr-node spec 054): a postgres secret's type is its
-INSTALL postgres_scanner FROM core;
-LOAD postgres_scanner FROM core;
+-- postgres_scanner first, from the platform's store as a node takes it (spec 021): a postgres secret's type is its
+INSTALL postgres_scanner FROM platform;
+LOAD postgres_scanner FROM platform;
 CREATE OR REPLACE PERSISTENT SECRET sales IN owner (TYPE postgres, HOST 'pg.db.svc', PORT '5432', DATABASE 'sales',
     USER 'sales_reader', PASSWORD '$sales');
 CALL owner.grant_secret('sales', '$NODES_PRINCIPAL', ['use']);

@@ -234,7 +234,7 @@ publish_extensions() {
 	for file in "$DIST"/*.duckdb_extension; do
 		name="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["name"])' \
 			"$(python3 "$NODE_SRC/scripts/ext_footer.py" "$file")")"
-		[ "$name" = hugr_node ] && continue # linked into the node
+		# hugr_node too (spec 021): the platform's store takes it from this channel, which signed it at intake
 		# every asset, whatever kista has: a release it already holds is answered as such, a new one added
 		out="$(ka release add hugr/platform - -name "$name" <"$file")" ||
 			grep -q 'already exists' <<<"$out" || fail "kista: the release $name: $(redact <<<"$out")"

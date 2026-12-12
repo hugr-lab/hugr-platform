@@ -99,6 +99,11 @@ EXCHANGE
       ca_file: "$([ "$private" = false ] || echo /var/run/tresor/cluster/ca.crt)"
       discovery_token_file: "$([ "$private" = false ] || echo /var/run/tresor/cluster/token)"
       service: {claim: kubernetes.io, client_claim: sub}
+      # the platforms' operators (hugr-platform specs 021, 022): the role their secrets - the signing key, a source's
+      # credential, the audit destination's - grant use to, by each operator's exact subject
+      role_rules:
+        - {subject: "system:serviceaccount:hugr:hugr-platform", roles: [hugr-orchestrator]}
+        - {subject: "system:serviceaccount:hugr-b:hugr-platform", roles: [hugr-orchestrator]}
   policy:
     # the platform's hugr-init (it writes the catalog's secret), the seeder (the demo's data) and the console stand's
     # person (spec 003: tresor's console mounted)
@@ -115,6 +120,17 @@ EXCHANGE
     # console's group c's too (tresor-server 0.7.5, spec 031); only the nodes' service accounts hold it
     actors:
       - {principal: "role:hugr_node", issuer: "$IDP_ISSUER", verbs: [use]}
+# spec 021 (tresor-server 0.11.0): the platforms' signing key, made at the first deploy inside tresor (sealed, never
+# exported), its use the operators' role's alone
+seed:
+  enabled: true
+  issuer: "$CLUSTER_ISSUER"
+  deleteHandoffs: true
+  secrets:
+    - name: hugr-extension-signing
+      type: hugr_extension_signing
+      params: {algorithm: rsa-2048-pkcs1v15-sha256, sign: "mint+sign://generate"}
+      grants: ["role:hugr-orchestrator"]
 YAML
 }
 

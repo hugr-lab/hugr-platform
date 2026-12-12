@@ -1317,6 +1317,7 @@ run_checks() {
 	check_boot_scripts
 	check_session_scripts
 	check_telemetry
+	check_extension_store
 	check_orchestrator_audit
 	check_no_secrets
 	echo
