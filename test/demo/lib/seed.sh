@@ -21,14 +21,16 @@ tresor_job() {
 		cat <<SQL
 -- spec 021: the platform's store as a node mounts it - its set the only extension directory, read-only, and the one
 -- repository its discovery folder names - so the Job loads only what the orchestrator verified and signed. Nothing
--- installs by itself (the set is read-only): httpfs, which ca_cert_file is a setting of, is loaded from it first.
--- Autoload stays on until below: tresor_http_client loads tresor, which the node's binary links
+-- installs by itself (the set is read-only): httpfs, which ca_cert_file is a setting of, is loaded from it first, then
+-- hugr_node, which carries acl, tresor and acl-otel (the node's binary is duckdb's own CLI: hugr-node spec 055)
 SET GLOBAL autoinstall_known_extensions = false;
 SET GLOBAL extension_directories = ['/var/lib/hugr-node/extensions'];
 SET GLOBAL allow_extension_repositories = 'allowed';
 CREATE OR REPLACE EXTENSION REPOSITORY platform WITH PREFIX '/var/lib/hugr-node/repository';
 INSTALL httpfs FROM platform;
 LOAD httpfs FROM platform;
+INSTALL hugr_node FROM platform;
+LOAD hugr_node FROM platform;
 SET GLOBAL ca_cert_file = '/etc/hugr/ca/ca.crt';
 SET GLOBAL tresor_http_client = 'duckdb';
 SET GLOBAL autoinstall_known_extensions = false;
