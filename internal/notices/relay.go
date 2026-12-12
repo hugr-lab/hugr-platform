@@ -65,7 +65,7 @@ type platform struct {
 	current Notice
 	known   bool
 	changed chan struct{} // closed when current moves, then replaced
-	pending int64         // the newest version reported to this replica, not written yet
+	pending int64         // the largest version reported to this replica, not written yet
 	dirty   bool
 	writing bool
 }
@@ -91,12 +91,16 @@ func (r *Relay) get(name string) *platform {
 }
 
 // Report notes a version a node of the platform wrote. It is written at once, or within the window after the last
-// write; it is never waited on.
+// write; it is never waited on. Reports that meet keep the largest: a node at a smaller version still hears the
+// larger one.
 func (r *Relay) Report(name string, version int64) {
 	r.reported.Add(1)
 	r.mu.Lock()
 	p := r.get(name)
-	p.pending, p.dirty = version, true
+	if !p.dirty || version > p.pending {
+		p.pending = version
+	}
+	p.dirty = true
 	start := !p.writing
 	p.writing = true
 	r.mu.Unlock()
@@ -123,16 +127,19 @@ func (r *Relay) flush(name string, p *platform) {
 		if err != nil {
 			r.Log.Info("a policy notice not written, again after the window", "platform", name, "reason", err.Error())
 			r.mu.Lock()
-			if !p.dirty { // a newer report keeps its own version
-				p.pending, p.dirty = version, true
+			if !p.dirty || version > p.pending {
+				p.pending = version
 			}
+			p.dirty = true
 			r.mu.Unlock()
 		}
 		time.Sleep(r.window())
 	}
 }
 
-// write the next notice by compare-and-set: the sequence plus one, and the version
+// write the next notice by compare-and-set: the sequence plus one, and the larger of the version and the one stored.
+// The version never goes back, so two replicas' writes that meet cannot leave a node told only the smaller one; a
+// version forged larger makes the nodes read the store at every check (they poll), never miss a write.
 func (r *Relay) write(ctx context.Context, name string, version int64) error {
 	key := types.NamespacedName{Namespace: r.Namespace, Name: Prefix + name}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -140,7 +147,7 @@ func (r *Relay) write(ctx context.Context, name string, version int64) error {
 		err := r.Reader.Get(ctx, key, &cm)
 		if apierrors.IsNotFound(err) {
 			cm = corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace,
-				Labels: map[string]string{build.LabelManagedBy: build.ManagedBy, Label: name}},
+				Labels: map[string]string{build.LabelManagedBy: build.ManagedBy, Label: "true"}},
 				Data: map[string]string{"seq": "1", "version": strconv.FormatInt(version, 10)}}
 			if err := r.Writer.Create(ctx, &cm); apierrors.IsAlreadyExists(err) {
 				// another replica made it first: read it again and count on
@@ -155,6 +162,9 @@ func (r *Relay) write(ctx context.Context, name string, version int64) error {
 			return err
 		}
 		seq, _ := strconv.ParseInt(cm.Data["seq"], 10, 64)
+		if stored, err := strconv.ParseInt(cm.Data["version"], 10, 64); err == nil && stored > version {
+			version = stored
+		}
 		if cm.Data == nil {
 			cm.Data = map[string]string{}
 		}
@@ -217,7 +227,9 @@ func (r *Relay) Forget(cm *corev1.ConfigMap) {
 }
 
 // Wait answers the platform's newest notice once its sequence differs from after, or false when ctx ends first.
-// Without after (nil), the newest notice at once: {0, -1} before any, "something may have changed".
+// Without after (nil), the newest notice at once: {0, -1} before any, "something may have changed". Before it gives
+// up it reads the ConfigMap once more from the API server: a replica whose watch fell behind still answers within a
+// poll's time.
 func (r *Relay) Wait(ctx context.Context, name string, after *int64) (Notice, bool) {
 	r.listening.Add(1)
 	defer r.listening.Add(-1)
@@ -247,6 +259,15 @@ func (r *Relay) Wait(ctx context.Context, name string, after *int64) (Notice, bo
 		}
 		select {
 		case <-ctx.Done():
+			last, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if cm, err := r.read(last, name); err == nil {
+				if _, n, ours := parse(cm); ours && n.Seq != *after {
+					r.Observe(cm)
+					r.relayed.Add(1)
+					return n, true
+				}
+			}
 			return Notice{}, false
 		case <-changed:
 		}

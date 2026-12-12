@@ -116,6 +116,14 @@ one ConfigMap per platform, `hugr-policy-notices-<platform>`, holding `seq` and 
   compare-and-set go to the API server directly.
 - **The first write is at once.** A replica writes a report straight away and then at most once per window while
   reports keep coming. The window throttles a burst; it does not delay a single write.
+- **The version never goes back.** Reports that meet, on one replica within its window or on two replicas, keep the
+  largest version. Otherwise a node that wrote the smaller version could be told only its own and miss the larger.
+  - A version forged larger makes every node read the store at each check, as the poll did. It never makes a node
+    miss a write.
+  - After the policy catalog is replaced by one whose versions start lower, delete the ConfigMap; until then the
+    nodes read the store at each check.
+- **A watch that fell behind.** Before a long poll answers 204, the replica reads the ConfigMap once more from the API
+  server. A replica whose informer is not current still answers within a poll's time, 25 seconds.
 - **A poll the API server cannot answer.** When a replica has not seen the ConfigMap yet and cannot read it, the poll
   answers `{0, -1}` at once. `-1` is "something may have changed", which is never wrong.
 - **The demo's check:**

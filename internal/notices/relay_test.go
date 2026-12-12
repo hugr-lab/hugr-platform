@@ -242,3 +242,38 @@ func TestConcurrentPolls(t *testing.T) {
 		t.Errorf("%d polls still counted open", listening)
 	}
 }
+
+// reports that meet keep the largest version, on one replica and across two: a node at the smaller one still hears
+// the larger (the regression: the last report's version was kept)
+func TestTheLargestVersionIsKept(t *testing.T) {
+	c := newClient(t)
+	a, b := newRelay(c), newRelay(c)
+	a.Report("hugr", 10)
+	a.Report("hugr", 9) // within the window: one write
+	time.Sleep(150 * time.Millisecond)
+	if n := stored(t, c, "hugr"); n.Version != 10 {
+		t.Errorf("one replica, 10 then 9: stored %+v, want version 10", n)
+	}
+	b.Report("hugr", 8) // another replica, a node that wrote earlier and reported later
+	time.Sleep(150 * time.Millisecond)
+	if n := stored(t, c, "hugr"); n.Version != 10 || n.Seq < 2 {
+		t.Errorf("replica b reported 8 after 10: stored %+v, want version 10 at a newer seq", n)
+	}
+}
+
+// a replica whose watch fell behind still answers a poll before it gives up: it reads the ConfigMap once more
+func TestAPollWithoutTheWatchStillAnswers(t *testing.T) {
+	c := newClient(t)
+	a, b := newRelay(c), newRelay(c)
+	a.Report("hugr", 3)
+	time.Sleep(100 * time.Millisecond)
+	if n, _ := wait(t, b, "hugr", nil, time.Second); n.Seq != 1 {
+		t.Fatalf("b's first poll: %+v", n)
+	}
+	a.Report("hugr", 4) // b never observes it: no watch here
+	time.Sleep(100 * time.Millisecond)
+	n, ok := wait(t, b, "hugr", seq(1), 200*time.Millisecond)
+	if !ok || n != (Notice{Seq: 2, Version: 4}) {
+		t.Errorf("b's poll without the watch: %+v %v, want {2 4} when its time is up", n, ok)
+	}
+}
