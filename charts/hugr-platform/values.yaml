@@ -74,7 +74,7 @@ platform:
   name: hugr
   spec:
     node:
-      image: ghcr.io/hugr-lab/hugr-node:v0.4.4
+      image: ghcr.io/hugr-lab/hugr-node:v0.5.0
       # what the release says of that image (spec 008): its DuckDB release, and the policy catalog's schema its build
       # reads and writes and the oldest build that reads what it writes. An upgrade checks the repository and orders
       # the catalog's migration by them; change them with the image.
@@ -82,8 +82,8 @@ platform:
       # hugr_node: from a source that signs it (kista: the release publishes it there) - required: {source: kista} and
       # an optional version (none: the source's build for duckdbVersion)
       extension: {}
-      catalogSchema: 29
-      catalogMinReader: 28
+      catalogSchema: 30
+      catalogMinReader: 30
     idp:
       issuer: "" # required
     tresor:

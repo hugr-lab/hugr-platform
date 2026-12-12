@@ -282,8 +282,9 @@ whose URL `kubectl get --raw /.well-known/openid-configuration` gives. `global.i
 principal in tresor, for native users. With `install.tresor` it is required, and the chart lists it in its tresor's
 configuration as the administrators of the type `acl_user` (tresor-server 0.10.0). An install that runs its own tresor
 sets it at its next upgrade. Back up tresor's volume before that upgrade: its SQLite state migrates at the first
-start, and an older tresor-server refuses it afterwards. The chart pins `hugr-node:v0.4.4`, whose DuckDB
-is v2.0.1 (`global.duckdbVersion`'s default); the two change together.
+start, and an older tresor-server refuses it afterwards. The chart pins `hugr-node:v0.5.0`, which loads its extensions
+from the platform's store (spec 021); its DuckDB is v2.0.1 (`global.duckdbVersion`'s default), and the two change
+together.
 
 ```sh
 helm dependency build charts/hugr

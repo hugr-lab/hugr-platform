@@ -95,7 +95,7 @@ hugr-platform:
       node:
         # the node the release pins, its DuckDB global.duckdbVersion (hugr-node v0.4.0: DuckDB v2.0.0); its catalog
         # schema (catalogSchema, catalogMinReader) is hugr-platform's value of the same release
-        image: ghcr.io/hugr-lab/hugr-node:v0.4.4
+        image: ghcr.io/hugr-lab/hugr-node:v0.5.0
         duckdbVersion: "{{ .Values.global.duckdbVersion }}"
         # spec 021: hugr_node from the platform's kista channel, which signs it at intake (the release publishes it)
         extension: {source: kista}
