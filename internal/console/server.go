@@ -18,6 +18,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
 	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
+	"github.com/hugr-lab/hugr-platform/internal/extstore"
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 )
 
@@ -53,6 +54,10 @@ type Server struct {
 	Now func() time.Time
 	// Audit records the console's sign-ins, refusals and writes (spec 022). Nil records nothing.
 	Audit *audit.Auditor
+	// Store is the extension store's volume, read for its sets and manifest (spec 021); nil shows none.
+	Store *extstore.Store
+	// Applier writes the platform's sources by server-side apply (spec 021); nil writes none.
+	Applier client.Writer
 
 	rights rightsCache
 	seen   seenTokens
@@ -189,6 +194,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST "+APIPrefix+"nodes/{label}/sessions/{id}/tracing",
 		s.person(func(r Rights) bool { return r.Tracing }, s.tracing))
 	mux.Handle("GET "+APIPrefix+"cluster", s.person(fleetRight, s.cluster))
+	// spec 021: the platform's extension sources and store - read by the fleet's readers, written by the cluster bundle
+	mux.Handle("GET "+APIPrefix+"extensions", s.person(fleetRight, s.extensions))
+	mux.Handle("PUT "+APIPrefix+"extensions/sources", s.person(groupsRight, s.writeSources))
 	// spec 010 stage 2: the profile changed by a CLUSTER statement, the cluster bundle's; the node judges it again
 	mux.Handle("POST "+APIPrefix+"cluster/profile", s.person(func(r Rights) bool { return r.Infrastructure }, s.changeProfile))
 	// the console keeps no session on a node (each call is one of its own): signing out forgets the rights it read

@@ -293,7 +293,8 @@ func (r *Reconciler) writeDocument(ctx context.Context, p *v1alpha1.HugrPlatform
 	return r.Update(ctx, cm)
 }
 
-// sources records each source's state: its credential usable or why not, and its last fetch.
+// sources records each source's state: its credential usable or why not, and its last fetch. A change of the sources
+// is recorded where it is made: extension.source by the console, resource.change through the API.
 func (r *Reconciler) sources(ctx context.Context, p *v1alpha1.HugrPlatform, tc *tresor.Client,
 	status *v1alpha1.ExtensionsStatus) {
 	old := map[string]v1alpha1.ExtensionSourceStatus{}
@@ -304,13 +305,6 @@ func (r *Reconciler) sources(ctx context.Context, p *v1alpha1.HugrPlatform, tc *
 	for _, spec := range p.Spec.Extensions.Sources {
 		st := old[spec.Name]
 		st.Name = spec.Name
-		changed := st.URL != spec.URL || st.Keys != spec.Keys || st.Auth != spec.Auth
-		if _, known := old[spec.Name]; !known || changed {
-			r.Service.Audit.Emit(ctx, audit.Event{Kind: "extension.source", Reason: sourceChange(known),
-				Actor: audit.Orchestrator, Attrs: []audit.Attr{audit.String("hugr.source", spec.Name),
-					audit.String("hugr.url", spec.URL), audit.String("hugr.keys", spec.Keys),
-					audit.String("hugr.secret", spec.Auth)}})
-		}
 		st.URL, st.Keys, st.Auth = spec.URL, spec.Keys, spec.Auth
 		state := "public"
 		if spec.Auth != "" {
@@ -337,20 +331,7 @@ func (r *Reconciler) sources(ctx context.Context, p *v1alpha1.HugrPlatform, tc *
 		}
 		out = append(out, st)
 	}
-	for name := range old {
-		if !slices.ContainsFunc(p.Spec.Extensions.Sources, func(s v1alpha1.ExtensionSourceSpec) bool { return s.Name == name }) {
-			r.Service.Audit.Emit(ctx, audit.Event{Kind: "extension.source", Reason: "a source removed",
-				Actor: audit.Orchestrator, Attrs: []audit.Attr{audit.String("hugr.source", name)}})
-		}
-	}
 	status.Sources = out
-}
-
-func sourceChange(known bool) string {
-	if known {
-		return "a source changed"
-	}
-	return "a source added"
 }
 
 // required are the entries the target set holds before any node starts: httpfs, hugr_node and the catalog's

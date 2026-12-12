@@ -1,6 +1,6 @@
 // The console's API client (spec 003): the nodes' token as the bearer, nothing cached, never a cookie. A 401 renews
 // the token once and retries; a second one ends the session (the page shows the sign-in).
-import type { Answer, AuditEvent, BootstrapPage, ClusterPage, Config, Fleet, GroupPatch, GroupPolicy, GrantForm, GrantRead, GrantWritten, GroupSources, InventoryPage, MemoryPage, NewGroup, NodePage, PodPage, ProfileChange, ProfileWritten, ResourceGroupForm, ResourceGroupRead, Rights, SessionRow, SessionScriptForm, SessionScriptRead, SessionScriptTried, ViewPage } from './types'
+import type { Answer, AuditEvent, BootstrapPage, ClusterPage, Config, Fleet, GroupPatch, GroupPolicy, GrantForm, GrantRead, GrantWritten, GroupSources, InventoryPage, MemoryPage, NewGroup, NodePage, PodPage, ProfileChange, ProfileWritten, ResourceGroupForm, ResourceGroupRead, Rights, SessionRow, SessionScriptForm, SessionScriptRead, SessionScriptTried, ViewPage, Extensions, ExtensionSourceWrite } from './types'
 
 export const prefix = '/api/v1/console/'
 
@@ -138,6 +138,9 @@ export class Api {
   sessionScriptTry = (form: SessionScriptForm, session: { role: string; group: string }) =>
     this.request<SessionScriptTried>('POST', 'policy/session-script/try', { form, session })
   policySources = () => this.request<{ sources: string[] }>('GET', 'policy/sources')
+  // spec 021: the extension sources and the store - read by the fleet's readers, the sources written by the cluster
+  extensions = () => this.request<Extensions>('GET', 'extensions')
+  writeSources = (sources: ExtensionSourceWrite[]) => this.request<void>('PUT', 'extensions/sources', { sources })
   policyCall = (fn: string, args: Record<string, string>, limit = 5000) =>
     this.request<ViewPage>('GET', `policy/functions/${part(fn)}?${query({ ...args, limit: String(limit) })}`)
 }

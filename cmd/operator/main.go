@@ -281,7 +281,7 @@ func main() {
 			Mounts: []*console.Mount{console.TresorMount(platforms.Find, roots.Pool),
 				console.KistaMount(platforms.Find, roots.Pool)},
 			Quack: quackMount(console.QuackMount(console.FrontQuackUpstream(platforms.Find), roots.Pool), logger),
-			Log:   logger.WithName("console"), Audit: auditor},
+			Log:   logger.WithName("console"), Audit: auditor, Store: store.Store, Applier: mgr.GetClient()},
 		Pool:  pool,
 		Watch: watch.New(clientset, namespace, nodes, 15*time.Second).Run,
 	}
