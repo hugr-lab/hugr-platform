@@ -66,15 +66,20 @@ type FetchEvent struct {
 
 // Ensurer fills the store: one fetch per key at a time.
 type Ensurer struct {
-	Store   *Store
-	Fetcher *Fetcher
-	Sources func() map[string]Source
-	Signer  Signer
+	Store *Store
 	// OnFetch is told every fetch's outcome; nil tells nobody
 	OnFetch func(FetchEvent)
 	Now     func() time.Time
 
 	flight singleflight.Group
+}
+
+// Env is what an ensure fetches with, as the platform says now: its trusted sources, how to reach them, and the key
+// that signs.
+type Env struct {
+	Sources map[string]Source
+	Fetcher *Fetcher
+	Signer  Signer
 }
 
 func (e *Ensurer) now() time.Time {
@@ -86,7 +91,7 @@ func (e *Ensurer) now() time.Time {
 
 // Ensure the extension in `set` (and, when it is added, in every set of `others` - the sets in use of that duckdb
 // version - that holds no such entry): present, fetched, or, for an update that conflicts, staged for the next set.
-func (e *Ensurer) Ensure(ctx context.Context, req Request, set string, others []string) Result {
+func (e *Ensurer) Ensure(ctx context.Context, env Env, req Request, set string, others []string) Result {
 	have, err := e.Store.Entry(set, req.Platform, req.Name)
 	if err != nil {
 		return Result{Outcome: Unavailable, Reason: "the store cannot be read now"}
@@ -98,14 +103,14 @@ func (e *Ensurer) Ensure(ctx context.Context, req Request, set string, others []
 		return Result{Outcome: Conflict, Entry: have, Reason: fmt.Sprintf("the platform's set holds %s from %s at %s",
 			have.Name, have.Source, versionOf(*have))}
 	}
-	src, ok := e.Sources()[req.Source]
+	src, ok := env.Sources[req.Source]
 	if !ok {
 		return Result{Outcome: Untrusted, Reason: fmt.Sprintf("the platform does not trust the source %q", req.Source)}
 	}
 	key := strings.Join([]string{req.DuckDB, req.Platform, req.Name, req.Source, req.Version}, "\x00")
 	v, _, _ := e.flight.Do(key, func() (any, error) {
 		start := e.now()
-		data, entry, res := e.obtain(ctx, src, req)
+		data, entry, res := e.obtain(ctx, env, src, req)
 		res.Took = e.now().Sub(start)
 		return fetched{data: data, entry: entry, res: res}, nil
 	})
@@ -157,14 +162,14 @@ func versionOf(e Entry) string {
 }
 
 // obtain fetches, verifies as duckdb's INSTALL does, re-signs and checks the result: the signed bytes and the entry.
-func (e *Ensurer) obtain(ctx context.Context, src Source, req Request) ([]byte, Entry, Result) {
+func (e *Ensurer) obtain(ctx context.Context, env Env, src Source, req Request) ([]byte, Entry, Result) {
 	fail := func(outcome Outcome, eventOutcome, reason string) ([]byte, Entry, Result) {
 		if e.OnFetch != nil {
 			e.OnFetch(FetchEvent{Request: req, Outcome: eventOutcome, Reason: reason})
 		}
 		return nil, Entry{}, Result{Outcome: outcome, Reason: reason}
 	}
-	keys, err := e.Fetcher.Keys(ctx, src)
+	keys, err := env.Fetcher.Keys(ctx, src)
 	var cred *ErrCredential
 	switch {
 	case errors.As(err, &cred):
@@ -172,7 +177,7 @@ func (e *Ensurer) obtain(ctx context.Context, src Source, req Request) ([]byte, 
 	case err != nil:
 		return fail(Failed, "failed", err.Error())
 	}
-	data, err := e.Fetcher.Fetch(ctx, src, req.Name, req.Version, req.DuckDB, req.Platform)
+	data, err := env.Fetcher.Fetch(ctx, src, req.Name, req.Version, req.DuckDB, req.Platform)
 	switch {
 	case errors.As(err, &cred):
 		return fail(Unavailable, "failed", "the source's credential is not readable: "+cred.Err.Error())
@@ -193,7 +198,7 @@ func (e *Ensurer) obtain(ctx context.Context, src Source, req Request) ([]byte, 
 	if err != nil {
 		return fail(Failed, "refused", "the file's signature is made by none of the source's keys")
 	}
-	signature, platformKey, err := e.Signer.Sign(ctx, Digest(data))
+	signature, platformKey, err := env.Signer.Sign(ctx, Digest(data))
 	if err != nil {
 		return fail(Unavailable, "failed", "the platform's key does not sign now: "+err.Error())
 	}
@@ -223,12 +228,16 @@ func versionSuffix(v string) string {
 
 // Resign a set's entries with the key the signer names now (a rotation): each file verified first with the key that
 // signed it, so nothing but the platform's own signature is replaced.
-func ResignSet(ctx context.Context, store *Store, signer Signer, from string, to string, trusted []Key) error {
+func ResignSet(ctx context.Context, store *Store, signer Signer, from string, to string, trusted []Key,
+	signing string) error {
 	entries, err := store.Entries(from)
 	if err != nil {
 		return err
 	}
 	for _, en := range entries {
+		if en.SignedBy == signing {
+			continue // signed by the key already
+		}
 		data, err := store.File(from, en)
 		if err != nil {
 			return err

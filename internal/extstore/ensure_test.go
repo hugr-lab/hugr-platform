@@ -95,6 +95,7 @@ var platformKey = func() *rsa.PrivateKey {
 type world struct {
 	store   *Store
 	ensurer *Ensurer
+	fetcher *Fetcher
 	source  *fakeSource
 	events  []FetchEvent
 	mu      sync.Mutex
@@ -106,23 +107,26 @@ func newWorld(t *testing.T) *world {
 	src := newSource(t, testKey)
 	w := &world{store: &Store{Root: t.TempDir()}, source: src}
 	w.sources = map[string]Source{"kista": {Name: "kista", URL: src.server.URL, Keys: KeysDiscovery}}
+	w.fetcher = &Fetcher{HTTP: src.server.Client(), Headers: func(_ context.Context, secret string) (map[string]string, error) {
+		switch secret {
+		case "kista-token":
+			return map[string]string{"Authorization": "Bearer " + credential}, nil
+		case "kista-key":
+			return map[string]string{"X-API-Key": credential}, nil
+		}
+		return nil, errors.New("the secret \"" + secret + "\" is not granted to role:hugr-orchestrator in tresor")
+	}}
 	w.ensurer = &Ensurer{Store: w.store,
-		Fetcher: &Fetcher{HTTP: src.server.Client(), Headers: func(_ context.Context, secret string) (map[string]string, error) {
-			switch secret {
-			case "kista-token":
-				return map[string]string{"Authorization": "Bearer " + credential}, nil
-			case "kista-key":
-				return map[string]string{"X-API-Key": credential}, nil
-			}
-			return nil, errors.New("the secret \"" + secret + "\" is not granted to role:hugr-orchestrator in tresor")
-		}},
-		Sources: func() map[string]Source { return w.sources }, Signer: platformSigner{key: platformKey},
 		OnFetch: func(e FetchEvent) {
 			w.mu.Lock()
 			w.events = append(w.events, e)
 			w.mu.Unlock()
 		}}
 	return w
+}
+
+func (w *world) env() Env {
+	return Env{Sources: w.sources, Fetcher: w.fetcher, Signer: platformSigner{key: platformKey}}
 }
 
 func (w *world) set(t *testing.T) string {
@@ -148,7 +152,7 @@ func TestEnsureFetchesOnceVerifiesAndResigns(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i] = w.ensurer.Ensure(context.Background(), spatial, set, []string{other})
+			results[i] = w.ensurer.Ensure(context.Background(), w.env(), spatial, set, []string{other})
 		}(i)
 	}
 	wg.Wait()
@@ -186,7 +190,7 @@ func TestEnsureFetchesOnceVerifiesAndResigns(t *testing.T) {
 			t.Errorf("the .info: %v %d", fields, repoType)
 		}
 	}
-	if again := w.ensurer.Ensure(context.Background(), spatial, set, nil); again.Outcome != Present {
+	if again := w.ensurer.Ensure(context.Background(), w.env(), spatial, set, nil); again.Outcome != Present {
 		t.Errorf("a second ensure: %+v", again)
 	}
 	if n := w.source.fetches.Load(); n != 1 {
@@ -207,23 +211,23 @@ func TestEnsureRefusals(t *testing.T) {
 		extension(t, testKey, "linux_amd64", "v2.0.0", "1", "", 512))
 	set := w.set(t)
 	ctx := context.Background()
-	if r := w.ensurer.Ensure(ctx, Request{Name: "spatial", Source: "elsewhere", DuckDB: "v2.0.1",
+	if r := w.ensurer.Ensure(ctx, w.env(), Request{Name: "spatial", Source: "elsewhere", DuckDB: "v2.0.1",
 		Platform: "linux_amd64"}, set, nil); r.Outcome != Untrusted {
 		t.Errorf("an untrusted source: %+v", r)
 	}
 	forged := spatial
 	forged.Name = "forged"
-	if r := w.ensurer.Ensure(ctx, forged, set, nil); r.Outcome != Failed || !strings.Contains(r.Reason, "signature") {
+	if r := w.ensurer.Ensure(ctx, w.env(), forged, set, nil); r.Outcome != Failed || !strings.Contains(r.Reason, "signature") {
 		t.Errorf("a signature by none of the source's keys: %+v", r)
 	}
 	wrong := spatial
 	wrong.Name = "wrongdb"
-	if r := w.ensurer.Ensure(ctx, wrong, set, nil); r.Outcome != Failed || !strings.Contains(r.Reason, "duckdb") {
+	if r := w.ensurer.Ensure(ctx, w.env(), wrong, set, nil); r.Outcome != Failed || !strings.Contains(r.Reason, "duckdb") {
 		t.Errorf("a file for another duckdb: %+v", r)
 	}
 	missing := spatial
 	missing.Name = "absent"
-	if r := w.ensurer.Ensure(ctx, missing, set, nil); r.Outcome != Failed || !strings.Contains(r.Reason, "serves no") {
+	if r := w.ensurer.Ensure(ctx, w.env(), missing, set, nil); r.Outcome != Failed || !strings.Contains(r.Reason, "serves no") {
 		t.Errorf("an extension the source does not serve: %+v", r)
 	}
 	for _, name := range []string{"forged", "wrongdb", "absent"} {
@@ -232,13 +236,13 @@ func TestEnsureRefusals(t *testing.T) {
 		}
 	}
 	// the set holds spatial from kista; an install from another trusted source is refused with what is there
-	if r := w.ensurer.Ensure(ctx, spatial, set, nil); r.Outcome != Stored {
+	if r := w.ensurer.Ensure(ctx, w.env(), spatial, set, nil); r.Outcome != Stored {
 		t.Fatal(r)
 	}
 	w.sources["mirror"] = Source{Name: "mirror", URL: w.source.server.URL, Keys: KeysDiscovery}
 	other := spatial
 	other.Source = "mirror"
-	if r := w.ensurer.Ensure(ctx, other, set, nil); r.Outcome != Conflict || !strings.Contains(r.Reason, "from kista") {
+	if r := w.ensurer.Ensure(ctx, w.env(), other, set, nil); r.Outcome != Conflict || !strings.Contains(r.Reason, "from kista") {
 		t.Errorf("another source of a name the set holds: %+v", r)
 	}
 }
@@ -253,12 +257,12 @@ func TestUpdateIsTheNextSets(t *testing.T) {
 		extension(t, testKey, "linux_amd64", "v2.0.1", "1.5.0", "", 512))
 	set := w.set(t)
 	ctx := context.Background()
-	if r := w.ensurer.Ensure(ctx, spatial, set, nil); r.Outcome != Stored {
+	if r := w.ensurer.Ensure(ctx, w.env(), spatial, set, nil); r.Outcome != Stored {
 		t.Fatal(r)
 	}
 	update := spatial
 	update.Version, update.Update = "1.5.0", true
-	r := w.ensurer.Ensure(ctx, update, set, nil)
+	r := w.ensurer.Ensure(ctx, w.env(), update, set, nil)
 	if r.Outcome != NextSet || r.Entry.FooterVersion != "1.5.0" {
 		t.Fatalf("an update: %+v", r)
 	}
@@ -318,18 +322,18 @@ func TestSourceCredentials(t *testing.T) {
 		w.source.require = map[string]string{tc.header: tc.value}
 		w.sources["kista"] = Source{Name: "kista", URL: w.source.server.URL, Keys: KeysDiscovery, Auth: tc.secret}
 		fresh := w.set(t)
-		if r := w.ensurer.Ensure(ctx, spatial, fresh, nil); r.Outcome != Stored {
+		if r := w.ensurer.Ensure(ctx, w.env(), spatial, fresh, nil); r.Outcome != Stored {
 			t.Fatalf("%s: %+v", tc.secret, r)
 		}
 	}
 	w.source.require = map[string]string{"Authorization": "Bearer " + credential}
 	w.sources["kista"] = Source{Name: "kista", URL: w.source.server.URL, Keys: KeysDiscovery, Auth: "not-granted"}
-	r := w.ensurer.Ensure(ctx, spatial, set, nil)
+	r := w.ensurer.Ensure(ctx, w.env(), spatial, set, nil)
 	if r.Outcome != Unavailable || !strings.Contains(r.Reason, "not granted") {
 		t.Errorf("a secret the operator may not use: %+v", r)
 	}
 	w.sources["kista"] = Source{Name: "kista", URL: w.source.server.URL, Keys: KeysDiscovery}
-	if r := w.ensurer.Ensure(ctx, spatial, set, nil); r.Outcome != Failed || !strings.Contains(r.Reason, "refused") {
+	if r := w.ensurer.Ensure(ctx, w.env(), spatial, set, nil); r.Outcome != Failed || !strings.Contains(r.Reason, "refused") {
 		t.Errorf("a protected source without its credential: %+v", r)
 	}
 	for _, e := range w.events {
@@ -338,7 +342,7 @@ func TestSourceCredentials(t *testing.T) {
 		}
 	}
 	plain := Source{Name: "plain", URL: "http://example.org", Keys: KeysDiscovery}
-	if _, err := w.ensurer.Fetcher.Fetch(ctx, plain, "x", "", "v2.0.1", "linux_amd64"); err == nil {
+	if _, err := w.fetcher.Fetch(ctx, plain, "x", "", "v2.0.1", "linux_amd64"); err == nil {
 		t.Error("http is refused")
 	}
 }

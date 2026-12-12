@@ -278,6 +278,53 @@ func (s *Store) File(set string, e Entry) ([]byte, error) {
 		e.Name+".duckdb_extension"))
 }
 
+// Drop removes an entry from a set being made (a replacement): its file, its .info and its manifest entry.
+func (s *Store) Drop(set, platform, name string) error {
+	meta, err := s.Set(set)
+	if err != nil {
+		return err
+	}
+	if !part.MatchString(platform) || !part.MatchString(name) {
+		return errors.New("not a platform or a name")
+	}
+	base := filepath.Join(s.Root, "sets", set, meta.DuckDB, platform, "repositories", RepositoryName,
+		name+".duckdb_extension")
+	for _, path := range []string{base, base + ".info",
+		filepath.Join(s.Root, "meta", set, "entries", platform, name+".json")} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// FetchRecord is a source's last fetch, kept on the volume: any replica fetches, the leader writes the status.
+type FetchRecord struct {
+	At      time.Time `json:"at"`
+	Outcome string    `json:"outcome"`
+	Reason  string    `json:"reason,omitempty"`
+}
+
+// RecordFetch keeps a source's last fetch.
+func (s *Store) RecordFetch(source string, r FetchRecord) error {
+	if !part.MatchString(source) {
+		return errors.New("not a source's name")
+	}
+	return s.writeJSON(filepath.Join(s.Root, "sources", source+".json"), r)
+}
+
+// LastFetch of a source (nil before its first).
+func (s *Store) LastFetch(source string) *FetchRecord {
+	if !part.MatchString(source) {
+		return nil
+	}
+	var r FetchRecord
+	if readJSON(filepath.Join(s.Root, "sources", source+".json"), &r) != nil {
+		return nil
+	}
+	return &r
+}
+
 // RemoveSet removes a set and its record.
 func (s *Store) RemoveSet(id string) error {
 	dir, err := s.setPath(id)

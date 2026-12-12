@@ -39,9 +39,11 @@ import (
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/console"
 	"github.com/hugr-lab/hugr-platform/internal/controller"
+	"github.com/hugr-lab/hugr-platform/internal/extstore"
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 	"github.com/hugr-lab/hugr-platform/internal/front/watch"
 	"github.com/hugr-lab/hugr-platform/internal/nodeapi"
+	"github.com/hugr-lab/hugr-platform/internal/storeop"
 	"github.com/hugr-lab/hugr-platform/internal/tresor"
 	"github.com/hugr-lab/hugr-platform/internal/trustbundle"
 	groupwebhook "github.com/hugr-lab/hugr-platform/internal/webhook"
@@ -70,6 +72,7 @@ func main() {
 		caBundleExtra   string
 		tresorToken     string
 		serviceAccount  string
+		storePath       string
 	)
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "the namespace the operator serves")
 	flag.StringVar(&orchestratorURL, "orchestrator-url", "", "the operator's in-cluster https URL the nodes reach (HUGR_ORCHESTRATOR)")
@@ -94,6 +97,8 @@ func main() {
 	flag.StringVar(&tresorToken, "tresor-token-file", "/var/run/secrets/hugr-platform/tresor/token",
 		"spec 022: the operator's projected ServiceAccount token for tresor (the cluster issuer's audience there), the bearer "+
 			"it reads the secrets granted to its role with")
+	flag.StringVar(&storePath, "extension-store", "/var/lib/hugr-platform/store",
+		"spec 021: where the extension store's volume is mounted, read-write (the nodes mount it read-only)")
 	flag.StringVar(&serviceAccount, "service-account", envOr("POD_SERVICE_ACCOUNT", "hugr-platform"),
 		"the operator's ServiceAccount: its own writes through the API are recorded where it makes them, not as resource.change")
 	opts := zap.Options{}
@@ -161,6 +166,22 @@ func main() {
 	for _, g := range controller.FleetGauges(mgr.GetClient(), namespace, leader.Load, time.Now) {
 		auditor.Observe(g)
 	}
+	// spec 021: the extension store - every replica answers the nodes' ensures, the leader keeps it
+	store := &storeop.Service{Store: &extstore.Store{Root: storePath}, Reader: mgr.GetClient(),
+		Tresor: func(ctx context.Context, p *v1alpha1.HugrPlatform) (*tresor.Client, error) {
+			pool, err := roots.Pool(ctx)
+			if err != nil {
+				return nil, errors.New("the platform's CA bundle is not read")
+			}
+			return tresor.New("https://"+p.Spec.Tresor.Host, tresorToken, pool), nil
+		}, Roots: roots.Pool, Audit: auditor}
+	for _, g := range store.Gauges(leader.Load) {
+		auditor.Observe(g)
+	}
+	if err := (&storeop.Reconciler{Client: mgr.GetClient(), Service: store}).SetupWithManager(mgr); err != nil {
+		logger.Error(err, "no extension store controller")
+		os.Exit(1)
+	}
 	auditor.Observe(audit.Gauge{Name: "hugr.autoscale.decisions", Description: "the autoscaler's decisions",
 		Counter: true, Read: func(context.Context) []audit.Point {
 			return []audit.Point{{Value: auditor.Records("autoscale", audit.Done)}}
@@ -209,6 +230,7 @@ func main() {
 		Direct: mgr.GetAPIReader(),
 		Log:    logger.WithName("node-api"),
 		Audit:  auditor,
+		Store:  store,
 	}
 	door := &nodeAPI{addr: nodeAPIAddr, certDir: certDir, handler: api.Handler()}
 	if err := mgr.Add(door); err != nil {

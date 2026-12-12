@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -124,7 +125,12 @@ func (r *GroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 	}
 	if refusal == "" {
-		deployment, err := build.Deployment(r.withImage(ctx, &platform, &group), &group, r.Settings)
+		at, set := r.withRelease(ctx, &platform, &group)
+		var deployment *appsv1.Deployment
+		keys, err := r.discoveryKeys(ctx, group.Namespace)
+		if err == nil {
+			deployment, err = build.Deployment(at, &group, r.Settings, build.Extensions{Set: set, Keys: keys})
+		}
 		if err == nil {
 			r.recordRollout(ctx, &group, deployment)
 			err = r.apply(ctx, &group, deployment)
@@ -165,22 +171,47 @@ func (r *GroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	return ctrl.Result{RequeueAfter: StatusEvery}, nil
 }
 
-// withImage is the platform as this group's Deployment is built from it: the node image the rollout gives the group
-// (spec 008) - the target once the rollout has reached it, what it runs until then.
-func (r *GroupReconciler) withImage(ctx context.Context, platform *v1alpha1.HugrPlatform,
-	group *v1alpha1.HugrNodeGroup) *v1alpha1.HugrPlatform {
+// withRelease is the platform as this group's Deployment is built from it, and the store's set it mounts: the release
+// the rollout gives the group (spec 008, spec 021) - the target once the rollout has reached it, what it runs until
+// then.
+func (r *GroupReconciler) withRelease(ctx context.Context, platform *v1alpha1.HugrPlatform,
+	group *v1alpha1.HugrNodeGroup) (*v1alpha1.HugrPlatform, string) {
 	current := ""
 	var deployment appsv1.Deployment
 	if err := r.Get(ctx, types.NamespacedName{Namespace: group.Namespace, Name: build.Name(group)}, &deployment); err == nil {
-		current = build.NodeImage(&deployment.Spec.Template.Spec)
+		current = ReleaseOf(&deployment.Spec.Template)
 	}
-	image := upgrade.ImageFor(platform, group.Name, current)
+	image, set := upgrade.SplitRelease(upgrade.ReleaseFor(platform, group.Name, current))
 	if image == platform.Spec.Node.Image {
-		return platform
+		return platform, set
 	}
 	with := platform.DeepCopy()
 	with.Spec.Node.Image = image
-	return with
+	return with, set
+}
+
+// discoveryKeys are the keys the platform repository's discovery document lists (spec 021), as the store wrote them:
+// the pods' template carries them, so a key change rolls the groups.
+func (r *GroupReconciler) discoveryKeys(ctx context.Context, namespace string) ([]string, error) {
+	var cm corev1.ConfigMap
+	if err := r.Get(ctx, types.NamespacedName{Namespace: namespace, Name: build.DiscoveryConfigMap}, &cm); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("the extension store's discovery document is not written yet")
+		}
+		return nil, err
+	}
+	return DiscoveryFingerprints(&cm), nil
+}
+
+// DiscoveryFingerprints of the discovery ConfigMap.
+func DiscoveryFingerprints(cm *corev1.ConfigMap) []string {
+	var out []string
+	for _, f := range strings.Split(cm.Data[build.DiscoveryFingerprints], ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // checkPlan answers the group's refusal ("" when it fits) and what its Deployment runs, as the plan read it.

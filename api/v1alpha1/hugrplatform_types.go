@@ -111,16 +111,13 @@ type ExtensionsSpec struct {
 	HTTPFS ExtensionRef `json:"httpfs,omitempty"`
 }
 
-// ExtensionStorageSpec is the store's volume: a claim the operator makes, or one that exists.
-// +kubebuilder:validation:XValidation:rule="has(self.existingClaim) != has(self.size)",message="the store is existingClaim or a size (with an optional storageClassName)"
+// ExtensionStorageSpec is the store's volume: a ReadWriteMany claim of the namespace, which the operator mounts
+// read-write and every node pod read-only. The chart makes it (its size and class are the chart's values), since the
+// operator's own pod mounts it.
 type ExtensionStorageSpec struct {
-	// +optional
-	StorageClassName *string `json:"storageClassName,omitempty"`
-	// +optional
-	Size *resource.Quantity `json:"size,omitempty"`
+	// Claim is the PersistentVolumeClaim's name.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
-	// +optional
-	ExistingClaim string `json:"existingClaim,omitempty"`
+	Claim string `json:"claim"`
 }
 
 // ExtensionSourceSpec is a repository the orchestrator fetches from.
@@ -536,6 +533,13 @@ type ExtensionKeyStatus struct {
 // ExtensionSourceStatus is a source as the orchestrator last used it.
 type ExtensionSourceStatus struct {
 	Name string `json:"name"`
+	// URL, Keys and Auth as last seen: a change of them is the audit's extension.source
+	// +optional
+	URL string `json:"url,omitempty"`
+	// +optional
+	Keys string `json:"keys,omitempty"`
+	// +optional
+	Auth string `json:"auth,omitempty"`
 	// AuthState: public, usable, missing or not_granted
 	AuthState string `json:"authState"`
 	// +optional

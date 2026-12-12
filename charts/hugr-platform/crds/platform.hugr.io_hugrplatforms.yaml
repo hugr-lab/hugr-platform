@@ -246,22 +246,13 @@ spec:
                     description: 'Storage is the store''s volume: ReadWriteMany, the
                       operator''s read-write, the nodes'' read-only.'
                     properties:
-                      existingClaim:
+                      claim:
+                        description: Claim is the PersistentVolumeClaim's name.
                         pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                         type: string
-                      size:
-                        anyOf:
-                        - type: integer
-                        - type: string
-                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
-                        x-kubernetes-int-or-string: true
-                      storageClassName:
-                        type: string
+                    required:
+                    - claim
                     type: object
-                    x-kubernetes-validations:
-                    - message: the store is existingClaim or a size (with an optional
-                        storageClassName)
-                      rule: has(self.existingClaim) != has(self.size)
                 required:
                 - storage
                 type: object
@@ -1845,8 +1836,12 @@ spec:
                       description: ExtensionSourceStatus is a source as the orchestrator
                         last used it.
                       properties:
+                        auth:
+                          type: string
                         authState:
                           description: 'AuthState: public, usable, missing or not_granted'
+                          type: string
+                        keys:
                           type: string
                         lastFetch:
                           description: 'ExtensionFetchStatus is a fetch''s outcome:
@@ -1864,6 +1859,10 @@ spec:
                           - outcome
                           type: object
                         name:
+                          type: string
+                        url:
+                          description: 'URL, Keys and Auth as last seen: a change
+                            of them is the audit''s extension.source'
                           type: string
                       required:
                       - authState

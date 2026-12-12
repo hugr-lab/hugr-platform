@@ -39,8 +39,7 @@ func TestRolloutMovesTheCanaryFirst(t *testing.T) {
 	w := newWorld(t, group("a", 1, t0), group("b", 1, t0))
 	w.reconcile(t, "a")
 	w.reconcile(t, "b")
-	up := &UpgradeReconciler{Client: w.client, Now: func() time.Time { return w.now },
-		Repository: func(context.Context, *v1alpha1.HugrPlatform, []string, []string) (string, error) { return "", nil }}
+	up := &UpgradeReconciler{Client: w.client, Now: func() time.Time { return w.now }}
 	run := func() {
 		t.Helper()
 		if _, err := up.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{

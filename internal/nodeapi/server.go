@@ -19,6 +19,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
 	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
+	"github.com/hugr-lab/hugr-platform/internal/storeop"
 	"github.com/hugr-lab/hugr-platform/internal/upgrade"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
@@ -34,6 +35,8 @@ type Server struct {
 	// Audit records the refusals and the documents not made (spec 022); a heartbeat or a bootstrap that succeeds
 	// is not recorded. Nil records nothing.
 	Audit *audit.Auditor
+	// Store is the extension store the nodes ask (spec 021); nil answers 503.
+	Store *storeop.Service
 }
 
 // Handler of the node API, health included.
@@ -41,6 +44,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/bootstrap", s.bootstrap)
 	mux.HandleFunc("/v1/heartbeat", s.heartbeat)
+	mux.HandleFunc("/v1/extensions", s.ensure)
+	mux.HandleFunc("/v1/extensions/sources", s.sources)
+	mux.HandleFunc("/v1/extensions/store", s.store)
 	// unauthenticated, and nothing about the fleet
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	mux.HandleFunc("/healthz", ok)
@@ -104,7 +110,8 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		}
 		groups = list.Items
 	}
-	document, err := NodeDocument(node.Platform, node.Group, groups, node.Pod.Name, build.NodeImage(&node.Pod.Spec),
+	release := upgrade.Release(build.NodeImage(&node.Pod.Spec), node.Pod.Annotations[build.AnnotationExtensionSet])
+	document, err := NodeDocument(node.Platform, node.Group, groups, node.Pod.Name, release,
 		build.HeartbeatSeconds(node.Platform, node.Pod.Annotations))
 	if err != nil {
 		// the installation is incomplete: the node would refuse the document, so it is not served
@@ -119,14 +126,15 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(document)
 }
 
-// NodeDocument is what a pod of the group is served (spec 001, hugr-node spec 010), made from the pod's image: the
-// rollout's canary migrates the catalog (spec 008), and the first policy names the namespace's groups (spec 005) - or
-// why it is refused: a document the node would refuse is never served. The console shows the same (spec 010).
+// NodeDocument is what a pod of the group is served (spec 001, hugr-node spec 010), made from the pod's release (its
+// image and set): the rollout's canary migrates the catalog (spec 008), and the first policy names the namespace's
+// groups (spec 005) - or why it is refused: a document the node would refuse is never served. The console shows the
+// same (spec 010).
 func NodeDocument(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, groups []v1alpha1.HugrNodeGroup,
-	pod, image string, interval int32) (nodeproto.Document, error) {
+	pod, release string, interval int32) (nodeproto.Document, error) {
 	document := build.Document(platform, group, pod, interval)
 	if up := platform.Status.Upgrade; up != nil && up.Migrate && up.Phase == upgrade.PhaseCanary &&
-		up.Group == group.Name && up.To == platform.Spec.Node.Image && image == up.To {
+		up.Group == group.Name && up.To == upgrade.TargetRelease(platform) && release == up.To {
 		document.Catalog.Migrate = true
 	}
 	if platform.Spec.FirstPolicy != nil {

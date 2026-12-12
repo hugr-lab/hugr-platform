@@ -202,7 +202,7 @@ func platform(image string, status v1alpha1.HugrPlatformStatus) *v1alpha1.HugrPl
 	return p
 }
 
-func TestImageFor(t *testing.T) {
+func TestReleaseFor(t *testing.T) {
 	cases := []struct {
 		name     string
 		platform *v1alpha1.HugrPlatform
@@ -232,7 +232,7 @@ func TestImageFor(t *testing.T) {
 			From: oldImage, To: newImage, Phase: PhaseComplete}}), "a", oldImage, newImage},
 	}
 	for _, c := range cases {
-		if got := ImageFor(c.platform, c.group, c.current); got != c.want {
+		if got := ReleaseFor(c.platform, c.group, c.current); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
