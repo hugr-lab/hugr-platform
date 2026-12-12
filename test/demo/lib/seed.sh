@@ -21,9 +21,9 @@ tresor_job() {
 		cat <<SQL
 -- spec 021: the platform's store as a node mounts it - its set the only extension directory, read-only, and the one
 -- repository its discovery folder names - so the Job loads only what the orchestrator verified and signed. Nothing
--- installs by itself (the set is read-only): httpfs, which ca_cert_file is a setting of, is loaded from it first
+-- installs by itself (the set is read-only): httpfs, which ca_cert_file is a setting of, is loaded from it first.
+-- Autoload stays on until below: tresor_http_client loads tresor, which the node's binary links
 SET GLOBAL autoinstall_known_extensions = false;
-SET GLOBAL autoload_known_extensions = false;
 SET GLOBAL extension_directories = ['/var/lib/hugr-node/extensions'];
 SET GLOBAL allow_extension_repositories = 'allowed';
 CREATE OR REPLACE EXTENSION REPOSITORY platform WITH PREFIX '/var/lib/hugr-node/repository';
