@@ -21,6 +21,16 @@ operator:
   tresor:
     audience: duckdb-secrets
 
+# The extension store (spec 021): a ReadWriteMany volume the operator writes and every node pod mounts read-only - its
+# only extension directory. The chart makes the claim (or names one), mounts it into the operator, and the platform
+# names it (spec.extensions.storage.claim). NFS, CephFS, EFS, Azure Files, Filestore; a cluster without ReadWriteMany is
+# not served.
+extensions:
+  storage:
+    existingClaim: ""
+    size: 10Gi
+    storageClassName: "" # empty: the cluster's default class, which must offer ReadWriteMany
+
 # The platform's internal CA and its Issuer (hugr-internal) are this namespace's own, so only a pod or a Certificate of
 # this namespace is issued from them (spec 001's boundary). The CA issues the operator's certificate and the doors'
 # (the csi-driver, per pod).
@@ -68,14 +78,29 @@ platform:
       # reads and writes and the oldest build that reads what it writes. An upgrade checks the repository and orders
       # the catalog's migration by them; change them with the image.
       duckdbVersion: v2.0.1
+      # hugr_node: from a source that signs it (kista: the release publishes it there); required
+      extension: {source: "", version: ""}
       catalogSchema: 29
       catalogMinReader: 28
     idp:
       issuer: "" # required
     tresor:
       host: "" # required: tresor-server's host:port
-    repository:
-      prefix: "" # required: the nodes' extension repository (the in-cluster kista)
+    # the installation's kista, which the console mounts (spec 003); the nodes trust no repository but the platform's
+    # own (spec 021). Optional.
+    #   repository:
+    #     prefix: https://kista.example/hugr/platform
+    # spec 021: the sources the orchestrator fetches extensions from, verifies and re-signs, hugr_node's source and
+    # version, the signing secrets in tresor (type hugr_extension_signing; default hugr-extension-signing) and the
+    # platforms filled (default linux_amd64 and linux_arm64)
+    extensions:
+      sources:
+        - {name: core}
+        - {name: community}
+      #   - {name: kista, url: https://kista.example/hugr/platform, auth: kista-token}  # auth: a tresor http secret
+      # signing: [hugr-extension-signing]
+      # platforms: [linux_amd64, linux_arm64]
+      # httpfs: {source: core}
     front: {}
     # The policy the first node writes into a catalog nobody administers yet (spec 005, hugr-node spec 015) - names
     # only, never SQL nor a secret. It needs console: the console's client (console.clientID, for

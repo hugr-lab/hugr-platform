@@ -9,6 +9,12 @@ platform:
   spec:
     node:
       image: ghcr.io/hugr-lab/hugr-node:v0.4.4
+      extension: {source: kista}
+    extensions:
+      sources:
+        - {name: core}
+        - {name: community}
+        - {name: kista, url: https://kista.kista.svc/hugr/prod}
     idp:
       issuer: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0
     tresor:

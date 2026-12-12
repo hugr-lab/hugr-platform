@@ -102,6 +102,17 @@ rule = ("      role_rules:\n      - roles:\n        - hugr-orchestrator\n"
 assert out.count(rule) == 1, "the operator's role rule"
 PY022
 echo "ok: its own tresor gives the operator its role"
+# spec 021: its own tresor makes the store's signing secret at the first deploy - the key generated inside it - and
+# grants its use to the operator's role alone
+python3 - "$OUT" <<'PY021' || fail "its own tresor's signing secret"
+import sys
+out = open(sys.argv[1]).read()
+entry = ("    - grants:\n      - role:hugr-orchestrator\n      name: hugr-extension-signing\n      params:\n"
+         "        algorithm: rsa-2048-pkcs1v15-sha256\n        sign: mint+sign://generate\n"
+         "      type: hugr_extension_signing\n")
+assert out.count(entry) == 1, "the signing secret's seed entry"
+PY021
+echo "ok: its own tresor seeds the signing secret, granted to the operator's role"
 init_entry='subject:{{ .Values.global.clusterIssuer.url }}|system:serviceaccount:{{ .Release.Namespace }}:hugr-init'
 nodes_entry='{"principal":"{{ .Values.global.idp.nodesPrincipal }}","issuer":"{{ .Values.global.idp.issuer }}","types":["acl_user"]}'
 own "a list of its own keeping both entries" '^      - role:x$' \

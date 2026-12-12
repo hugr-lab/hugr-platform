@@ -23,6 +23,8 @@ spec:
       serviceAccountName: hugr-platform
       securityContext:
         runAsNonRoot: true
+        # the extension store's files are the operator's group's (spec 021)
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -72,7 +74,12 @@ spec:
         - {name: tls, mountPath: /etc/hugr-platform/tls, readOnly: true}
         - {name: console-tls, mountPath: /etc/hugr-console/tls, readOnly: true}
         - {name: tresor-token, mountPath: /var/run/secrets/hugr-platform/tresor, readOnly: true}
+        - {name: extensions, mountPath: /var/lib/hugr-platform/store}
       volumes:
+      # spec 021: the extension store, the operator's to write
+      - name: extensions
+        persistentVolumeClaim:
+          claimName: {{ include "hugr.extensionsClaim" . }}
       # spec 022: the operator's bearer for tresor - a projected token for the cluster issuer's audience there, renewed
       # by the kubelet; it reads only what tresor grants the operator's role
       - name: tresor-token

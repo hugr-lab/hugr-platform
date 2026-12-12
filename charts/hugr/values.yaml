@@ -97,6 +97,8 @@ hugr-platform:
         # schema (catalogSchema, catalogMinReader) is hugr-platform's value of the same release
         image: ghcr.io/hugr-lab/hugr-node:v0.4.4
         duckdbVersion: "{{ .Values.global.duckdbVersion }}"
+        # spec 021: hugr_node from the platform's kista channel, which signs it at intake (the release publishes it)
+        extension: {source: kista}
       idp:
         issuer: "{{ .Values.global.idp.issuer }}"
       # the given tresor, or the own one
@@ -104,11 +106,19 @@ hugr-platform:
         host: >-
           {{ default (printf "tresor.%s.svc:443" .Values.global.namespaces.tresor) .Values.global.tresor.host }}
         scope: "{{ .Values.global.idp.tresorScope }}"
-      # the given channel, or the own kista's
+      # the given channel, or the own kista's: the console mounts its kista (spec 003), and the orchestrator fetches from
+      # it as the source kista (spec 021) beside duckdb's own
       repository:
         name: hugr
         prefix: >-
           {{ default (printf "https://%s-kista.%s.svc/hugr/platform" .Release.Name .Values.global.namespaces.kista) .Values.global.repository.prefix }}
+      extensions:
+        sources:
+          - {name: core}
+          - {name: community}
+          - name: kista
+            url: >-
+              {{ default (printf "https://%s-kista.%s.svc/hugr/platform" .Release.Name .Values.global.namespaces.kista) .Values.global.repository.prefix }}
       catalog: {secret: hugr_policy_catalog}
       sizes: {}
       plan: {maxNodes: 0, sizes: []}
@@ -157,6 +167,19 @@ tresor:
   clusterIssuer: {enabled: true} # = global.clusterIssuer.private (checked)
   sqlite: {size: 1Gi}
   localKEK: {secretName: tresor-kek, key: key}
+  # spec 021 (tresor-server 0.11.0, its specs 044 and 045): the secret whose key signs the platform's extension store,
+  # made at the first deploy - the key generated and sealed inside tresor (sign.keys: sealed, no vault), never
+  # exported - and its use granted to the operator's role. Never overwritten: a rotation is a new secret appended to
+  # platform.spec.extensions.signing. With a vault, set config.sign.keys: transit and the vault's connection.
+  seed:
+    enabled: true
+    issuer: "{{ .Values.global.clusterIssuer.url }}" # as config.issuers lists it (a template, as config)
+    deleteHandoffs: true
+    secrets:
+      - name: hugr-extension-signing
+        type: hugr_extension_signing
+        params: {algorithm: rsa-2048-pkcs1v15-sha256, sign: "mint+sign://generate"}
+        grants: ["role:hugr-orchestrator"]
   extraVolumes:
     - {name: cas, secret: {secretName: hugr-cas}}
   extraVolumeMounts:
