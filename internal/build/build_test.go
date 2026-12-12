@@ -1,10 +1,10 @@
 package build
 
 import (
-	"strings"
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -33,7 +33,7 @@ func Fixture() (*v1alpha1.HugrPlatform, *v1alpha1.HugrNodeGroup) {
 			Extensions: v1alpha1.ExtensionsSpec{Storage: v1alpha1.ExtensionStorageSpec{Claim: "hugr-extensions"},
 				Sources: []v1alpha1.ExtensionSourceSpec{{Name: "core"},
 					{Name: "kista", URL: "https://kista.example/t/prod", Auth: "kista-token"}}},
-			CABundle:   &v1alpha1.CABundleSpec{ConfigMapRef: v1alpha1.ConfigMapKeyRef{Name: "hugr-ca", Key: "ca.crt"}},
+			CABundle: &v1alpha1.CABundleSpec{ConfigMapRef: v1alpha1.ConfigMapKeyRef{Name: "hugr-ca", Key: "ca.crt"}},
 			Sizes: map[string]v1alpha1.SizeSpec{"large": {
 				Resources: corev1.ResourceRequirements{
 					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("16"), corev1.ResourceMemory: resource.MustParse("128Gi")},

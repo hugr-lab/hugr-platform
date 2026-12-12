@@ -198,7 +198,7 @@ func Deployment(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, 
 		// mounted whole, not by subPath: the kubelet refreshes it, though a node reads it at its start only
 		{Name: "repository", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
 			LocalObjectReference: corev1.LocalObjectReference{Name: DiscoveryConfigMap},
-			Items: []corev1.KeyToPath{{Key: DiscoveryKey, Path: ".well-known/" + DiscoveryKey}}}}},
+			Items:                []corev1.KeyToPath{{Key: DiscoveryKey, Path: ".well-known/" + DiscoveryKey}}}}},
 	}
 	mounts := []corev1.VolumeMount{
 		{Name: "tokens", MountPath: TokensDir, ReadOnly: true},
