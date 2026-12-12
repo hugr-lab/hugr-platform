@@ -91,9 +91,10 @@ network):
   chart's default lists both. An entry named `core` with a `url` re-points it to a mirror.
 - **TLS.** Fetches use the platform's CA bundle (`spec.caBundle`, which holds the system roots).
 - **How the orchestrator reads the credentials.**
-  - The operator logs in to tresor with its own projected ServiceAccount token, as hugr-init does: tresor already
-    trusts the cluster's issuer.
-  - tresor grants `use` to roles and groups, never to a client (tresor-server specs/009). So the operator gets a role
+  - The operator logs in to tresor with its own projected ServiceAccount token, as hugr-init does: sent as
+    `Authorization: Bearer`, with no exchange, its audience the cluster issuer's in tresor's `config.issuers`. tresor
+    already trusts that issuer.
+  - tresor grants `use` to roles and groups, never to a client (tresor specs/009). So the operator gets a role
     of its own, `hugr-orchestrator` (`spec.operator.tresorRole`), through the cluster issuer's `role_rules`.
     The rule names the operator's ServiceAccount by its exact subject, `system:serviceaccount:<ns>:<sa>`.
   - The role is the orchestrator's for every tresor secret it reads: a source's auth here, and its telemetry
@@ -119,8 +120,10 @@ network):
     already mounts, with the name filled in. The values go from the browser through the console's proxy to tresor;
     the console's server neither reads nor keeps them.
   - **Granting it.** "Grant to the orchestrator" is one tresor call made as the person through the same proxy:
-    `PUT /v1/secrets/{name}/grants/{id}`, `use` for `role:hugr-orchestrator`. A person who may not grant on that
-    secret is shown the role, for a tresor administrator to grant by hand.
+    `PUT /v1/secrets/{name}/grants/hugr-orchestrator` with `{"principal": "role:hugr-orchestrator", "verbs":
+    ["use"]}`. The grant's id is the console's own, never a `seed:` one, which the seed owns. The proxy forwards the
+    person's own token, so the person needs `grant` on the secret: an administrator of every secret in tresor. A person
+    who may not grant is shown the role, for a tresor administrator to grant by hand.
 - **At deployment** (the chart's values): a source names its tresor secret (`auth.secret`).
   - **The role.** With its own tresor, the umbrella writes the cluster issuer's `role_rules` entry for the operator's
     ServiceAccount. With an external tresor, its administrator adds that rule.
@@ -134,7 +137,7 @@ network):
       tresor-server:
         seed:
           enabled: true
-          issuer: https://kubernetes.default.svc.cluster.local   # global.clusterIssuer.url, as config.issuers has it
+          issuer: "{{ .Values.global.clusterIssuer.url }}"   # as config.issuers lists it (templated)
           deleteHandoffs: true          # the hand-off Secret goes once the secret is in tresor
           secrets:
             - name: repo-kista
@@ -152,7 +155,9 @@ network):
       - a missing hand-off is skipped without failing the deploy;
       - no value is logged.
     - It needs the cluster issuer enabled in tresor-server, which the umbrella's own tresor already has for hugr-init.
-      `seed.issuer` names it exactly as tresor's `config.issuers` lists it.
+      `seed.issuer` names it exactly as tresor's `config.issuers` lists it: written the same way, since tresor-server
+      renders it as a template like `config`, and the render fails when it matches none. `seed.secrets` is not a
+      template, so a source's URL and name are written there as they are.
     - It is general, not only for sources: a data source's credentials for the nodes are seeded the same way, granted
       to the nodes' role.
   - **Without seeding.** tresor-server's `material.k8s.allow` lets a parameter be `ref+k8s://<ns>/<name>/<key>`,
@@ -271,9 +276,11 @@ holds no private key.
       document writes them, and the only keys tresor signs with.
       - The secret is dynamic, its `expires_at` about a minute ahead, and the orchestrator reads it again when that
         passes.
-      - An empty list is never served. A key store that refuses tresor answers `403 mint_refused`, one that cannot be
-        reached answers 503, and a secret with no key answers 500. In each case the orchestrator keeps the discovery
-        document it has, signs nothing, and says why in its status.
+      - It is served typed, `{"type": "VARCHAR[]", "value": [...]}`, and listed in the secret's `redact_keys`.
+      - An empty list is never served. Transit refusing tresor answers `403 mint_refused`, Transit unreachable `503
+        service_unavailable`, and a secret with no usable key `500 service_error`; under `sealed` only the last can
+        happen. In each case the orchestrator keeps the discovery document it has, signs nothing, and says why in
+        its status.
       - From Transit, only the versions it still signs with are listed: none below its minimum versions.
 - **Signing.**
   - The orchestrator mints the secret with the file's digest, as duckdb computes it: `POST /v1/secrets/{name}/mint`
@@ -281,8 +288,9 @@ holds no private key.
   - It always names the key in the context `key`: `sha256:<hex>` of its DER. A secret with a `rotation_period`
     requires it, and naming it always is how the orchestrator never signs with a key the nodes do not trust yet.
   - The answer is the signature, `{value, cache_ttl}`, made by exactly the key named.
-  - A key no longer listed answers `invalid_input`. The orchestrator reads `public_keys` again and signs with a key
-    every group trusts; if none is left, it signs nothing.
+  - A key no longer listed answers `422 invalid_input`. The orchestrator reads `public_keys` again and signs with a
+    key every group trusts; if none is left, it signs nothing.
+  - `429 rate_limited` (tresor's `mint.burst` and `per_second`) is retried with backoff.
   - tresor verifies it against that key before answering. The orchestrator checks it again before writing.
   - Every signature is a call in tresor's audit.
 - **`use` goes to the signer's role alone**, `role:hugr-orchestrator`: no use-by-type rule gives it. The orchestrator
@@ -294,7 +302,7 @@ holds no private key.
     with the one before.
   - So a node never meets a signature it does not trust.
 - **Rotation with a vault** (`sign.keys: transit`) is the vault's.
-  - The secret's optional `rotation_period` (`[1-9][0-9]*[smhd]`, for example `90d`) becomes Transit's
+  - The secret's optional param `rotation_period` (`[1-9][0-9]*[smhd]`, for example `90d`) becomes Transit's
     `auto_rotate_period`, or the vault's administrator rotates by hand. A replace that removes it turns rotation off.
   - `public_keys` lists every live version, so a new one shows at once.
   - The orchestrator follows:
@@ -318,7 +326,7 @@ holds no private key.
   ```yaml
   - name: hugr-extension-signing
     type: hugr_extension_signing
-    # with a vault, optionally rotation_period too
+    # with sign.keys: transit, optionally rotation_period: 90d among the params too
     params: {algorithm: rsa-2048-pkcs1v15-sha256, sign: "mint+sign://generate"}
     grants: ["role:hugr-orchestrator"]
   ```
