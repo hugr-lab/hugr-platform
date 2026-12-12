@@ -26,15 +26,39 @@ once_source() {
     WHERE NOT EXISTS (SELECT 1 FROM acl_cluster_items() WHERE kind = 'source' AND name = '$1');"
 }
 
+# the profile's extension items, first and alone (spec 021, hugr-node 056): written through a node by the platform's
+# admin (cluster scope) - a node in platform mode answers CLUSTER INSTALL EXTENSION only once the orchestrator has the
+# file in the store, and a set only grows - so the policy's Job, whose extension directory is the store's read-only set,
+# loads them FROM platform. A Job is no node: it has no extension sources, and its install would be refused
+install_extensions() {
+	step "the load's extensions: CLUSTER INSTALL EXTENSION through a node, each in the platform's store when it answers"
+	[ -n "$CHECKER" ] || checker_up
+	local pod have item name repo
+	pod="$(pods "${GROUPS_[0]}" | head -1)"
+	[ -n "$pod" ] || fail "no node of group ${GROUPS_[0]} serves"
+	have="$(as admin "$pod" "SELECT coalesce(string_agg(name, ','), '') FROM platform.cluster_items WHERE kind = 'extension'")" ||
+		fail "the profile's items could not be read"
+	# avro before iceberg: iceberg's own load needs it
+	for item in postgres_scanner:core ducklake:core avro:core iceberg:core mssql:community; do
+		name="${item%%:*}" repo="${item##*:}"
+		case ",$have," in *",$name,"*) continue ;; esac
+		as admin "$pod" "ACL CLUSTER INSTALL EXTENSION $name FROM $repo" >/dev/null ||
+			fail "CLUSTER INSTALL EXTENSION $name FROM $repo was refused"
+	done
+	ok "the load's extensions: postgres_scanner, ducklake, avro, iceberg (core) and mssql (community) in the profile and the store"
+}
+
 install_policy() {
+	install_extensions
 	step "the load's policy: the sources' secrets, the profile, the roles and groups, the catalogs"
 	etl_store
 	local s="$SOURCES_NS" mssql_items=""
 	cat >"$WORK/load-policy.in.sql" <<SQL
--- the extensions whose secret types the secrets are of, from duckdb's repositories (spec 054)
-INSTALL postgres_scanner; LOAD postgres_scanner;
-INSTALL ducklake; LOAD ducklake;
-INSTALL mssql FROM community; LOAD mssql;
+-- the extensions whose secret types the secrets are of, from the platform's store (spec 021): install_extensions put
+-- them there - the Job's extension directory is the store's set, read-only
+INSTALL postgres_scanner FROM platform; LOAD postgres_scanner FROM platform;
+INSTALL ducklake FROM platform; LOAD ducklake FROM platform;
+INSTALL mssql FROM platform; LOAD mssql FROM platform;
 CREATE OR REPLACE PERSISTENT SECRET load_pg IN owner (TYPE postgres, HOST 'pg.$s.svc', PORT '5432', DATABASE 'northwind',
     USER 'load_reader', PASSWORD '$(secret_value load-pg-reader)');
 CREATE OR REPLACE PERSISTENT SECRET load_taxi_meta IN owner (TYPE postgres, HOST 'pg.$s.svc', PORT '5432',
@@ -79,7 +103,7 @@ CALL owner.grant_secret('load_mssql', 'role:demo_seeder', ['use']);
 CALL owner.grant_secret('load_pg_etl', 'role:demo_seeder', ['use']);
 DETACH owner;
 ATTACH 'tresor:$TRESOR_HOST' AS owner (SECRET seeder);
-INSTALL avro; LOAD avro; INSTALL iceberg; LOAD iceberg;
+INSTALL avro FROM platform; LOAD avro FROM platform; INSTALL iceberg FROM platform; LOAD iceberg FROM platform;
 ATTACH '' AS northwind (TYPE postgres, SECRET load_pg);
 ATTACH 'load_taxi' AS taxi (TYPE ducklake);
 ATTACH '' AS etl_pg (TYPE postgres, SECRET load_pg_etl);
@@ -121,14 +145,8 @@ ACL ADMIN GRANT RESOURCE GROUP users TO ROLE load_other;
 ACL ADMIN GRANT RESOURCE GROUP etl TO ROLE load_etl;
 ACL ADMIN GRANT RESOURCE GROUP users TO ROLE node_breakglass;
 ACL ADMIN GRANT RESOURCE GROUP etl TO ROLE node_breakglass;
--- the profile: the scanners from duckdb's repositories (avro before iceberg: iceberg's own load needs it), the
--- sources; etl attaches the DuckLake and PostgreSQL only, each when a statement first reads it. Each item is written
+-- the profile: the scanners are install_extensions' (above, through a node); the sources; etl attaches the DuckLake and PostgreSQL only, each when a statement first reads it. Each item is written
 -- once (CLUSTER … AS a function, when acl_cluster_items() lacks it): a rerun keeps the profile as it is
-$(once_extension postgres_scanner core)
-$(once_extension ducklake core)
-$(once_extension avro core)
-$(once_extension iceberg core)
-$(once_extension mssql community)
 $(once_source northwind '' postgres load_pg '{}')
 $(once_source taxi load_taxi ducklake '' '{}')
 -- Iceberg resolved eagerly: a quack client binds every table of its principal at ATTACH, and a lazily resolved
