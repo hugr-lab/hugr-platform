@@ -43,6 +43,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 	"github.com/hugr-lab/hugr-platform/internal/front/watch"
 	"github.com/hugr-lab/hugr-platform/internal/nodeapi"
+	"github.com/hugr-lab/hugr-platform/internal/notices"
 	"github.com/hugr-lab/hugr-platform/internal/storeop"
 	"github.com/hugr-lab/hugr-platform/internal/tresor"
 	"github.com/hugr-lab/hugr-platform/internal/trustbundle"
@@ -223,14 +224,25 @@ func main() {
 		mgr.GetWebhookServer().Register(groupwebhook.AuditPath, &webhook.Admission{Handler: recorder})
 	}
 
+	// spec 023: the nodes' policy-write notices, relayed by every replica through a ConfigMap per platform
+	relay := &notices.Relay{Reader: mgr.GetAPIReader(), Writer: mgr.GetClient(), Namespace: namespace,
+		Log: logger.WithName("policy-notices")}
+	if err := mgr.Add(&notices.Watch{Relay: relay, Clientset: clientset}); err != nil {
+		logger.Error(err, "no policy notices")
+		os.Exit(1)
+	}
+	for _, g := range relay.Gauges() {
+		auditor.Observe(g)
+	}
 	api := &nodeapi.Server{
 		Auth: &nodeapi.Authenticator{Reviewer: nodeapi.KubeReviewer{Client: clientset}, Reader: mgr.GetClient(),
 			Direct: mgr.GetAPIReader(), Namespace: namespace},
-		Leases: mgr.GetClient(),
-		Direct: mgr.GetAPIReader(),
-		Log:    logger.WithName("node-api"),
-		Audit:  auditor,
-		Store:  store,
+		Leases:  mgr.GetClient(),
+		Direct:  mgr.GetAPIReader(),
+		Log:     logger.WithName("node-api"),
+		Audit:   auditor,
+		Store:   store,
+		Notices: relay,
 	}
 	door := &nodeAPI{addr: nodeAPIAddr, certDir: certDir, handler: api.Handler()}
 	if err := mgr.Add(door); err != nil {

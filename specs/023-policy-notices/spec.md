@@ -80,9 +80,9 @@ one ConfigMap per platform, `hugr-policy-notices-<platform>`, holding `seq` and 
 - **The demo:**
   - its first profile sets `pg_staleness_query_enabled = true` (duckdb-acl's policy-catalog.md). Without it, a
     source table another node made is missing from a node's listings;
-  - a check: a role made on a node of group a is seen on a node of group b within two seconds;
+  - a check: a role made on a node of group a is listed on a node of group b at its next statement;
   - `hugr.policy.notices` counts both directions;
-  - acl's `written` event is on the collector.
+  - acl's `written` event is on the collector (as built: its counter).
 
 ## Security
 
@@ -108,6 +108,24 @@ one ConfigMap per platform, `hugr-policy-notices-<platform>`, holding `seq` and 
   - a deleted ConfigMap starts again.
 - **envtest:** a report on one replica wakes a poll on another, through a real API server.
 - **The demo:** the checks above, on hugr-node from spec 057.
+
+## As built
+
+- **The watch.** The manager caches no ConfigMaps, so each replica runs its own informer over the ConfigMaps labelled
+  `platform.hugr.io/policy-notices` (`notices.Watch`, on every replica, not only the leader). Reads for the
+  compare-and-set go to the API server directly.
+- **The first write is at once.** A replica writes a report straight away and then at most once per window while
+  reports keep coming. The window throttles a burst; it does not delay a single write.
+- **A poll the API server cannot answer.** When a replica has not seen the ConfigMap yet and cannot read it, the poll
+  answers `{0, -1}` at once. `-1` is "something may have changed", which is never wrong.
+- **The demo's check:**
+  - both nodes run with `acl_policy_notices` on, so a node that lists another node's role was told by the notice;
+  - the check allows 30 seconds and reports the time it measured. Each read is a new client's session through a port
+    forward, so the demo cannot measure two seconds;
+  - acl's `written` event is checked as its counter `acl.policy.writes`: whether the log record is kept depends on the
+    node's audit level, while the counter always is.
+- **A pod of another platform.** One namespace holds one platform, so the isolation is tested in the relay: a notice
+  of one platform does not wake another's poll.
 
 ## Alternatives considered
 

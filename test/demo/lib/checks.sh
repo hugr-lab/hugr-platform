@@ -1319,6 +1319,7 @@ run_checks() {
 	check_telemetry
 	check_extension_store
 	check_orchestrator_audit
+	check_policy_notices
 	check_no_secrets
 	echo
 	echo "PASS: the platform in one cluster ($PROVIDER)"

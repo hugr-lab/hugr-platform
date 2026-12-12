@@ -19,6 +19,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
 	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
+	"github.com/hugr-lab/hugr-platform/internal/notices"
 	"github.com/hugr-lab/hugr-platform/internal/storeop"
 	"github.com/hugr-lab/hugr-platform/internal/upgrade"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
@@ -37,6 +38,10 @@ type Server struct {
 	Audit *audit.Auditor
 	// Store is the extension store the nodes ask (spec 021); nil answers 503.
 	Store *storeop.Service
+	// Notices relays the nodes' policy-write notices (spec 023); nil answers 503. NoticeWait bounds a long poll
+	// (0: NoticeWait).
+	Notices    *notices.Relay
+	NoticeWait time.Duration
 }
 
 // Handler of the node API, health included.
@@ -47,6 +52,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/extensions", s.ensure)
 	mux.HandleFunc("/v1/extensions/sources", s.sources)
 	mux.HandleFunc("/v1/extensions/store", s.store)
+	mux.HandleFunc("/v1/policy-written", s.policyWritten)
+	mux.HandleFunc("/v1/policy-notices", s.policyNotices)
 	// unauthenticated, and nothing about the fleet
 	ok := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	mux.HandleFunc("/healthz", ok)
