@@ -285,8 +285,10 @@ console_api() {
 	case "$path" in /*) ;; *) path="/api/v1/console/$path" ;; esac
 	port="$(console_port)" || return 1
 	# shellcheck disable=SC2046 # the IdP's flags are words; a scope given overrides theirs (the last flag counts)
+	# CONSOLE_TRACE_FILE: where the answer's traceresponse goes (spec 022)
 	bounded 120 "$CHECKER" $(token_flags) $([ -z "$scope" ] || echo "-scope $scope") -client "$(principal_id "$principal")" \
 		-secret-file "$WORK/secrets/principal-$principal" -server-name hugr-platform-console.hugr.svc -ca "$WORK/ca.crt" \
+		$([ -z "${CONSOLE_TRACE_FILE:-}" ] || echo "-trace-file $CONSOLE_TRACE_FILE") \
 		-method "$method" -body "$body" -console "https://127.0.0.1:$port$path"
 }
 # console_door <principal>: the doors' secret read as the principal through the console's /tresor, then the console's me
@@ -1315,6 +1317,7 @@ run_checks() {
 	check_boot_scripts
 	check_session_scripts
 	check_telemetry
+	check_orchestrator_audit
 	check_no_secrets
 	echo
 	echo "PASS: the platform in one cluster ($PROVIDER)"

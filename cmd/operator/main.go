@@ -5,8 +5,10 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"flag"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"go.opentelemetry.io/otel"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -32,12 +35,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/console"
 	"github.com/hugr-lab/hugr-platform/internal/controller"
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 	"github.com/hugr-lab/hugr-platform/internal/front/watch"
 	"github.com/hugr-lab/hugr-platform/internal/nodeapi"
+	"github.com/hugr-lab/hugr-platform/internal/tresor"
 	"github.com/hugr-lab/hugr-platform/internal/trustbundle"
 	groupwebhook "github.com/hugr-lab/hugr-platform/internal/webhook"
 	webconsole "github.com/hugr-lab/hugr-platform/web/console"
@@ -63,6 +68,8 @@ func main() {
 		caBundle        string
 		caBundleRoots   string
 		caBundleExtra   string
+		tresorToken     string
+		serviceAccount  string
 	)
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "the namespace the operator serves")
 	flag.StringVar(&orchestratorURL, "orchestrator-url", "", "the operator's in-cluster https URL the nodes reach (HUGR_ORCHESTRATOR)")
@@ -84,6 +91,11 @@ func main() {
 		"into - the image's public roots, the issuer of its serving certificate, the extra CAs (empty: none written)")
 	flag.StringVar(&caBundleRoots, "ca-bundle-roots", "/etc/ssl/certs/ca-certificates.crt", "the public roots the CA bundle starts from")
 	flag.StringVar(&caBundleExtra, "ca-bundle-extra", "", "more CAs for the bundle: ConfigMaps of the namespace, name/key[,name/key...]")
+	flag.StringVar(&tresorToken, "tresor-token-file", "/var/run/secrets/hugr-platform/tresor/token",
+		"spec 022: the operator's projected ServiceAccount token for tresor (the cluster issuer's audience there), the bearer "+
+			"it reads the secrets granted to its role with")
+	flag.StringVar(&serviceAccount, "service-account", envOr("POD_SERVICE_ACCOUNT", "hugr-platform"),
+		"the operator's ServiceAccount: its own writes through the API are recorded where it makes them, not as resource.change")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -131,8 +143,41 @@ func main() {
 	}
 	settings := build.Settings{OrchestratorURL: orchestratorURL, FrontImage: frontImage,
 		FrontImagePullPolicy: corev1.PullPolicy(frontPull)}
+
+	// spec 022: the orchestrator's audit - every replica numbers and sends its own records, the destination read from
+	// the platform (spec.telemetry), its credential from tresor with the operator's role
+	platforms := console.PlatformFinder{Reader: mgr.GetClient(), Namespace: namespace, Name: consolePlatform}
+	roots := &console.Roots{Platform: platforms.Find, Direct: mgr.GetAPIReader()}
+	auditor := audit.New(logger.WithName("audit"), tresorCredentials(platforms.Find, roots.Pool, tresorToken))
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		// the SDK's own errors name the endpoint and may quote its answer: only the fixed sentence is logged
+		logger.WithName("audit").V(1).Info("telemetry", "reason", audit.Sanitize(err))
+	}))
+	var leader atomic.Bool
+	go func() {
+		<-mgr.Elected()
+		leader.Store(true)
+	}()
+	for _, g := range controller.FleetGauges(mgr.GetClient(), namespace, leader.Load, time.Now) {
+		auditor.Observe(g)
+	}
+	auditor.Observe(audit.Gauge{Name: "hugr.autoscale.decisions", Description: "the autoscaler's decisions",
+		Counter: true, Read: func(context.Context) []audit.Point {
+			return []audit.Point{{Value: auditor.Records("autoscale", audit.Done)}}
+		}})
+	for _, runnable := range []manager.Runnable{auditor,
+		&audit.Watcher{Auditor: auditor, Platform: platforms.Find, Direct: mgr.GetAPIReader(),
+			Instance: os.Getenv("POD_NAME"), Log: logger.WithName("audit")},
+		&audit.StatusWriter{Auditor: auditor, Platform: platforms.Find, Client: mgr.GetClient(),
+			Log: logger.WithName("audit")}} {
+		if err := mgr.Add(runnable); err != nil {
+			logger.Error(err, "no audit")
+			os.Exit(1)
+		}
+	}
+
 	reconciler := &controller.GroupReconciler{Client: mgr.GetClient(), Direct: mgr.GetAPIReader(), Scheme: mgr.GetScheme(),
-		Settings: settings}
+		Settings: settings, Audit: auditor}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
 		logger.Error(err, "no group controller")
 		os.Exit(1)
@@ -142,15 +187,19 @@ func main() {
 		logger.Error(err, "no front controller")
 		os.Exit(1)
 	}
-	if err := (&controller.UpgradeReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+	if err := (&controller.UpgradeReconciler{Client: mgr.GetClient(), Audit: auditor}).SetupWithManager(mgr); err != nil {
 		logger.Error(err, "no upgrade controller")
 		os.Exit(1)
 	}
 	if webhooks {
-		if err := (&groupwebhook.GroupValidator{Reader: mgr.GetAPIReader()}).SetupWithManager(mgr); err != nil {
+		operator := "system:serviceaccount:" + namespace + ":" + serviceAccount
+		recorder := groupwebhook.NewRecorder(mgr.GetScheme(), auditor, operator)
+		if err := (&groupwebhook.GroupValidator{Reader: mgr.GetAPIReader(), Recorder: recorder}).
+			SetupWithManager(mgr); err != nil {
 			logger.Error(err, "no webhook")
 			os.Exit(1)
 		}
+		mgr.GetWebhookServer().Register(groupwebhook.AuditPath, &webhook.Admission{Handler: recorder})
 	}
 
 	api := &nodeapi.Server{
@@ -159,6 +208,7 @@ func main() {
 		Leases: mgr.GetClient(),
 		Direct: mgr.GetAPIReader(),
 		Log:    logger.WithName("node-api"),
+		Audit:  auditor,
 	}
 	door := &nodeAPI{addr: nodeAPIAddr, certDir: certDir, handler: api.Handler()}
 	if err := mgr.Add(door); err != nil {
@@ -182,8 +232,6 @@ func main() {
 	}
 
 	// the console (spec 003): every replica serves it when its certificate is mounted
-	platforms := console.PlatformFinder{Reader: mgr.GetClient(), Namespace: namespace, Name: consolePlatform}
-	roots := &console.Roots{Platform: platforms.Find, Direct: mgr.GetAPIReader()}
 	pool := &console.Pool{Namespace: namespace, Roots: roots.Pool}
 	nodes := fleet.New()
 	web, err := webconsole.New(func() string {
@@ -211,7 +259,7 @@ func main() {
 			Mounts: []*console.Mount{console.TresorMount(platforms.Find, roots.Pool),
 				console.KistaMount(platforms.Find, roots.Pool)},
 			Quack: quackMount(console.QuackMount(console.FrontQuackUpstream(platforms.Find), roots.Pool), logger),
-			Log:   logger.WithName("console")},
+			Log:   logger.WithName("console"), Audit: auditor},
 		Pool:  pool,
 		Watch: watch.New(clientset, namespace, nodes, 15*time.Second).Run,
 	}
@@ -313,6 +361,42 @@ func ownImage(clientset kubernetes.Interface, namespace string) (string, string)
 		}
 	}
 	return "", ""
+}
+
+// tresorCredentials reads the headers a tresor secret of type http gives (spec 022's destination; spec 021's sources),
+// as the operator: its projected token, tresor at the platform's spec.tresor.host, verified by the platform's CA
+// bundle. A refusal says what to do, naming the secret and never a value.
+func tresorCredentials(platform func(context.Context) (*v1alpha1.HugrPlatform, error),
+	pool func(context.Context) (*x509.CertPool, error), tokenFile string) audit.Credentials {
+	return func(ctx context.Context, secret string) (map[string]string, error) {
+		p, err := platform(ctx)
+		if err != nil {
+			return nil, errors.New("the platform is not read")
+		}
+		roots, err := pool(ctx)
+		if err != nil {
+			return nil, errors.New("the platform's CA bundle is not read")
+		}
+		s, err := tresor.New("https://"+p.Spec.Tresor.Host, tokenFile, roots).Secret(ctx, secret)
+		switch {
+		case errors.Is(err, tresor.ErrNotGranted):
+			return nil, fmt.Errorf("the secret %q is not granted to role:%s in tresor", secret,
+				p.Spec.Operator.EffectiveTresorRole())
+		case errors.Is(err, tresor.ErrNotFound):
+			return nil, fmt.Errorf("no secret %q in tresor that role:%s may see", secret,
+				p.Spec.Operator.EffectiveTresorRole())
+		case err != nil:
+			return nil, err
+		}
+		return tresor.HTTPHeaders(s)
+	}
+}
+
+func envOr(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
 }
 
 // quackMount logs the door's failed forwards: a front unreachable, or its certificate not naming hugr-front.<ns>.svc

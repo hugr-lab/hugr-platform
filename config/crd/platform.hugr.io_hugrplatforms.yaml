@@ -421,6 +421,12 @@ spec:
                         description: ClientID is the identity's client id in the IdP.
                         type: string
                     type: object
+                  tresorRole:
+                    description: |-
+                      TresorRole is the role tresor gives the operator's ServiceAccount through the cluster issuer's role_rules
+                      (spec 022): a secret the orchestrator reads grants it use. Default hugr-orchestrator.
+                    pattern: ^[A-Za-z0-9_.-]{1,128}$
+                    type: string
                 type: object
               plan:
                 description: 'Plan is what the operator will run: the sizes allowed
@@ -1524,6 +1530,39 @@ spec:
                 description: Sizes says what a group's size means in this cluster.
                 minProperties: 1
                 type: object
+              telemetry:
+                description: |-
+                  Telemetry is where the orchestrator sends its audit records and counters over OTLP (spec 022). Empty: nothing
+                  leaves the process.
+                properties:
+                  auth:
+                    description: |-
+                      Auth is a tresor secret of type http (bearer_token, or extra_http_headers for a key in a header) that the
+                      operator reads with its tresor role. Its name only: the credential stays in tresor.
+                    pattern: ^[A-Za-z0-9_.-]{1,200}$
+                    type: string
+                  endpoint:
+                    description: |-
+                      Endpoint is the OTLP endpoint, https: for http/protobuf the base the signals' paths (/v1/logs, /v1/metrics)
+                      are added to, for grpc the host and port.
+                    pattern: ^https://[^@?#\s]+$
+                    type: string
+                  protocol:
+                    description: Protocol is http/protobuf (the default) or grpc.
+                    enum:
+                    - http/protobuf
+                    - grpc
+                    type: string
+                  resourceAttributes:
+                    additionalProperties:
+                      type: string
+                    description: ResourceAttributes are added to every record's and
+                      metric's resource.
+                    maxProperties: 32
+                    type: object
+                required:
+                - endpoint
+                type: object
               tresor:
                 description: Tresor is the secrets service, a product of its own,
                   reached directly.
@@ -1628,6 +1667,26 @@ spec:
                 description: Image is the node image every group runs when no rollout
                   is under way (spec 008).
                 type: string
+              telemetry:
+                description: Telemetry is how the orchestrator's audit export goes
+                  (spec 022), as the leader sees it.
+                properties:
+                  dropped:
+                    description: Dropped is how many records this process dropped,
+                      every cause together.
+                    format: int64
+                    type: integer
+                  healthy:
+                    description: 'Healthy: the last export succeeded, or there was
+                      nothing to send yet.'
+                    type: boolean
+                  lastError:
+                    description: LastError is the exporter's last failure, with no
+                      URL query and no header.
+                    type: string
+                required:
+                - healthy
+                type: object
               upgrade:
                 description: 'Upgrade is the latest rollout of a node image: where
                   it stands, or how it ended.'

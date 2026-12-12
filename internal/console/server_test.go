@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
@@ -42,7 +43,7 @@ func tokenOf(iss, sub string, exp time.Time) string {
 	return "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(claims) + ".c2ln"
 }
 
-type call struct{ label, token, statement string }
+type call struct{ label, token, statement, traceparent string }
 
 type fakeNodes struct {
 	mu     sync.Mutex
@@ -50,9 +51,9 @@ type fakeNodes struct {
 	answer func(node fleet.Node, statement string) (*Result, error)
 }
 
-func (f *fakeNodes) Query(_ context.Context, node fleet.Node, token, statement string) (*Result, error) {
+func (f *fakeNodes) Query(ctx context.Context, node fleet.Node, token, statement string) (*Result, error) {
 	f.mu.Lock()
-	f.calls = append(f.calls, call{node.Label, token, statement})
+	f.calls = append(f.calls, call{node.Label, token, statement, audit.Traceparent(ctx)})
 	f.mu.Unlock()
 	if node.FlightPort == 0 {
 		return nil, errUnreachable // as the Pool: a node with no door is dialled nowhere
@@ -135,6 +136,27 @@ type harness struct {
 	writer *fakeWriter
 	http   http.Handler
 	kube   client.Client // the platform and its groups, as a test changes them
+	audit  *auditTap     // the records the console emitted (spec 022)
+	// lastTraceresponse is the last answer's traceresponse header
+	lastTraceresponse string
+}
+
+// auditTap keeps the events an auditor emits.
+type auditTap struct {
+	mu     sync.Mutex
+	events []audit.Event
+}
+
+func (a *auditTap) of(kind string) []audit.Event {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []audit.Event
+	for _, e := range a.events {
+		if e.Kind == kind {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func newHarness(t *testing.T, info *Result, nodes ...fleet.Node) *harness {
@@ -181,12 +203,19 @@ func newHarness(t *testing.T, info *Result, nodes ...fleet.Node) *harness {
 		return said(true, nil), nil
 	}}
 	w := &fakeWriter{}
+	tap := &auditTap{}
+	auditor := audit.New(logr.Discard(), nil)
+	auditor.Tap(func(e audit.Event, _ uint64) {
+		tap.mu.Lock()
+		tap.events = append(tap.events, e)
+		tap.mu.Unlock()
+	})
 	s := &Server{
 		Platform: PlatformFinder{Reader: reader, Namespace: "hugr"}.Find,
 		Reader:   reader, Groups: w, Fleet: f, Nodes: fn, Log: logr.Discard(),
-		Now: func() time.Time { return testNow },
+		Now: func() time.Time { return testNow }, Audit: auditor,
 	}
-	return &harness{server: s, nodes: fn, writer: w, http: s.Handler(), kube: reader}
+	return &harness{server: s, nodes: fn, writer: w, http: s.Handler(), kube: reader, audit: tap}
 }
 
 func (h *harness) do(t *testing.T, method, path, token, body string) (int, map[string]any, string) {
@@ -201,6 +230,7 @@ func (h *harness) do(t *testing.T, method, path, token, body string) (int, map[s
 	}
 	w := httptest.NewRecorder()
 	h.http.ServeHTTP(w, r)
+	h.lastTraceresponse = w.Header().Get("Traceresponse")
 	raw := w.Body.String()
 	var out map[string]any
 	_ = json.Unmarshal([]byte(raw), &out)

@@ -44,10 +44,14 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
-        - name: POD_NAME # the front runs this pod's image (spec 002)
+        - name: POD_NAME # the front runs this pod's image (spec 002); the audit's service.instance.id (spec 022)
           valueFrom:
             fieldRef:
               fieldPath: metadata.name
+        - name: POD_SERVICE_ACCOUNT # its own writes are recorded where it makes them, not as resource.change
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.serviceAccountName
         ports:
         - {name: node-api, containerPort: 8443}
         - {name: webhook, containerPort: 9443}
@@ -67,7 +71,17 @@ spec:
         volumeMounts:
         - {name: tls, mountPath: /etc/hugr-platform/tls, readOnly: true}
         - {name: console-tls, mountPath: /etc/hugr-console/tls, readOnly: true}
+        - {name: tresor-token, mountPath: /var/run/secrets/hugr-platform/tresor, readOnly: true}
       volumes:
+      # spec 022: the operator's bearer for tresor - a projected token for the cluster issuer's audience there, renewed
+      # by the kubelet; it reads only what tresor grants the operator's role
+      - name: tresor-token
+        projected:
+          sources:
+          - serviceAccountToken:
+              path: token
+              audience: {{ .Values.operator.tresor.audience | quote }}
+              expirationSeconds: 3600
       - name: tls
         secret:
           secretName: hugr-platform-tls

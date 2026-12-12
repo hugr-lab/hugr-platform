@@ -13,6 +13,9 @@ node starts from and reports to, and decides nothing for the nodes.
   script holds detached: `ProfileHeld`) and who is gone.
 - **A client of the nodes.** With an identity of its own, through SQL like any principal, reading only (provided for;
   it comes with the console).
+- **Its own audit.** What it does and refuses (the console's sign-ins and writes, changes made with `kubectl`, its
+  autoscaling, rollouts and upgrades, the nodes it refuses) goes to the platform's telemetry destination as OTLP
+  records shaped like acl-otel's, with counters (spec 022).
 
 What the orchestrator does not hold:
 
@@ -173,6 +176,31 @@ A group's doors need a certificate for `hugr-node-<group>.hugr.svc`, named by ex
 The namespace is the platform's alone: whoever may create pods in it can run one as a
 group's ServiceAccount. `kubectl apply -k config/policy` (Kubernetes 1.30+) lets a group's pods, ReplicaSets and
 Deployment come only from the operator and the cluster's own controllers.
+
+The orchestrator's audit (spec 022) goes where `spec.telemetry` points: an https OTLP endpoint, `http/protobuf` or
+`grpc`, verified by `caBundle`. Empty, nothing leaves the operator.
+
+```yaml
+platform:
+  spec:
+    telemetry:
+      endpoint: https://otel-collector.observability.svc:4318
+      auth: otel-destination        # optional: a tresor secret of type http (bearer_token or extra_http_headers)
+      resourceAttributes: {deployment.environment: prod}
+```
+
+- **A credential stays in tresor.** The operator reads `auth` with its projected ServiceAccount token, and tresor gives
+  it a role by the cluster issuer's `role_rules`: `{subject: system:serviceaccount:<ns>:hugr-platform, roles:
+  [hugr-orchestrator]}`. The umbrella writes that rule for its own tresor. Grant the secret `use` to
+  `role:hugr-orchestrator` (`spec.operator.tresorRole` names another role).
+- **What a record holds.** Every record says who: a person (`<iss>|<sub>`, through the console), a Kubernetes user
+  (through the API, recorded by a webhook that refuses nothing), the orchestrator, or a node. A change carries the
+  fields it changed; nothing carries a token, a credential or statement text.
+- **Linked to acl's.** A console action is one trace. The statements it runs on a node carry it, so acl's records of
+  them share its trace id, and the console's answer names it in its `traceresponse` header.
+- **Best effort, counted.** A full queue or a failed export drops records and counts them (`hugr.audit.dropped`).
+  `status.telemetry` and the console's platform page say whether the export is healthy. The Kubernetes API's own audit
+  log stays the authoritative trail of resource changes.
 
 The front (spec 002) is the clients' one address: `spec.front` in the HugrPlatform makes the operator run it - the
 operator's own image, a Service with the Flight SQL (32010) and quack (9494) doors, of `serviceType` `ClusterIP` or

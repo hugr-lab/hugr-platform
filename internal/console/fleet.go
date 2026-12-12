@@ -18,6 +18,15 @@ type FleetAnswer struct {
 	Groups []GroupAnswer `json:"groups"`
 	// NewGroup is what a new group's form needs (spec 006).
 	NewGroup NewGroupAnswer `json:"newGroup"`
+	// Telemetry is how the orchestrator's audit export goes (spec 022): status.telemetry, absent with no destination.
+	Telemetry *TelemetryAnswer `json:"telemetry,omitempty"`
+}
+
+// TelemetryAnswer is the audit export's state, as the leader wrote it.
+type TelemetryAnswer struct {
+	Healthy   bool   `json:"healthy"`
+	LastError string `json:"lastError,omitempty"`
+	Dropped   int64  `json:"dropped"`
 }
 
 // NewGroupAnswer: whether the console makes a group (it has a certificate issuer for its doors), and the subject a
@@ -187,6 +196,9 @@ func FleetOf(platform *v1alpha1.HugrPlatform, groups []v1alpha1.HugrNodeGroup, v
 	if platform != nil {
 		answer.Plan = PlanAnswer{MaxNodes: platform.Spec.Plan.MaxNodes, Sizes: append([]string{}, platform.Spec.Plan.Sizes...)}
 		answer.NewGroup.SubjectPrefix = "system:serviceaccount:" + platform.Namespace + ":" + build.NodeName + "-"
+		if t := platform.Status.Telemetry; t != nil && platform.Spec.Telemetry != nil {
+			answer.Telemetry = &TelemetryAnswer{Healthy: t.Healthy, LastError: t.LastError, Dropped: t.Dropped}
+		}
 	}
 	warnings := newestWarnings(kube.Warnings)
 	pods := map[string]*corev1.Pod{}

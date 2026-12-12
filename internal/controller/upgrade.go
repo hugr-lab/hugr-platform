@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/upgrade"
 )
@@ -30,6 +31,8 @@ type UpgradeReconciler struct {
 	// Repository answers what the repository lacks for the target (upgrade.Repository by default)
 	Repository func(ctx context.Context, platform *v1alpha1.HugrPlatform, platforms, extensions []string) (string, error)
 	Now        func() time.Time
+	// Audit records each phase the rollout enters (spec 022). Nil records nothing.
+	Audit *audit.Auditor
 }
 
 // +kubebuilder:rbac:groups=platform.hugr.io,resources=hugrplatforms,verbs=get;list;watch
@@ -64,8 +67,30 @@ func (r *UpgradeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		if err := r.Status().Patch(ctx, &platform, client.MergeFrom(original)); err != nil {
 			return ctrl.Result{}, client.IgnoreNotFound(err)
 		}
+		if e, ok := PhaseEvent(original.Status.Upgrade, up); ok {
+			r.Audit.Emit(ctx, e)
+		}
 	}
 	return ctrl.Result{RequeueAfter: StatusEvery}, nil
+}
+
+// PhaseEvent is the record of a rollout entering a phase (spec 022): a new phase, or a Blocked or Paused one whose
+// reason changed. Blocked is a failure; the rest are done.
+func PhaseEvent(before, after *v1alpha1.UpgradeStatus) (audit.Event, bool) {
+	if after == nil {
+		return audit.Event{}, false
+	}
+	if before != nil && before.Phase == after.Phase && before.To == after.To &&
+		(before.Reason == after.Reason || (after.Phase != upgrade.PhaseBlocked && after.Phase != upgrade.PhasePaused)) {
+		return audit.Event{}, false
+	}
+	e := audit.Event{Kind: "upgrade.phase", Actor: audit.Orchestrator, Reason: after.Reason, Group: after.Group,
+		Attrs: []audit.Attr{audit.String("hugr.phase", after.Phase), audit.String("hugr.from", after.From),
+			audit.String("hugr.to", after.To)}}
+	if after.Phase == upgrade.PhaseBlocked {
+		e.Outcome = audit.Failed
+	}
+	return e, true
 }
 
 // fleet is the platform's groups as the rollout sees them, with the platforms its nodes run and the catalog's

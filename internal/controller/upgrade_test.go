@@ -11,6 +11,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/upgrade"
 )
@@ -99,5 +100,28 @@ func TestDeploymentRolled(t *testing.T) {
 		Status: corev1.ConditionFalse, Reason: "ProgressDeadlineExceeded", Message: "timed out progressing"}}
 	if ok, failed := DeploymentRolled(stuck); ok || failed != "timed out progressing" {
 		t.Errorf("past its deadline: %v %q", ok, failed)
+	}
+}
+
+func TestPhaseEvent(t *testing.T) {
+	canary := &v1alpha1.UpgradeStatus{From: "a:1", To: "a:2", Phase: upgrade.PhaseCanary, Group: "etl"}
+	if _, ok := PhaseEvent(nil, nil); ok {
+		t.Error("no rollout, no record")
+	}
+	if e, ok := PhaseEvent(nil, canary); !ok || e.Kind != "upgrade.phase" || e.Outcome != "" && e.Outcome != audit.Done || e.Group != "etl" {
+		t.Errorf("a rollout starting: %+v", e)
+	}
+	if _, ok := PhaseEvent(canary, canary.DeepCopy()); ok {
+		t.Error("the same phase again is not recorded")
+	}
+	blocked := canary.DeepCopy()
+	blocked.Phase, blocked.Reason = upgrade.PhaseBlocked, "the canary did not roll"
+	if e, ok := PhaseEvent(canary, blocked); !ok || e.Outcome != audit.Failed || e.Reason != blocked.Reason {
+		t.Errorf("blocked is a failure with its reason: %+v", e)
+	}
+	again := blocked.DeepCopy()
+	again.Reason = "another reason"
+	if _, ok := PhaseEvent(blocked, again); !ok {
+		t.Error("a blocked rollout whose reason changes is recorded")
 	}
 }

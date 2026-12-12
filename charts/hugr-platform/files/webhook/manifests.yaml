@@ -10,6 +10,46 @@ webhooks:
     service:
       name: webhook-service
       namespace: system
+      path: /audit-platform-hugr-io-v1alpha1
+  failurePolicy: Ignore
+  name: ahugrnodegroup.platform.hugr.io
+  rules:
+  - apiGroups:
+    - platform.hugr.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - DELETE
+    resources:
+    - hugrnodegroups
+  sideEffects: NoneOnDryRun
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
+      path: /audit-platform-hugr-io-v1alpha1
+  failurePolicy: Ignore
+  name: ahugrplatform.platform.hugr.io
+  rules:
+  - apiGroups:
+    - platform.hugr.io
+    apiVersions:
+    - v1alpha1
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+    resources:
+    - hugrplatforms
+  sideEffects: NoneOnDryRun
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
       path: /validate-platform-hugr-io-v1alpha1-hugrnodegroup
   failurePolicy: Fail
   name: vhugrnodegroup.platform.hugr.io
@@ -23,4 +63,4 @@ webhooks:
     - UPDATE
     resources:
     - hugrnodegroups
-  sideEffects: None
+  sideEffects: NoneOnDryRun
