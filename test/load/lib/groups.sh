@@ -26,12 +26,16 @@ spec["replicas"] = min_  # the autoscaler writes it from here on
 spec["identity"] = {"clientID": client}
 spec["scaling"] = {"mode": "auto", "min": min_, "max": max_, "idle": idle, "cooldown": "30s",
                    "scaleDown": {"for": "1m"}}
+# spec 020 stage 2: both groups serve quack too - the front routes the quack clients (the readers on users, the dbt
+# ETL on etl) to them; a group without the door answers a quack client 503 through the front
+spec["doors"] = dict(spec.get("doors") or {}, quack=True)
 if g == "users":
     # the people: a node is added when 30 % of its 60 sessions (acl_max_sessions, the profile''s for users) live for
     # 30 s - the load''s readers hold about 22 - and one goes only when the group''s load fits in one node fewer at 25 %:
     # no step back while the load lasts, one once its sessions close
     spec["scaling"]["scaleUp"] = {"sessionsUsed": 30, "for": "30s"}
-    spec["scaling"]["scaleDown"] = {"for": "1m", "load": 25}
+    # a surplus node with no session goes after 2 minutes (its default is 15)
+    spec["scaling"]["scaleDown"] = {"for": "1m", "load": 25, "idle": "2m"}
 print(json.dumps({"apiVersion": a["apiVersion"], "kind": a["kind"],
                   "metadata": {"name": g, "namespace": "hugr", "labels": {"hugr.demo/load": "true"}}, "spec": spec}))
 ' "$g" "$min" "$max" "$LOAD_IDLE" "$(group_client_id "$g")" | k apply -f - >/dev/null || fail "the group $g"

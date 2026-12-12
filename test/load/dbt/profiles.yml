@@ -1,0 +1,13 @@
+load:
+  target: platform
+  outputs:
+    platform:
+      type: duckdb
+      path: "{{ env_var('LOAD_DB') }}"
+      # one thread: every cursor CONNECTs the one quack connection the plugin attached, and a statement sent on it
+      # while another runs supersedes that one on the node
+      threads: 1
+      # the platform attached and CONNECTed by the plugin: the models run on the node, in its names
+      module_paths: ["."]
+      plugins:
+        - module: quack_connect

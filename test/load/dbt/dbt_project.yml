@@ -1,0 +1,18 @@
+# Spec 020's ETL: a dbt project on duckdb that attaches the platform through quack (the front's quack door) and runs
+# on its node - every cursor in a CONNECT block (quack_connect.py), so the models' SQL, dbt's DDL and introspection are
+# the node's, read by acl as the ETL principal's, in the platform's names. Its sources, intermediate tables and marts
+# are all the platform's:
+#   stage = staging: the intermediate table in the ETL's OLTP store (PostgreSQL, taxi.staging)
+#   stage = marts:   everything in the DuckLake (taxi.marts)
+name: load_etl
+version: "1.0"
+profile: load
+model-paths: [models]
+# etl keeps its sources lazy and a listing wakes none: attach them before dbt looks for its relations (duckdb-acl
+# spec 210) - the call runs on the node, in the CONNECT block
+on-run-start:
+  - "select attach_lazy_sources('taxi')"
+vars:
+  day_offset: 0
+  stage: marts
+  runner: 0

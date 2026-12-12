@@ -23,8 +23,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/flight"
 	"github.com/apache/arrow-go/v18/arrow/flight/flightsql"
+	pb "github.com/apache/arrow-go/v18/arrow/flight/gen/flight"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
@@ -62,6 +66,69 @@ type Class struct {
 	// transaction conflict, as an ETL job retries it
 	RetryContains string `json:"retry_contains,omitempty"`
 	Retries       int    `json:"retries,omitempty"`
+	// Kind: "sql" (the default: SQL as a statement), "get_tables" (Flight SQL's GetTables with the tables' schemas,
+	// as DBeaver lists a catalog) or "ingest" (Flight's DoPut of a stream into a table, spec 020's ETL)
+	Kind   string  `json:"kind,omitempty"`
+	Ingest *Ingest `json:"ingest,omitempty"`
+}
+
+// Ingest: the stream an "ingest" class writes - Rows rows of Columns, each value drawn from its range; Options are
+// the door's backend options (acl.mode = merge | remove). The answer is the rows the load affected.
+type Ingest struct {
+	Table   string            `json:"table"`
+	Catalog string            `json:"catalog,omitempty"`
+	Schema  string            `json:"schema,omitempty"`
+	Rows    int               `json:"rows"`
+	Options map[string]string `json:"options,omitempty"`
+	Columns []Column          `json:"columns"`
+}
+
+// Column of an ingest: Type date (days after 2024-01-01), int32, int64 or float64, its values in [From, To]
+type Column struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	From int64  `json:"from"`
+	To   int64  `json:"to"`
+}
+
+// Record: the ingest's rows as one Arrow record
+func (in *Ingest) Record(r *rand.Rand) (arrow.RecordBatch, error) {
+	fields := make([]arrow.Field, len(in.Columns))
+	for i, c := range in.Columns {
+		var dt arrow.DataType
+		switch c.Type {
+		case "date":
+			dt = arrow.FixedWidthTypes.Date32
+		case "int32":
+			dt = arrow.PrimitiveTypes.Int32
+		case "int64":
+			dt = arrow.PrimitiveTypes.Int64
+		case "float64":
+			dt = arrow.PrimitiveTypes.Float64
+		default:
+			return nil, fmt.Errorf("ingest column %s: the type %q is none of date, int32, int64, float64", c.Name, c.Type)
+		}
+		fields[i] = arrow.Field{Name: c.Name, Type: dt}
+	}
+	b := array.NewRecordBuilder(memory.DefaultAllocator, arrow.NewSchema(fields, nil))
+	defer b.Release()
+	draw := func(c Column) int64 { return c.From + r.Int64N(c.To-c.From+1) }
+	epoch := int64(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+	for row := 0; row < in.Rows; row++ {
+		for i, c := range in.Columns {
+			switch c.Type {
+			case "date":
+				b.Field(i).(*array.Date32Builder).Append(arrow.Date32(epoch + draw(c)))
+			case "int32":
+				b.Field(i).(*array.Int32Builder).Append(int32(draw(c)))
+			case "int64":
+				b.Field(i).(*array.Int64Builder).Append(draw(c))
+			case "float64":
+				b.Field(i).(*array.Float64Builder).Append(float64(draw(c)) + r.Float64())
+			}
+		}
+	}
+	return b.NewRecordBatch(), nil
 }
 
 // Retry: whether a statement that failed with err is tried again, after tried retries
@@ -329,7 +396,36 @@ func (u *user) statement(ctx context.Context, class *Class, sql string, wait tim
 	defer cancel()
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
 	started := time.Now()
-	info, err := u.client.Execute(ctx, sql)
+	var info *flight.FlightInfo
+	switch class.Kind {
+	case "ingest":
+		record, err := class.Ingest.Record(u.rand)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		defer record.Release()
+		reader, err := array.NewRecordReader(record.Schema(), []arrow.RecordBatch{record})
+		if err != nil {
+			return 0, 0, false, err
+		}
+		defer reader.Release()
+		opts := &flightsql.ExecuteIngestOpts{Table: class.Ingest.Table, Options: class.Ingest.Options,
+			TableDefinitionOptions: &pb.CommandStatementIngest_TableDefinitionOptions{
+				IfNotExist: pb.CommandStatementIngest_TableDefinitionOptions_TABLE_NOT_EXIST_OPTION_FAIL,
+				IfExists:   pb.CommandStatementIngest_TableDefinitionOptions_TABLE_EXISTS_OPTION_APPEND}}
+		if class.Ingest.Catalog != "" {
+			opts.Catalog = &class.Ingest.Catalog
+		}
+		if class.Ingest.Schema != "" {
+			opts.Schema = &class.Ingest.Schema
+		}
+		affected, err := u.client.ExecuteIngest(ctx, reader, opts)
+		return affected, time.Since(started), false, err
+	case "get_tables":
+		info, err = u.client.GetTables(ctx, &flightsql.GetTablesOpts{IncludeSchema: true})
+	default:
+		info, err = u.client.Execute(ctx, sql)
+	}
 	if err != nil {
 		return 0, 0, false, err
 	}

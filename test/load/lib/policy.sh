@@ -28,6 +28,7 @@ once_source() {
 
 install_policy() {
 	step "the load's policy: the sources' secrets, the profile, the roles and groups, the catalogs"
+	etl_store
 	local s="$SOURCES_NS" mssql_items=""
 	cat >"$WORK/load-policy.in.sql" <<SQL
 -- the extensions whose secret types the secrets are of, from duckdb's repositories (spec 054)
@@ -40,27 +41,50 @@ CREATE OR REPLACE PERSISTENT SECRET load_taxi_meta IN owner (TYPE postgres, HOST
     DATABASE 'taxi_catalog', USER 'ducklake', PASSWORD '$(secret_value load-pg-ducklake)');
 CREATE OR REPLACE PERSISTENT SECRET load_taxi IN owner (TYPE ducklake, METADATA_PATH '', DATA_PATH 's3://ducklake/taxi/',
     METADATA_PARAMETERS MAP {'TYPE': 'postgres', 'SECRET': 'load_taxi_meta'});
+-- the nodes' S3 secrets, one per bucket of the sources - none for s3://landing/, which only the ETL user reads
 CREATE OR REPLACE PERSISTENT SECRET load_s3 IN owner (TYPE s3, KEY_ID '$(secret_value load-s3-key)',
-    SECRET '$(secret_value load-s3-secret)', ENDPOINT 's3.$s.svc:9000', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1');
+    SECRET '$(secret_value load-s3-secret)', ENDPOINT 's3.$s.svc:9000', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1',
+    SCOPE 's3://ducklake/');
+CREATE OR REPLACE PERSISTENT SECRET load_s3_warehouse IN owner (TYPE s3, KEY_ID '$(secret_value load-s3-key)',
+    SECRET '$(secret_value load-s3-secret)', ENDPOINT 's3.$s.svc:9000', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1',
+    SCOPE 's3://warehouse/');
+CREATE OR REPLACE PERSISTENT SECRET load_s3_files IN owner (TYPE s3, KEY_ID '$(secret_value load-s3-key)',
+    SECRET '$(secret_value load-s3-secret)', ENDPOINT 's3.$s.svc:9000', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1',
+    SCOPE 's3://files/');
+-- the ETL user's own: the landing bucket, granted to its role only (read in the user's context, spec 207)
+CREATE OR REPLACE PERSISTENT SECRET load_etl_landing IN owner (TYPE s3, KEY_ID '$(secret_value load-s3-key)',
+    SECRET '$(secret_value load-s3-secret)', ENDPOINT 's3.$s.svc:9000', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1',
+    SCOPE 's3://landing/');
+CALL owner.grant_secret('load_etl_landing', 'role:load_etl', ['use']);
+CREATE OR REPLACE PERSISTENT SECRET load_pg_etl IN owner (TYPE postgres, HOST 'pg.$s.svc', PORT '5432', DATABASE 'etl',
+    USER 'etl_writer', PASSWORD '$(secret_value load-pg-etl)');
 CREATE OR REPLACE PERSISTENT SECRET load_mssql IN owner (TYPE mssql, HOST 'mssql.$s.svc', PORT 1433,
     DATABASE 'AdventureWorks', USER 'sa', PASSWORD '$(mssql_password)', TRUST_SERVER_CERTIFICATE true);
 CALL owner.grant_secret('load_pg', '$NODES_PRINCIPAL', ['use']);
 CALL owner.grant_secret('load_taxi_meta', '$NODES_PRINCIPAL', ['use']);
 CALL owner.grant_secret('load_taxi', '$NODES_PRINCIPAL', ['use']);
 CALL owner.grant_secret('load_s3', '$NODES_PRINCIPAL', ['use']);
+CALL owner.grant_secret('load_s3_warehouse', '$NODES_PRINCIPAL', ['use']);
+CALL owner.grant_secret('load_s3_files', '$NODES_PRINCIPAL', ['use']);
 CALL owner.grant_secret('load_mssql', '$NODES_PRINCIPAL', ['use']);
+CALL owner.grant_secret('load_pg_etl', '$NODES_PRINCIPAL', ['use']);
 -- the seeder builds the catalogs over the sources: it attaches them itself, with the same secrets
 CALL owner.grant_secret('load_pg', 'role:demo_seeder', ['use']);
 CALL owner.grant_secret('load_taxi_meta', 'role:demo_seeder', ['use']);
 CALL owner.grant_secret('load_taxi', 'role:demo_seeder', ['use']);
 CALL owner.grant_secret('load_s3', 'role:demo_seeder', ['use']);
+CALL owner.grant_secret('load_s3_warehouse', 'role:demo_seeder', ['use']);
+CALL owner.grant_secret('load_s3_files', 'role:demo_seeder', ['use']);
 CALL owner.grant_secret('load_mssql', 'role:demo_seeder', ['use']);
+CALL owner.grant_secret('load_pg_etl', 'role:demo_seeder', ['use']);
 DETACH owner;
 ATTACH 'tresor:$TRESOR_HOST' AS owner (SECRET seeder);
 INSTALL avro; LOAD avro; INSTALL iceberg; LOAD iceberg;
 ATTACH '' AS northwind (TYPE postgres, SECRET load_pg);
 ATTACH 'load_taxi' AS taxi (TYPE ducklake);
-ATTACH '' AS weather (TYPE iceberg, ENDPOINT 'http://iceberg.$s.svc:8181', AUTHORIZATION_TYPE 'none');
+ATTACH '' AS etl_pg (TYPE postgres, SECRET load_pg_etl);
+ATTACH '' AS weather (TYPE iceberg, ENDPOINT 'http://iceberg.$s.svc:8181', AUTHORIZATION_TYPE 'none',
+    TABLE_RESOLUTION 'eager');
 SQL
 	if [ "${LOAD_MSSQL:-1}" = 1 ]; then
 		echo "ATTACH '' AS adventure (TYPE mssql, SECRET load_mssql);" >>"$WORK/load-policy.in.sql"
@@ -107,9 +131,20 @@ $(once_extension iceberg core)
 $(once_extension mssql community)
 $(once_source northwind '' postgres load_pg '{}')
 $(once_source taxi load_taxi ducklake '' '{}')
-$(once_source weather '' iceberg '' "{\"ENDPOINT\": \"http://iceberg.$s.svc:8181\", \"AUTHORIZATION_TYPE\": \"none\"}")
-SELECT acl_cluster_sources('set', 'etl', '["taxi", "northwind"]', 'true', '')
-    WHERE NOT EXISTS (SELECT 1 FROM acl_cluster_items('etl') WHERE kind = 'sources');
+-- Iceberg resolved eagerly: a quack client binds every table of its principal at ATTACH, and a lazily resolved
+-- Iceberg table's columns are UNKNOWN to it (an older item without it is re-pointed: a drain on the nodes)
+SELECT acl_cluster_attach('', 'weather', '', 'iceberg', '',
+    '{"ENDPOINT": "http://iceberg.$s.svc:8181", "AUTHORIZATION_TYPE": "none", "TABLE_RESOLUTION": "eager"}', '', '')
+    WHERE NOT EXISTS (SELECT 1 FROM acl_cluster_items() WHERE kind = 'source' AND name = 'weather'
+                      AND contains(upper(spec::VARCHAR), 'TABLE_RESOLUTION'));
+-- the ETL's own OLTP store (its intermediate tables), PostgreSQL: a source of the cluster, in etl's set
+$(once_source etl_pg '' postgres load_pg_etl '{}')
+-- etl attaches its sources lazily, each when a statement first reads it; a listing wakes none, so its dbt attaches
+-- them first (on-run-start: attach_lazy_sources('taxi'), duckdb-acl spec 210)
+SELECT acl_cluster_sources('set', 'etl', '["taxi", "northwind", "etl_pg"]', 'true', '')
+    WHERE NOT EXISTS (SELECT 1 FROM acl_cluster_items('etl') WHERE kind = 'sources'
+                      AND contains(spec::VARCHAR, 'etl_pg')
+                      AND json_extract_string(spec::VARCHAR, '$.lazy') = 'true');
 -- users' nodes take 60 sessions each: the group grows on its sessions (lib/groups.sh), a laptop's load reaches it
 SELECT acl_cluster_setting('set', 'users', 'acl_max_sessions', '60')
     WHERE NOT EXISTS (SELECT 1 FROM acl_cluster_items('users') WHERE kind = 'setting' AND name = 'acl_max_sessions');
@@ -139,6 +174,26 @@ ACL ADMIN GRANT TABLE taxi.trips TO ROLE load_reader RLS (VendorID = CASE acl_cl
 ACL ADMIN GRANT CATALOG taxi TO ROLE load_etl WITH (select) MAIN;
 ACL ADMIN GRANT TABLE taxi.daily TO ROLE load_etl WITH (select, insert, update, delete, merge, ingest);
 ACL ADMIN GRANT CATALOG taxi TO ROLE platform_admin WITH (select);
+-- the ETL's tables live in the platform too, each schema aliased live in the ETL's main catalog (through quack:
+-- remote.<schema>), where load_etl creates and drops its tables (dbt's models): its marts in the DuckLake, its
+-- intermediate tables either there or in its OLTP store (PostgreSQL)
+CREATE SCHEMA IF NOT EXISTS taxi.marts;
+ACL ADMIN CREATE VIRTUAL SCHEMA IF NOT EXISTS taxi.marts AS taxi.marts COMMENT 'the ETL marts (DuckLake)';
+ACL ADMIN CREATE VIRTUAL SCHEMA IF NOT EXISTS taxi.staging AS etl_pg.staging COMMENT 'the ETL intermediate tables (PostgreSQL)';
+ACL ADMIN GRANT SCHEMA taxi.marts TO ROLE load_etl WITH (select, insert, update, delete, merge, ingest, create, drop);
+ACL ADMIN GRANT SCHEMA taxi.staging TO ROLE load_etl WITH (select, insert, update, delete, merge, ingest, create, drop);
+ACL ADMIN GRANT SCHEMA taxi.marts TO ROLE load_reader WITH (select);
+-- the ETL reads the landing files in its user's own context: the readers granted AS USER (duckdb-acl spec 207)
+ACL ADMIN GRANT FUNCTION read_parquet TABLE TO ROLE load_etl AS USER;
+ACL ADMIN GRANT FUNCTION read_csv TABLE TO ROLE load_etl AS USER;
+-- ... and wakes the lazy sources behind its catalog before dbt looks at it (duckdb-acl spec 210)
+ACL ADMIN GRANT FUNCTION attach_lazy_sources TO ROLE load_etl;
+-- ... and as an object of the platform: a view reading them in its reader's own context (acl_user_call, spec 207), so a
+-- quack client's CREATE TABLE … AS over it is sent whole and computed on the node
+ACL ADMIN CREATE OR REPLACE VIRTUAL VIEW taxi.landing_payments
+    (payment_id BIGINT, physician_id BIGINT, paid_on DATE, amount DOUBLE, nature VARCHAR)
+    AS SELECT * FROM acl_user_call('SELECT payment_id, physician_id, CAST(paid_on AS DATE) AS paid_on, amount, nature
+       FROM read_parquet(''s3://landing/payments/*/*.parquet'', hive_partitioning = true)');
 -- weather: Iceberg; a reader sees its region's stations
 ACL ADMIN CREATE VIRTUAL CATALOG IF NOT EXISTS weather COMMENT 'observations (Iceberg)';
 ACL ADMIN CREATE OR REPLACE VIRTUAL TABLE weather.stations AS weather.weather.stations;
