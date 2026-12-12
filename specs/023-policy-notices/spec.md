@@ -80,7 +80,7 @@ one ConfigMap per platform, `hugr-policy-notices-<platform>`, holding `seq` and 
 - **The demo:**
   - its first profile sets `pg_staleness_query_enabled = true` (duckdb-acl's policy-catalog.md). Without it, a
     source table another node made is missing from a node's listings;
-  - a check: a role made on a node of group a is listed on a node of group b at its next statement;
+  - a check: a grant written on a node of group a is served on a node of group b that had the old one cached;
   - `hugr.policy.notices` counts both directions;
   - acl's `written` event is on the collector (as built: its counter).
 
@@ -127,7 +127,9 @@ one ConfigMap per platform, `hugr-policy-notices-<platform>`, holding `seq` and 
 - **A poll the API server cannot answer.** When a replica has not seen the ConfigMap yet and cannot read it, the poll
   answers `{0, -1}` at once. `-1` is "something may have changed", which is never wrong.
 - **The demo's check:**
-  - both nodes run with `acl_policy_notices` on, so a node that lists another node's role was told by the notice;
+  - it writes a row filter for analyst_b on a node of a after analyst_b read through the old grant on a node of b, so
+    the grant is in b's cache. Both nodes run with `acl_policy_notices` on, so only a notice makes b read the change.
+    A listing would not prove it: acl's listings read the store when they find it moved (spec 213);
   - the check allows 30 seconds and reports the time it measured. Each read is a new client's session through a port
     forward, so the demo cannot measure two seconds;
   - acl's `written` event is checked as its counter `acl.policy.writes`: whether the log record is kept depends on the
