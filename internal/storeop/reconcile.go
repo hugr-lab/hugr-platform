@@ -396,9 +396,25 @@ func (r *Reconciler) target(ctx context.Context, p *v1alpha1.HugrPlatform, env e
 		}
 	}
 	status.Missing = missing
-	pending, err := s.Store.PendingUpdates(duckdb)
+	asked, err := s.Store.PendingUpdates(duckdb)
 	if err != nil {
 		return "the store's pending updates cannot be read: " + err.Error()
+	}
+	// a staged update is on the shared volume: it enters a set only when the platform's own key signed it as its
+	// record says; another is dropped
+	trusted := documentKeysOf(ctx, r.Client, p.Namespace)
+	type staged struct {
+		update extstore.Pending
+		data   []byte
+	}
+	var pending []staged
+	for _, pu := range asked {
+		data, err := s.Store.Staged(pu)
+		if fp, verr := extstore.Verify(data, trusted); err != nil || verr != nil || fp != pu.Entry.SignedBy {
+			_ = s.Store.Done(pu)
+			continue
+		}
+		pending = append(pending, staged{update: pu, data: data})
 	}
 	entries, _ := s.Store.Entries(target)
 	resign := false
@@ -435,22 +451,17 @@ func (r *Reconciler) target(ctx context.Context, p *v1alpha1.HugrPlatform, env e
 		}
 	}
 	for _, pu := range pending {
-		data, err := s.Store.Staged(pu)
-		if err != nil {
-			continue
-		}
-		if err := s.Store.Put(next.ID, pu.Entry, data); err != nil {
+		if err := s.Store.Put(next.ID, pu.update.Entry, pu.data); err != nil {
 			return "the next set cannot be written: " + err.Error()
 		}
 	}
 	if resign {
-		trusted := documentKeysOf(ctx, r.Client, p.Namespace)
 		if err := extstore.ResignSet(ctx, s.Store, env.Signer, next.ID, next.ID, trusted, status.Signing); err != nil {
 			return "the next set cannot be re-signed: " + err.Error()
 		}
 	}
 	for _, pu := range pending {
-		_ = s.Store.Done(pu)
+		_ = s.Store.Done(pu.update)
 	}
 	r.recordSet(ctx, next, "created")
 	status.Target = next.ID

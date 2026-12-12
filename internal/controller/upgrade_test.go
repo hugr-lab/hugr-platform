@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,5 +123,22 @@ func TestPhaseEvent(t *testing.T) {
 	again.Reason = "another reason"
 	if _, ok := PhaseEvent(blocked, again); !ok {
 		t.Error("a blocked rollout whose reason changes is recorded")
+	}
+}
+
+// spec 021: the rollout waits for the store's first set, and stops on a set that lacks a boot or catalog entry
+func TestStoreCheck(t *testing.T) {
+	p := &v1alpha1.HugrPlatform{}
+	if _, err := StoreCheck(p)(); err == nil {
+		t.Error("no set yet: the rollout waits")
+	}
+	p.Status.Extensions = &v1alpha1.ExtensionsStatus{Target: "v2.0.1-1",
+		Missing: []string{"hugr_node for linux_arm64 (the source kista serves no hugr_node for duckdb v2.0.1 on linux_arm64)"}}
+	if missing, err := StoreCheck(p)(); err != nil || !strings.Contains(missing, "lacks hugr_node for linux_arm64") {
+		t.Errorf("a set that lacks an entry stops the rollout: %q %v", missing, err)
+	}
+	p.Status.Extensions.Missing = nil
+	if missing, err := StoreCheck(p)(); err != nil || missing != "" {
+		t.Errorf("a filled set: %q %v", missing, err)
 	}
 }

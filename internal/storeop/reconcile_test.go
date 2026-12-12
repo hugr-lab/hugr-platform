@@ -461,3 +461,22 @@ func hasAttr(e audit.Event, key, value string) bool {
 	}
 	return false
 }
+
+// a staged update planted on the volume without the platform's signature never enters a set
+func TestAForgedStagedUpdateIsDropped(t *testing.T) {
+	r := newRig(t)
+	first := r.reconcile().Status.Extensions.Target
+	forged := ext(t, sourceKey, "6.6.6") // signed by a key the nodes do not trust
+	if err := r.svc.Store.Stage(extstore.Pending{DuckDB: "v2.0.1", By: "someone", Entry: extstore.Entry{Name: "spatial",
+		Platform: "linux_amd64", Source: "kista", FooterVersion: "6.6.6",
+		SignedBy: extstore.Fingerprint(der(signingKey1))}}, forged); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(time.Second)
+	if got := r.reconcile().Status.Extensions.Target; got != first {
+		t.Errorf("a forged update made the set %s", got)
+	}
+	if pending, _ := r.svc.Store.PendingUpdates("v2.0.1"); len(pending) != 0 {
+		t.Error("the forged update stays pending")
+	}
+}
