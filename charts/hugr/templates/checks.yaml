@@ -1,9 +1,15 @@
 {{/* What the install must say (spec 005 step 3): each part given by its address, or run by the umbrella by its flag -
-never both, never neither; and what an own part's values must agree on with global (a subchart's values cannot be
+never both, never neither (kista: never both, and neither is no kista - spec 024); and what an own part's values must agree on with global (a subchart's values cannot be
 computed from the parent's, so they are written twice there - checked here). */}}
 {{- $g := .Values.global }}
+{{- if ne (.Values.install.kista | default false) ($g.repository.own | default false) }}
+{{- fail "global.repository.own must be install.kista (the platform's values read it there)" }}
+{{- end }}
+{{- if and .Values.install.kista $g.repository.prefix }}
+{{- fail "install.kista runs the umbrella's own and global.repository.prefix names another: give one of them" }}
+{{- end }}
+{{- /* kista is optional (spec 024): neither is a platform without a kista, hugr_node coming from hugr-node's repository */}}
 {{- range $part := list (list "tresor" .Values.install.tresor $g.tresor.host "global.tresor.host")
-    (list "kista" .Values.install.kista $g.repository.prefix "global.repository.prefix")
     (list "catalogDatabase" .Values.install.catalogDatabase $g.database.host "global.database.host") }}
 {{- $name := index $part 0 }}{{- $own := index $part 1 }}{{- $address := index $part 2 }}{{- $key := index $part 3 }}
 {{- if and $own $address }}

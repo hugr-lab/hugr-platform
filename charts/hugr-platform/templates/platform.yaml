@@ -6,6 +6,14 @@ the values leave it unset: the CA bundle (the ConfigMap the operator writes) and
 {{- $_ := required "platform.spec.tresor.host is required" $spec.tresor.host }}
 {{- $_ := required "platform.spec.node.extension.source names hugr_node's source (spec 021)" ($spec.node.extension).source }}
 {{- $ext := default (dict) $spec.extensions }}
+{{- /* spec 024: a source whose url renders empty is not listed (an umbrella's kista when it has none), and a repository
+whose prefix renders empty is none - a source known by name (core, community) has no url at all */}}
+{{- $sources := list }}
+{{- range $s := default (list) $ext.sources }}
+{{- if not (and (hasKey $s "url") (empty $s.url)) }}{{- $sources = append $sources $s }}{{- end }}
+{{- end }}
+{{- if hasKey $ext "sources" }}{{- $_ := set $ext "sources" $sources }}{{- end }}
+{{- if and (hasKey $spec "repository") (empty ($spec.repository).prefix) }}{{- $_ := unset $spec "repository" }}{{- end }}
 {{- $storage := default (dict) $ext.storage }}
 {{- if not $storage.claim }}
 {{- $_ := set $storage "claim" (include "hugr.extensionsClaim" .) }}

@@ -58,7 +58,16 @@ refuses "a client as the nodes' principal" "is the nodes' role:... or group:..."
 renders "the doors' audience defaults to the nodes' (Keycloak)" '^      audience: "hugr"$' \
 	--set 'hugr-platform.hugrInit.door.audience=' --set 'hugr-platform.platform.spec.console.audiences.nodes=hugr'
 refuses "a tresor neither given nor its own" "global.tresor.host is required" --set global.tresor.host=
-refuses "a channel neither given nor its own" "global.repository.prefix is required" --set global.repository.prefix=
+# spec 024: hugr_node from hugr-node's repository on GitHub Pages, the image's release; kista optional
+renders "hugr_node's source is hugr-node's repository" '^    - name: hugr$'
+renders "the source hugr is hugr-node's GitHub Pages" '^      url: https://hugr-lab[.]github[.]io/hugr-node/repository$'
+renders "hugr_node comes from the source hugr, the image's release" '^      version: v0[.]6[.]0$'
+render --set global.repository.prefix= >"$OUT" || fail "no kista: the render failed"
+! grep -Eq '^    - name: kista$|^  repository:$' "$OUT" || fail "no kista: the platform still lists one"
+grep -Eq '^      url: https://hugr-lab[.]github[.]io/hugr-node/repository$' "$OUT" || fail "no kista: no source hugr"
+echo "ok: no kista given nor its own - the platform lists none, hugr_node from hugr-node's repository"
+refuses "its own kista not written again as global.repository.own" "global.repository.own must be install.kista" \
+	-f "$OWN" --set global.repository.own=false
 refuses "a database neither given nor its own" "global.database.host is required" --set global.database.host=
 refuses "a tresor given and its own" "install.tresor runs the umbrella's own" --set install.tresor=true
 refuses "a tresor host with a scheme" "host[:port], no scheme" --set global.tresor.host=https://tresor.example.net
