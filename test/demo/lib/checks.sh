@@ -124,12 +124,16 @@ check_entry() {
 	done
 	# spec 005: the platform installed itself - hugr-init made the catalog and its secret, a first node wrote the first
 	# policy into it (nodes that start together may both write it; one that comes after writes nothing)
-	local writers=0
+	# the writer may be a node a rollout has replaced since: every node log of the run is read (follow_logs keeps them)
+	local writers=0 log
 	for g in "${GROUPS_[@]}"; do
 		for pod in $(pods "$g"); do
-			grep -q 'step 5 first policy: written' "$WORK/logs/$pod.log" && writers=$((writers + 1))
 			grep -q 'step 5 first policy: \(written\|the catalog holds its policy\)' "$WORK/logs/$pod.log" ||
 				fail "node $pod's log shows no first-policy decision"
+		done
+		for log in "$WORK"/logs/hugr-node-"$g"-*.log; do
+			[ -f "$log" ] || continue
+			grep -q 'step 5 first policy: written' "$log" && writers=$((writers + 1))
 		done
 	done
 	[ "$writers" -ge 1 ] || fail "no node wrote the first policy"
