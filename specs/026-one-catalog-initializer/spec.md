@@ -1,6 +1,6 @@
 # Spec 026: one node initializes or migrates the policy catalog; the others wait for it
 
-- **Status**: draft
+- **Status**: accepted (2026-12-13) - work starts after spec 025 and the load run
 - **Date**: 2026-12-13
 
 ## Summary
