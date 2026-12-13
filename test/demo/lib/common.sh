@@ -119,38 +119,18 @@ echo "the last client logins (time, type, client, user):"
 k get events -r hugr -q max=60 --fields time,type,clientId,userId --format csv --noquotes
 rm -f /tmp/kcadm.config' || true
 		fi
-		# each node group's token as Keycloak issues it now, by the same flow a node uses (its ServiceAccount's token as
-		# the client's assertion): its claims only - sub, azp, groups, the realm's roles - never a token; what tresor reads
-		# its principals from (a group whose nodes see no catalog secret shows here whether its token lacks the group)
+		# each node group's token as Keycloak issues it now, and how its claims went since Keycloak came up
+		# (watch_node_claims): what tresor reads a node's principals from - a group whose nodes see no catalog secret
+		# shows here whether its token lacked the group, and since when
 		if [ "${IDP_NAME:-}" = Keycloak ]; then
-			echo "== the node clients' tokens (their claims)"
-			local kc sa assertion
+			echo "== the node clients' tokens (their claims, never a token)"
+			local kc sa
 			kc="$(forward idp svc/keycloak 8443 2>/dev/null)"
 			for sa in $(k -n hugr get sa -l platform.hugr.io/group -o jsonpath='{.items[*].metadata.name}'); do
-				assertion="$(k -n hugr create token "$sa" --audience "$IDP_ISSUER" --duration 10m 2>/dev/null)" || {
-					echo "$sa: no token for the ServiceAccount"
-					continue
-				}
-				printf %s "$assertion" | curl -s --cacert "$WORK/ca.crt" --resolve "keycloak.idp.svc:$kc:127.0.0.1" \
-					"https://keycloak.idp.svc:$kc/realms/hugr/protocol/openid-connect/token" \
-					--data-urlencode grant_type=client_credentials --data-urlencode "client_id=system:serviceaccount:hugr:$sa" \
-					--data-urlencode client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
-					--data-urlencode client_assertion@- | python3 -c '
-import base64, json, sys
-sa = sys.argv[1]
-try:
-    answer = json.load(sys.stdin)
-except Exception:
-    print(sa + ": no answer from Keycloak"); sys.exit()
-token = answer.get("access_token")
-if not token:
-    print(sa + ": refused - " + str(answer.get("error")) + " " + str(answer.get("error_description", ""))[:120]); sys.exit()
-part = token.split(".")[1]
-claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-print(sa + ": sub=" + str(claims.get("sub")) + " azp=" + str(claims.get("azp")) + " groups=" + str(claims.get("groups")) +
-      " roles=" + str((claims.get("realm_access") or {}).get("roles")) + " aud=" + str(claims.get("aud")))' "$sa"
+				node_claims "$kc" "$sa"
 			done
-			unset assertion
+			echo "== the node clients' claims since Keycloak came up (a line when they change)"
+			cat "$WORK/logs/node-claims.log" 2>/dev/null | tail -80
 		fi
 		echo "== openbao"
 		k -n openbao logs -l app=openbao --tail 40 --prefix
@@ -297,4 +277,56 @@ forward() {
 	done
 	[ -n "$port" ] || fail "no port-forward to $1/$2"
 	echo "$port"
+}
+
+# node_claims <keycloak port> <ServiceAccount>: the group's token as Keycloak issues it by the flow a node uses (the
+# ServiceAccount's token as the client's assertion, on stdin) - one line of its claims: sub, azp, groups, the realm's
+# roles, aud; never a token
+node_claims() {
+	local kc="$1" sa="$2" assertion
+	assertion="$(k -n hugr create token "$sa" --audience "$IDP_ISSUER" --duration 10m 2>/dev/null)" || {
+		echo "$sa: no token for the ServiceAccount"
+		return 0
+	}
+	printf %s "$assertion" | curl -s --max-time 10 --cacert "$WORK/ca.crt" --resolve "keycloak.idp.svc:$kc:127.0.0.1" \
+		"https://keycloak.idp.svc:$kc/realms/hugr/protocol/openid-connect/token" \
+		--data-urlencode grant_type=client_credentials --data-urlencode "client_id=system:serviceaccount:hugr:$sa" \
+		--data-urlencode client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer \
+		--data-urlencode client_assertion@- | python3 -c '
+import base64, json, sys
+sa = sys.argv[1]
+try:
+    answer = json.load(sys.stdin)
+except Exception:
+    print(sa + ": no answer from Keycloak"); sys.exit()
+token = answer.get("access_token")
+if not token:
+    print(sa + ": refused - " + str(answer.get("error")) + " " + str(answer.get("error_description", ""))[:120]); sys.exit()
+part = token.split(".")[1]
+claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+print(sa + ": sub=" + str(claims.get("sub")) + " azp=" + str(claims.get("azp")) + " groups=" + str(claims.get("groups")) +
+      " roles=" + str((claims.get("realm_access") or {}).get("roles")) + " aud=" + str(claims.get("aud")))' "$sa"
+}
+
+# watch_node_claims: in the background for the run, each node group's token claims every 5 s from Keycloak's start, a
+# line in $WORK/logs/node-claims.log when a group's claims change (a group whose nodes once saw no catalog secret: did
+# Keycloak issue its tokens without the group, and for how long). Keycloak's only
+watch_node_claims() {
+	[ "${IDP_NAME:-}" = Keycloak ] || return 0
+	mkdir -p "$WORK/logs"
+	rm -f "$WORK"/logs/node-claims*
+	local kc
+	kc="$(forward idp svc/keycloak 8443)" || return 0
+	(
+		while true; do
+			for sa in $(k -n hugr get sa -l platform.hugr.io/group -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
+				line="$(node_claims "$kc" "$sa")"
+				[ "$(cat "$WORK/logs/node-claims.last.$sa" 2>/dev/null)" = "$line" ] && continue
+				printf '%s\n' "$line" >"$WORK/logs/node-claims.last.$sa"
+				echo "$(date -u +%H:%M:%S) $line" >>"$WORK/logs/node-claims.log"
+			done
+			sleep 5
+		done
+	) </dev/null >/dev/null 2>&1 &
+	echo "$!" >>"$WORK/forwards.pid"
 }

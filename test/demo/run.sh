@@ -30,6 +30,7 @@
 #   OTEL_COLLECTOR_VERSION  the OpenTelemetry Collector (contrib) platform A's audit goes to (spec 018)
 #   HUGR_DEMO_NODE_CPU  a node's CPU request (1; CI's 4-core runner: 250m - the node rounds it up to 1 thread)
 #   HUGR_DEMO_NODE_THREADS  the size's DuckDB threads apart from its CPU (spec 027; empty: the CPU decides)
+#   HUGR_DEMO_TRESOR_TAG  another tresor-server image tag than the chart's (e.g. sha-<commit> of its main)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/test/demo"
@@ -88,6 +89,7 @@ up() {
 	install_db
 	stage db || return 0
 	install_idp
+	watch_node_claims
 	stage idp || return 0
 	install_vault
 	stage vault || return 0
