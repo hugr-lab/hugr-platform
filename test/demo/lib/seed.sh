@@ -136,9 +136,6 @@ ACL ADMIN GRANT ADMIN passthrough TO ROLE node_breakglass;
 ACL ADMIN MAP CLAIM 'platform_admin' FROM CLIENT demo TO ROLE platform_admin;
 ACL ADMIN MAP CLAIM 'node_breakglass' FROM CLIENT demo TO ROLE node_breakglass;
 ACL ADMIN CLUSTER ATTACH '' AS sales (TYPE postgres, SECRET sales);
--- postgres_scanner's staleness check (duckdb-acl's policy-catalog.md): a node reloads a source table another node
--- made or altered, instead of keeping its cached listing - registered false in the pin
-ACL ADMIN CLUSTER SET pg_staleness_query_enabled = true;
 $telemetry
 ACL ADMIN CREATE VIRTUAL CATALOG IF NOT EXISTS demo;
 ACL ADMIN ADD TABLE sales.public.orders AS demo.orders;
