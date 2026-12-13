@@ -56,6 +56,8 @@ trap 'stop_forwards' EXIT
 . "$HERE/lib/checks.sh"
 . "$HERE/lib/telemetry.sh"
 . "$HERE/lib/extstore.sh"
+. "$HERE/lib/notices.sh"
+. "$HERE/lib/noderepo.sh"
 . "$HERE/lib/stand.sh"
 . "$HERE/lib/federation.sh"
 . "$HERE/lib/provider-$PROVIDER.sh"
@@ -88,8 +90,8 @@ up() {
 	install_vault
 	stage vault || return 0
 	install_collector
+	node_repository
 	install_chart
-	publish_extensions
 	stage chart || return 0
 	install_platform
 	stage platform || return 0

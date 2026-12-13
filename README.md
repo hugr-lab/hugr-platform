@@ -11,6 +11,9 @@ node starts from and reports to, and decides nothing for the nodes.
 - **The heartbeat.** Each node reports its state, and a lost node is an expired Lease. A group's status says who has
   applied the profile, who needs a restart, what fails on its nodes (a boot script awaiting its retry, a source a
   script holds detached: `ProfileHeld`) and who is gone.
+- **The policy notices.** A node that writes the policy reports the version it made, and the orchestrator tells the
+  platform's other nodes, which read what changed from the policy catalog at once instead of polling it every second
+  (spec 023, duckdb-acl spec 213). A notice is a version only, never what changed.
 - **A client of the nodes.** With an identity of its own, through SQL like any principal, reading only (provided for;
   it comes with the console).
 - **Its own audit.** What it does and refuses (the console's sign-ins and writes, changes made with `kubectl`, its
@@ -26,7 +29,8 @@ What the orchestrator does not hold:
 - extensions: they come from repositories speaking duckdb's protocol (duckdb's own, kista, a mirror), which the
   orchestrator fetches from, verifies and re-signs into the platform's extension store (spec 021).
 
-When the orchestrator is down, running nodes keep running; new and restarted nodes wait for it.
+When the orchestrator is down, running nodes keep running and read the policy catalog every second until it is back;
+new and restarted nodes wait for it.
 
 The node is [hugr-node](https://github.com/hugr-lab/hugr-node), and the image is `ghcr.io/hugr-lab/hugr-node`. The
 platform's design and status are in the phase 1 document, and the work here goes spec by spec (`specs/`).

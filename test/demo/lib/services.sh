@@ -53,10 +53,17 @@ clusterIssuer: {enabled: $private}
 vaultToken: {enabled: true, audience: vault}
 $([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
 exchangeToken: {enabled: true, audience: "$IDP_FEDERATION_AUDIENCE"}
-# the exchange posts to the IdP's token endpoint by the system's roots, never the issuer's ca_file: the run's CA beside them
-env: [{name: SSL_CERT_DIR, value: /var/run/tresor/cas}]
 EXCHANGE
 )
+env:
+  # the exchange posts to the IdP's token endpoint, and the audit goes to the collector, by the system's roots: the
+  # run's CA beside them
+  - {name: SSL_CERT_DIR, value: /var/run/tresor/cas}
+  # tresor's own audit and spans to the run's collector (OpenTelemetry's standard variables): what it listed, gave
+  # and refused, for the checks' diagnosis
+  - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "$OTEL_ENDPOINT"}
+  - {name: OTEL_EXPORTER_OTLP_PROTOCOL, value: http/protobuf}
+  - {name: OTEL_SERVICE_NAME, value: tresor}
 resources: {requests: {cpu: 10m, memory: 32Mi}}
 extraVolumes:
   - {name: db, secret: {secretName: tresor-db}}
@@ -184,40 +191,46 @@ config:
 YAML
 }
 
-# install_services: tresor-server and kista by their own charts, in their namespaces, ready before the umbrella
+# install_services: tresor-server and kista by their own charts, in their namespaces, ready before the umbrella; kista
+# only when the run has one (spec 024: HUGR_DEMO_KISTA=0 runs without)
 install_services() {
-	step "tresor-server and kista by their own charts (an organisation's), on the demo's PostgreSQL and OpenBao"
-	local ns tresor_version kista_version
+	step "tresor-server${KISTA_PREFIX:+ and kista} by their own charts (an organisation's), on the demo's PostgreSQL and OpenBao"
+	local ns tresor_version kista_version namespaces=("$TRESOR_NS")
 	tresor_version="$(chart_pin tresor-server)"
 	kista_version="$(chart_pin kista)"
-	for ns in "$TRESOR_NS" "$KISTA_NS"; do
+	[ -z "$KISTA_PREFIX" ] || namespaces+=("$KISTA_NS")
+	for ns in "${namespaces[@]}"; do
 		namespace "$ns"
 		service_cas "$ns"
 	done
 	ca_cert tresor "tresor.$TRESOR_NS.svc" "tresor.$TRESOR_NS.svc.cluster.local"
-	ca_cert kista "hugr-kista.$KISTA_NS.svc" "hugr-kista.$KISTA_NS.svc.cluster.local"
 	tls_secret "$TRESOR_NS" tresor-tls tresor >/dev/null
-	tls_secret "$KISTA_NS" kista-tls kista >/dev/null
 	service_database "$TRESOR_NS" tresor
-	service_database "$KISTA_NS" kista
+	if [ -n "$KISTA_PREFIX" ]; then
+		ca_cert kista "hugr-kista.$KISTA_NS.svc" "hugr-kista.$KISTA_NS.svc.cluster.local"
+		tls_secret "$KISTA_NS" kista-tls kista >/dev/null
+		service_database "$KISTA_NS" kista
+	fi
 	CLUSTER_ISSUER="$(k get --raw /.well-known/openid-configuration |
 		python3 -c 'import json, sys; print(json.load(sys.stdin)["issuer"])')" || fail "the cluster's ServiceAccount issuer"
 	# the seed Job's trust (spec 021): the run's CA, public, in tresor's namespace
 	k -n "$TRESOR_NS" create configmap hugr-run-ca --from-file=ca.crt="$WORK/ca.crt" --dry-run=client -o yaml |
 		k apply -f - >/dev/null || fail "the run's CA for tresor's seed"
 	tresor_values >"$WORK/tresor-values.yaml"
-	kista_values >"$WORK/kista-values.yaml"
 	helm_ upgrade --install tresor oci://ghcr.io/hugr-lab/charts/tresor-server --version "$tresor_version" \
 		-n "$TRESOR_NS" -f "$WORK/tresor-values.yaml" --wait --timeout 600s >"$WORK/tresor-helm.log" 2>&1 || {
 		cat "$WORK/tresor-helm.log" >&2
 		k -n "$TRESOR_NS" logs -l app.kubernetes.io/instance=tresor --tail 40 --prefix 2>&1 | redact >&2 || true
 		fail "tresor-server did not install"
 	}
-	helm_ upgrade --install hugr-kista oci://ghcr.io/hugr-lab/charts/kista --version "$kista_version" \
-		-n "$KISTA_NS" -f "$WORK/kista-values.yaml" --wait --timeout 600s >"$WORK/kista-helm.log" 2>&1 || {
-		cat "$WORK/kista-helm.log" >&2
-		k -n "$KISTA_NS" logs -l app.kubernetes.io/instance=hugr-kista --tail 40 --prefix 2>&1 | redact >&2 || true
-		fail "kista did not install"
-	}
-	ok "tresor-server $tresor_version at https://$TRESOR_HOST and kista $kista_version at $KISTA_PREFIX, each by its own chart, their keys in the demo's OpenBao"
+	if [ -n "$KISTA_PREFIX" ]; then
+		kista_values >"$WORK/kista-values.yaml"
+		helm_ upgrade --install hugr-kista oci://ghcr.io/hugr-lab/charts/kista --version "$kista_version" \
+			-n "$KISTA_NS" -f "$WORK/kista-values.yaml" --wait --timeout 600s >"$WORK/kista-helm.log" 2>&1 || {
+			cat "$WORK/kista-helm.log" >&2
+			k -n "$KISTA_NS" logs -l app.kubernetes.io/instance=hugr-kista --tail 40 --prefix 2>&1 | redact >&2 || true
+			fail "kista did not install"
+		}
+	fi
+	ok "tresor-server $tresor_version at https://$TRESOR_HOST${KISTA_PREFIX:+ and kista $kista_version at $KISTA_PREFIX}, each by its own chart, their keys in the demo's OpenBao"
 }

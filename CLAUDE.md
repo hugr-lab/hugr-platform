@@ -47,6 +47,7 @@ internal/build/      a group's objects and its bootstrap document (pure; golden 
 internal/controller/ the group reconciler: the plan again, the objects by server-side apply, status from Leases
 internal/webhook/    the validating webhook of HugrNodeGroup
 internal/nodeapi/    GET /v1/bootstrap, POST /v1/heartbeat: TokenReview of the pod's bound token, the pod's Lease
+internal/notices/    the nodes' policy-write notices (spec 023): a ConfigMap per platform, every replica's long polls
 internal/audit/      the orchestrator's audit (spec 022): OTLP records and counters, never waiting, every drop counted
 internal/tresor/     the operator's client of tresor: its projected token, an http secret's headers in memory only
 cmd/operator/        the binary: manager, leader election, webhook, the node API on every replica

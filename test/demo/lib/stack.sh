@@ -10,7 +10,10 @@ POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:18}"
 TRESOR_NS=hugr-tresor
 KISTA_NS=hugr-kista
 TRESOR_HOST="tresor.$TRESOR_NS.svc:443"
+# kista is optional (spec 024): HUGR_DEMO_KISTA=0 runs without one - no source kista, no console repository
+DEMO_KISTA="${HUGR_DEMO_KISTA:-1}"
 KISTA_PREFIX="https://hugr-kista.$KISTA_NS.svc/hugr/platform"
+[ "$DEMO_KISTA" != 0 ] || KISTA_PREFIX=""
 GROUPS_=(a b)
 # spec 006: a group the console makes in check 13 - its identity given beforehand, as an installation gives one (the IdP's
 # client holding the nodes' role, which tresor's one actor rule names), the group itself not the chart's
@@ -221,26 +224,3 @@ HCL
 	ok "OpenBao in openbao at $VAULT_ADDRESS: the keys hugr-channel (kista's channel) and hugr-tresor (tresor's KEK)"
 }
 
-# --- kista: the node's extensions in the channel its bootstrap made -------------------------------------------------
-# A node built on a commit of DuckDB's runs a dev version, which no upstream mirrors: its release's extensions are
-# published by hand, as the platform's maintainers do. Until they are, a node's catalog step fails and the node
-# restarts (its bootstrap stops at the first failing step). A release from hugr-node spec 054 on carries no third-party
-# extension: its nodes and the seed take the scanners from duckdb's own repositories, and nothing is published here.
-publish_extensions() {
-	step "kista: the node's extensions into hugr/platform (kista's bootstrap made the channel, its version and key)"
-	# kista's own failure stands (pipefail) and is shown
-	ka() { k -n "$KISTA_NS" exec -i deploy/hugr-kista -c kista -- /kista admin -config /etc/kista/kista.yaml "$@" 2>&1; }
-	channel_has_version() { ka channel versions hugr/platform | grep -qx -- "$DUCKDB_VERSION"; }
-	eventually 120 "kista's bootstrap made hugr/platform for $DUCKDB_VERSION" channel_has_version
-	local file name out published=""
-	for file in "$DIST"/*.duckdb_extension; do
-		name="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["name"])' \
-			"$(python3 "$NODE_SRC/scripts/ext_footer.py" "$file")")"
-		# hugr_node too (spec 021): the platform's store takes it from this channel, which signed it at intake
-		# every asset, whatever kista has: a release it already holds is answered as such, a new one added
-		out="$(ka release add hugr/platform - -name "$name" <"$file")" ||
-			grep -q 'already exists' <<<"$out" || fail "kista: the release $name: $(redact <<<"$out")"
-		published="$published $name"
-	done
-	ok "kista at $KISTA_PREFIX: the release's extensions (${published:- none} ) for $DUCKDB_VERSION, signed by hugr-channel"
-}

@@ -27,6 +27,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/extstore"
+	"github.com/hugr-lab/hugr-platform/internal/notices"
 	"github.com/hugr-lab/hugr-platform/internal/storeop"
 	"github.com/hugr-lab/hugr-platform/internal/tresor"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
@@ -584,5 +585,67 @@ func TestExtensionRoutes(t *testing.T) {
 	}
 	if rec := w.call(http.MethodGet, "/v1/extensions/store", "", ""); rec.Code != http.StatusForbidden {
 		t.Errorf("the store without a token: %d", rec.Code)
+	}
+}
+
+// spec 023: a node reports its policy write and long-polls the platform's notices, by its pod's token
+func TestPolicyNoticeRoutes(t *testing.T) {
+	w := newWorld(t)
+	// without a relay, both routes answer 503
+	if rec := w.call(http.MethodPost, "/v1/policy-written", etlToken, `{"version":1}`); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("no relay, report: %d", rec.Code)
+	}
+	w.server.Notices = &notices.Relay{Reader: w.client, Writer: w.client, Namespace: "hugr", Log: logr.Discard(),
+		Window: 20 * time.Millisecond}
+	w.server.NoticeWait = 150 * time.Millisecond
+	for _, c := range []struct{ method, path, token, body string }{
+		{http.MethodPost, "/v1/policy-written", "", `{"version":1}`},
+		{http.MethodPost, "/v1/policy-written", jwt("unknown"), `{"version":1}`},
+		{http.MethodGet, "/v1/policy-notices", "", ""},
+		{http.MethodGet, "/v1/policy-notices?after=0", jwt("unknown"), ""},
+	} {
+		if rec := w.call(c.method, c.path, c.token, c.body); rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s without a node's token: %d, want 403", c.method, c.path, rec.Code)
+		}
+	}
+	for _, body := range []string{"", "{}", `{"version":"7"}`, `{"version":1.5}`, "not json"} {
+		if rec := w.call(http.MethodPost, "/v1/policy-written", etlToken, body); rec.Code != http.StatusBadRequest {
+			t.Errorf("report %q: %d, want 400", body, rec.Code)
+		}
+	}
+	if rec := w.call(http.MethodGet, "/v1/policy-written", etlToken, ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET report: %d", rec.Code)
+	}
+	if rec := w.call(http.MethodGet, "/v1/policy-notices?after=x", etlToken, ""); rec.Code != http.StatusBadRequest {
+		t.Errorf("after=x: %d", rec.Code)
+	}
+	// the first poll, without after: the current notice at once - none yet, "something may have changed"
+	rec := w.call(http.MethodGet, "/v1/policy-notices", etlToken, "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"seq":0,"version":-1}` {
+		t.Errorf("first poll: %d %s", rec.Code, rec.Body.String())
+	}
+	// nothing new: 204 when the wait is up
+	if rec := w.call(http.MethodGet, "/v1/policy-notices?after=0", etlToken, ""); rec.Code != http.StatusNoContent {
+		t.Errorf("poll with no notice: %d, want 204", rec.Code)
+	}
+	if rec := w.call(http.MethodPost, "/v1/policy-written", etlToken, `{"version":42}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("report: %d %s", rec.Code, rec.Body.String())
+	}
+	var answer notices.Notice
+	eventually := time.Now().Add(2 * time.Second)
+	for time.Now().Before(eventually) {
+		rec = w.call(http.MethodGet, "/v1/policy-notices?after=0", etlToken, "")
+		if rec.Code == http.StatusOK {
+			break
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || answer != (notices.Notice{Seq: 1, Version: 42}) {
+		t.Errorf("poll after the report: %d %s", rec.Code, rec.Body.String())
+	}
+	// no record per notice (spec 023): acl's own event records the write
+	for _, e := range w.recorded {
+		if strings.HasPrefix(e.Kind, "policy") {
+			t.Errorf("a notice recorded: %+v", e)
+		}
 	}
 }

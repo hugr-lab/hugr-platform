@@ -124,12 +124,16 @@ check_entry() {
 	done
 	# spec 005: the platform installed itself - hugr-init made the catalog and its secret, a first node wrote the first
 	# policy into it (nodes that start together may both write it; one that comes after writes nothing)
-	local writers=0
+	# the writer may be a node a rollout has replaced since: every node log of the run is read (follow_logs keeps them)
+	local writers=0 log
 	for g in "${GROUPS_[@]}"; do
 		for pod in $(pods "$g"); do
-			grep -q 'step 5 first policy: written' "$WORK/logs/$pod.log" && writers=$((writers + 1))
 			grep -q 'step 5 first policy: \(written\|the catalog holds its policy\)' "$WORK/logs/$pod.log" ||
 				fail "node $pod's log shows no first-policy decision"
+		done
+		for log in "$WORK"/logs/hugr-node-"$g"-*.log; do
+			[ -f "$log" ] || continue
+			grep -q 'step 5 first policy: written' "$log" && writers=$((writers + 1))
 		done
 	done
 	[ "$writers" -ge 1 ] || fail "no node wrote the first policy"
@@ -446,10 +450,12 @@ check_console() {
 	# demo's kista signs nobody in, so the platform names no kista audience and the shell offers no Extensions page: its
 	# mount only serves the module here
 	console_get /tresor/ui/mfe/tresor.js | grep -q contract || fail "tresor's module through the console"
-	console_get /kista/ui/mfe/kista.js | grep -q contract || fail "kista's module through the console"
+	[ -z "$KISTA_PREFIX" ] || console_get /kista/ui/mfe/kista.js | grep -q contract || fail "kista's module through the console"
 	out="$(console_api seeder GET /tresor/v1/whoami "" "$TRESOR_SCOPE")" || fail "tresor's whoami through the console's mount"
 	json_true "$out" "'role:demo_seeder' in r['roles']" || fail "tresor's whoami of the seeder names no demo_seeder"
-	ok "tresor's console mounted (its module, its API answered the seeder through the mount); kista's module served through its mount"
+	local kista_note="; the module of kista served through its mount"
+	[ -n "$KISTA_PREFIX" ] || kista_note=""
+	ok "tresor's console mounted (its module, its API answered the seeder through the mount)$kista_note"
 
 	# what a node starts with (spec 010): the console's document for group a is the one its nodes were served - the
 	# operator serves it (they run), naming the platform's tresor, the group's own identity and the first policy
@@ -1319,6 +1325,7 @@ run_checks() {
 	check_telemetry
 	check_extension_store
 	check_orchestrator_audit
+	check_policy_notices
 	check_no_secrets
 	echo
 	echo "PASS: the platform in one cluster ($PROVIDER)"

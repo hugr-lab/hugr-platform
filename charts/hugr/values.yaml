@@ -31,10 +31,13 @@ global:
     host: "" # or install.tresor
     caCert: "" # its CA when private, PEM: the platform's bundle takes it
 
-  # An external kista: the https prefix of the platform's channel (<kista>/<tenant>/<channel>), serving the node's
-  # DuckDB (duckdbVersion)
+  # An external kista (optional, spec 024): the https prefix of the platform's channel (<kista>/<tenant>/<channel>),
+  # one more extension source and the console's repository; none, and the platform has no kista
   repository:
-    prefix: "" # or install.kista
+    prefix: "" # or install.kista, or neither
+    # install.kista written again here, where the platform's values read it (a subchart's values cannot read the
+    # parent's install): checked equal
+    own: false
     caCert: ""
 
   # The policy catalog's PostgreSQL server (18 or later): hugr-init makes the catalog's database and login there, with
@@ -95,10 +98,10 @@ hugr-platform:
       node:
         # the node the release pins, its DuckDB global.duckdbVersion (hugr-node v0.4.0: DuckDB v2.0.0); its catalog
         # schema (catalogSchema, catalogMinReader) is hugr-platform's value of the same release
-        image: ghcr.io/hugr-lab/hugr-node:v0.5.0
+        image: ghcr.io/hugr-lab/hugr-node:v0.6.0
         duckdbVersion: "{{ .Values.global.duckdbVersion }}"
-        # spec 021: hugr_node from the platform's kista channel, which signs it at intake (the release publishes it)
-        extension: {source: kista}
+        # spec 024: hugr_node from hugr-node's repository (GitHub Pages, hugr-node spec 058), the image's release
+        extension: {source: hugr, version: v0.6.0}
       idp:
         issuer: "{{ .Values.global.idp.issuer }}"
       # the given tresor, or the own one
@@ -106,19 +109,21 @@ hugr-platform:
         host: >-
           {{ default (printf "tresor.%s.svc:443" .Values.global.namespaces.tresor) .Values.global.tresor.host }}
         scope: "{{ .Values.global.idp.tresorScope }}"
-      # the given channel, or the own kista's: the console mounts its kista (spec 003), and the orchestrator fetches from
-      # it as the source kista (spec 021) beside duckdb's own
+      # a kista, when there is one (spec 024: optional) - the given channel, or the own kista's: the console mounts it
+      # (spec 003), and the orchestrator fetches from it as the source kista (spec 021); with none, neither is listed
       repository:
         name: hugr
         prefix: >-
-          {{ default (printf "https://%s-kista.%s.svc/hugr/platform" .Release.Name .Values.global.namespaces.kista) .Values.global.repository.prefix }}
+          {{ if or .Values.global.repository.own .Values.global.repository.prefix }}{{ default (printf "https://%s-kista.%s.svc/hugr/platform" .Release.Name .Values.global.namespaces.kista) .Values.global.repository.prefix }}{{ end }}
       extensions:
         sources:
           - {name: core}
           - {name: community}
+          # spec 024: hugr_node from hugr-node's releases, signed, its keys by discovery (hugr-node spec 058)
+          - {name: hugr, url: "https://hugr-lab.github.io/hugr-node/repository"}
           - name: kista
             url: >-
-              {{ default (printf "https://%s-kista.%s.svc/hugr/platform" .Release.Name .Values.global.namespaces.kista) .Values.global.repository.prefix }}
+              {{ if or .Values.global.repository.own .Values.global.repository.prefix }}{{ default (printf "https://%s-kista.%s.svc/hugr/platform" .Release.Name .Values.global.namespaces.kista) .Values.global.repository.prefix }}{{ end }}
       catalog: {secret: hugr_policy_catalog}
       sizes: {}
       plan: {maxNodes: 0, sizes: []}

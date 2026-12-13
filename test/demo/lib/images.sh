@@ -89,10 +89,11 @@ build_images() {
 		provider_import "$NODE_IMAGE" hugr-node
 		ok "$(img hugr-node), from $NODE_IMAGE"
 	else
-		# the context is the node's binary and the release's Dockerfile, nothing else
+		# the context is the node's binary and the release's docker folder (its Dockerfile and what it copies: the
+		# entrypoint hugr-node-start), nothing else
 		rm -rf "$WORK/node-image" && mkdir -p "$WORK/node-image"
 		cp "$DIST/duckdb" "$WORK/node-image/duckdb"
-		cp "$NODE_SRC/docker/Dockerfile" "$WORK/node-image/Dockerfile"
+		cp -R "$NODE_SRC/docker/." "$WORK/node-image/"
 		provider_build hugr-node "$WORK/node-image"
 		ok "$(img hugr-node), from the assets in $DIST"
 	fi

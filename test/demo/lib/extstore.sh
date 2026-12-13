@@ -20,6 +20,12 @@ check_extension_store() {
 		fail "the boot extensions on $pod"
 	[ "$out" = 2 ] || fail "$pod did not load httpfs and hugr_node from the platform's set ($out)"
 	ok "$pod loads from the set $set alone: httpfs and hugr_node from repository platform, nothing from elsewhere"
+	# spec 024: the store took hugr_node from the source hugr (hugr-node's repository, or the run's from a dist), never
+	# from kista
+	out="$(as admin "$pod" "SELECT source || ' ' || version FROM platform.extension_store WHERE name = 'hugr_node'")" ||
+		fail "hugr_node in the platform's store"
+	[ "$out" = "hugr $NODE_EXT_VERSION" ] || fail "hugr_node in the store is not hugr $NODE_EXT_VERSION's: $out"
+	ok "the store took hugr_node $NODE_EXT_VERSION from the source hugr ($HUGR_REPO_URL)"
 
 	# a node installs nothing by itself: its only extension directory is read-only
 	if out="$(as breakglass "$pod" "ACL NATIVE INSTALL fts FROM core" 2>&1)"; then
