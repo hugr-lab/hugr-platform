@@ -1,6 +1,6 @@
 // The console's API client (spec 003): the nodes' token as the bearer, nothing cached, never a cookie. A 401 renews
 // the token once and retries; a second one ends the session (the page shows the sign-in).
-import type { Answer, AuditEvent, BootstrapPage, ClusterPage, Config, Fleet, GroupPatch, GroupPolicy, GrantForm, GrantRead, GrantWritten, GroupSources, InventoryPage, MemoryPage, NewGroup, NodePage, PodPage, ProfileChange, ProfileWritten, ResourceGroupForm, ResourceGroupRead, Rights, SessionRow, SessionScriptForm, SessionScriptRead, SessionScriptTried, ViewPage, Extensions, ExtensionSourceWrite, ScriptKind, SourceRefreshed } from './types'
+import type { Answer, AuditEvent, BootstrapPage, ClusterPage, Config, Fleet, GroupPatch, GroupPolicy, GrantForm, GrantRead, GrantWritten, GroupSources, InventoryPage, MemoryPage, NewGroup, NodePage, PodPage, ProfileChange, ProfileWritten, ResourceGroupForm, ResourceGroupRead, Rights, SessionRow, SessionScriptForm, SessionScriptRead, SessionScriptTried, ViewPage, Extensions, ExtensionSourceWrite, ScriptKind, SourceRefreshed, CacheResetForm, CacheResetsRead } from './types'
 
 export const prefix = '/api/v1/console/'
 
@@ -141,6 +141,13 @@ export class Api {
   // spec 025: a source's metadata cache reset on every node (duckdb-acl spec 214), the cluster bundle's
   sourceRefresh = (database: string, scope: { schema?: string; table?: string }) =>
     this.request<SourceRefreshed>('POST', `policy/sources/${part(database)}/refresh`, scope)
+  // spec 025 part 2: each attached catalog's cache reset scripts, read on a node of the group; written by the policy bundle
+  sourceCacheResets = (group: string) =>
+    this.request<CacheResetsRead>('GET', `policy/source-cache-resets${group ? `?${query({ group })}` : ''}`)
+  sourceCacheResetPreview = (form: CacheResetForm, version: string) =>
+    this.request<GrantWritten>('POST', 'policy/source-cache-reset/preview', { form, version })
+  sourceCacheResetWrite = (form: CacheResetForm, version: string, statements: string[]) =>
+    this.request<GrantWritten>('POST', 'policy/source-cache-reset', { form, version, statements })
   // spec 021: the extension sources and the store - read by the fleet's readers, the sources written by the cluster
   extensions = () => this.request<Extensions>('GET', 'extensions')
   writeSources = (sources: ExtensionSourceWrite[]) => this.request<void>('PUT', 'extensions/sources', { sources })

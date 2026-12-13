@@ -239,8 +239,11 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: applicatio
 ```
 
 The console runs `platform.refresh_source` on one node; every node that attaches the source resets its cache as it
-applies the policy's next version, and the orchestrator records `source.refresh` with who asked. User context scripts
-(duckdb-acl spec 212) are written in the session script dialog's User context tab, beside the session scripts.
+applies the policy's next version, and the orchestrator records `source.refresh` with who asked. What a node runs to
+reset a catalog's cache at each level (TABLE, SCHEMA, SOURCE) is shown on the same page per group's node, and the
+policy bundle sets a level's script or puts it back to the extension's default there (duckdb-acl spec 215). User
+context scripts (duckdb-acl spec 212) are written in the session script dialog's User context tab, beside the session
+scripts.
 
 The front (spec 002) is the clients' one address: `spec.front` in the HugrPlatform makes the operator run it - the
 operator's own image, a Service with the Flight SQL (32010) and quack (9494) doors, of `serviceType` `ClusterIP` or

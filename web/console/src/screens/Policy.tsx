@@ -6,11 +6,12 @@ import { Crumbs, Header, Problem, messageOf } from '../components/ui'
 import { Rows, Section, ViewTable } from '../components/ViewTable'
 import { useApp, useLoad } from '../lib/context'
 import { calls, caps, grantColumns, grantMasks, policyParts, reads } from '../lib/policy'
-import type { GrantForm, ViewPage } from '../lib/types'
+import type { CacheResetLevel, CacheResetSource, GrantForm, ViewPage } from '../lib/types'
 import { StepSql } from './Bootstrap'
 import { GrantDialog } from './GrantDialog'
 import { ResourceGroupDialog } from './ResourceGroupDialog'
 import { SessionScriptDialog, ownerOf } from './SessionScriptDialog'
+import { CacheResetDialog } from './CacheResetDialog'
 
 const enc = encodeURIComponent
 
@@ -365,6 +366,65 @@ function SourceRefresh({ source }: { source?: string }) {
   )
 }
 
+/** spec 025 part 2: each attached catalog's cache reset scripts (duckdb-acl specs 214, 215), read on a node of the
+ * group picked - attached catalogs are a node's own; the policy bundle edits a level */
+function CacheResets() {
+  const { api, rights } = useApp()
+  const fleet = useLoad(() => rights.fleet ? api.fleet() : Promise.resolve(undefined), [api, rights.fleet])
+  const [group, setGroup] = useState('')
+  const [reloads, setReloads] = useState(0)
+  const resets = useLoad(() => api.sourceCacheResets(group), [api, group, reloads])
+  const [editing, setEditing] = useState<{ source: CacheResetSource; level: CacheResetLevel }>()
+  const field = 'h-11 rounded-sm border border-ink-muted bg-surface px-3 text-base text-ink'
+  const groups = fleet.data?.groups.map((g) => g.name) ?? []
+  return (
+    <Section title="Cache reset scripts">
+      <p className="text-sm">What a node runs to reset its cache of a catalog's schemas, tables and columns when a change of that catalog reaches it: a principal's DDL on another node, or a refresh. A catalog's own script replaces its extension's default.</p>
+      {groups.length > 0 && (
+        <label className="flex max-w-xs flex-col gap-1 text-sm font-semibold">The catalogs of a node of
+          <select className={field} value={group} onChange={(e) => setGroup(e.target.value)}>
+            <option value="">any group</option>
+            {groups.map((g) => <option key={g} value={g}>{g}</option>)}
+          </select>
+        </label>
+      )}
+      {resets.error !== undefined && <Problem error={resets.error} />}
+      {resets.loading && !resets.data && <p className="text-sm text-ink-muted">Reading on a node…</p>}
+      {resets.data && (
+        <>
+          <p className="text-sm text-ink-muted">Read on {resets.data.node}{resets.data.group ? ` of ${resets.data.group}` : ''}.</p>
+          <table className="w-full text-sm">
+            <thead><tr className="text-left text-ink-muted"><th>Catalog</th><th>Level</th><th>Script</th><th /></tr></thead>
+            <tbody>
+              {resets.data.sources.flatMap((src) => src.levels.map((l, i) => (
+                <tr key={`${src.database}.${l.level}`} className="align-top">
+                  <td className="pr-3">{i === 0 && (
+                    <span>{src.database}{src.type ? <span className="text-ink-muted"> ({src.type})</span> : ''}{!src.attached && <span className="text-ink-muted"> - not attached on this node</span>}</span>
+                  )}</td>
+                  <td className="pr-3">{l.level}</td>
+                  <td className="pr-3">
+                    {!l.shown ? <span className="text-ink-muted">not shown</span>
+                      : l.sql === '' ? <span className="text-ink-muted">nothing at this level</span>
+                        : <span className="mono break-all">{l.sql}</span>}
+                    <span className="ml-2 rounded-sm bg-surface-soft px-2 py-0.5 text-xs">{l.origin === 'set' ? 'set' : 'default'}</span>
+                  </td>
+                  <td>{rights.policy && l.shown && (
+                    <button type="button" className="link" aria-label={`Edit the ${l.level} reset of ${src.database}`}
+                      onClick={() => setEditing({ source: src, level: l })}>Edit</button>
+                  )}</td>
+                </tr>
+              )))}
+            </tbody>
+          </table>
+          {resets.data.sources.length === 0 && <p className="text-sm text-ink-muted">The node lists no catalog.</p>}
+        </>
+      )}
+      {editing && resets.data && <CacheResetDialog group={resets.data.group} source={editing.source} level={editing.level}
+        onDone={(changed) => { setEditing(undefined); if (changed) setReloads((n) => n + 1) }} />}
+    </Section>
+  )
+}
+
 export function Sources() {
   const { api, rights } = useApp()
   const exposures = calls(rights, 'exposures')
@@ -375,6 +435,7 @@ export function Sources() {
       ? "The node's attached sources, and what of the policy exposes each: relations, aliases and every stored body that names it, per role."
       : 'Refresh a source on every node.'}>
       {rights.infrastructure && <SourceRefresh source={source} />}
+      {reads(rights, 'source_cache_resets') && <CacheResets />}
       {exposures && sources.error !== undefined && <Problem error={sources.error} />}
       {exposures && sources.loading && !sources.data && <p className="text-sm text-ink-muted">Reading on a node…</p>}
       {exposures && sources.data && (

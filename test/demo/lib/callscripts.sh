@@ -65,3 +65,41 @@ nodes_reset() {
 	done
 	source_resets_from "$1" 2
 }
+
+# cr_read <group>: the cache reset scripts as the console reads them on a node of the group
+cr_read() { console_api admin GET "policy/source-cache-resets?group=$1"; }
+
+# cr_edit <form json> <version>: the edit previewed, then written as shown
+cr_edit() {
+	local out statements
+	out="$(console_api admin POST policy/source-cache-reset/preview "$(json_body '{"form": json.loads(a[0]), "version": a[1]}' "$1" "$2")")" || return 1
+	statements="$(json_get "$out" "json.dumps(r['statements'])")"
+	out="$(console_api admin POST policy/source-cache-reset "$(json_body '{"form": json.loads(a[0]), "version": a[1], "statements": json.loads(a[2])}' "$1" "$2" "$statements")")" || return 1
+	json_true "$out" "not r.get('refused')"
+}
+
+# check_source_cache_resets (spec 025 part 2): the sales source's cache reset scripts read on a node of group a - its
+# extension's defaults (PostgreSQL: the source level alone) - its TABLE level set from the console, read back as set,
+# then back to its default. Written for the node that carries duckdb-acl spec 215 (its view
+# platform.source_cache_resets); not in run_checks until the demo's node does.
+check_source_cache_resets() {
+	step "a source's cache reset scripts from the console (spec 025 part 2, duckdb-acl spec 215)"
+	local out version script="SELECT count(*) FROM postgres_query(\${database}, 'SELECT 1', clear_catalog_cache := true)"
+	out="$(cr_read a)" || fail "the cache reset scripts on a node of a"
+	json_true "$out" "any(s['database'] == 'sales' and s['attached'] and s['type'] == 'postgres' and [l['origin'] for l in s['levels']] == ['default'] * 3 for s in r['sources'])" ||
+		fail "sales at its defaults: $out"
+	version="$(json_get "$out" "[s['version'] for s in r['sources'] if s['database'] == 'sales'][0]")"
+	cr_edit "$(json_body '{"group": "a", "database": "sales", "level": "TABLE", "op": "set", "sql": a[0]}' "$script")" "$version" ||
+		fail "sales's TABLE script written"
+	out="$(cr_read a)" || fail "the cache reset scripts read back"
+	json_true "$out" "any(s['database'] == 'sales' and s['levels'][0] == {'level': 'TABLE', 'sql': a[0], 'shown': True, 'origin': 'set'} for s in r['sources'])" "$script" ||
+		fail "sales's TABLE script read back: $out"
+	ok "sales's TABLE reset set from the console (its per-attachment postgres_query) and read back as its own"
+	version="$(json_get "$out" "[s['version'] for s in r['sources'] if s['database'] == 'sales'][0]")"
+	cr_edit '{"group": "a", "database": "sales", "level": "TABLE", "op": "default", "sql": ""}' "$version" ||
+		fail "sales's TABLE script back to its default"
+	out="$(cr_read a)" || fail "the cache reset scripts after the default"
+	json_true "$out" "any(s['database'] == 'sales' and s['levels'][0]['origin'] == 'default' for s in r['sources'])" ||
+		fail "sales's TABLE level after the default: $out"
+	ok "back to its default"
+}
