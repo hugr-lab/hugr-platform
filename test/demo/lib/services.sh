@@ -53,10 +53,17 @@ clusterIssuer: {enabled: $private}
 vaultToken: {enabled: true, audience: vault}
 $([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
 exchangeToken: {enabled: true, audience: "$IDP_FEDERATION_AUDIENCE"}
-# the exchange posts to the IdP's token endpoint by the system's roots, never the issuer's ca_file: the run's CA beside them
-env: [{name: SSL_CERT_DIR, value: /var/run/tresor/cas}]
 EXCHANGE
 )
+env:
+  # the exchange posts to the IdP's token endpoint, and the audit goes to the collector, by the system's roots: the
+  # run's CA beside them
+  - {name: SSL_CERT_DIR, value: /var/run/tresor/cas}
+  # tresor's own audit and spans to the run's collector (OpenTelemetry's standard variables): what it listed, gave
+  # and refused, for the checks' diagnosis
+  - {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "$OTEL_ENDPOINT"}
+  - {name: OTEL_EXPORTER_OTLP_PROTOCOL, value: http/protobuf}
+  - {name: OTEL_SERVICE_NAME, value: tresor}
 resources: {requests: {cpu: 10m, memory: 32Mi}}
 extraVolumes:
   - {name: db, secret: {secretName: tresor-db}}

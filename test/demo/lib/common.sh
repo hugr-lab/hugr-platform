@@ -87,6 +87,14 @@ diagnose() {
 			echo "== $ns"
 			k -n "$ns" logs -l app.kubernetes.io/name --tail 40 --prefix
 		done
+		# tresor's audit on the collector: what it listed, gave and refused, to whom - never a secret's value
+		echo "== tresor's audit (the collector)"
+		otel_logs 2>/dev/null | python3 -c '
+import json, sys
+records = [json.loads(l) for l in sys.stdin.read().splitlines() if l.strip()]
+mine = [r for r in records if r["resource"].get("service.name") == "tresor"]
+for r in mine[-60:]:
+    print(r["severity"], r["body"], json.dumps(r["attrs"], sort_keys=True)[:400])' || true
 		echo "== openbao"
 		k -n openbao logs -l app=openbao --tail 40 --prefix
 		local pod
