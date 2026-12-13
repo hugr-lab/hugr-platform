@@ -98,6 +98,27 @@ records = [json.loads(l) for l in sys.stdin.read().splitlines() if l.strip()]
 mine = [r for r in records if r["resource"].get("service.name") == "tresor"]
 for r in mine[-60:]:
     print(r["severity"], r["body"], json.dumps(r["attrs"], sort_keys=True)[:400])' || true
+		# Keycloak: each node client's service account - its user, groups and realm roles - and every service-account
+		# user, so a client whose token lacks the nodes' group shows why (the admin's password stays in the pod)
+		if [ "${IDP_NAME:-}" = Keycloak ]; then
+			echo "== Keycloak: the node clients' service accounts"
+			k -n idp exec deploy/keycloak -c keycloak -- sh -c '
+kc=/opt/keycloak/bin/kcadm.sh
+$kc config credentials --server http://localhost:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" \
+  --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" --config /tmp/kcadm.config >/dev/null 2>&1 || { echo "kcadm: no login"; exit 0; }
+k() { $kc "$@" --config /tmp/kcadm.config 2>/dev/null; }
+k get clients -r hugr --fields id,clientId --format csv --noquotes | grep "system:serviceaccount:" |
+while IFS=, read -r id client; do
+  user=$(k get "clients/$id/service-account-user" -r hugr --fields id,username --format csv --noquotes)
+  uid=${user%%,*}
+  echo "$client -> $user groups: $(k get "users/$uid/groups" -r hugr --fields path --format csv --noquotes | tr "\n" " ")roles: $(k get "users/$uid/role-mappings/realm" -r hugr --fields name --format csv --noquotes | tr "\n" " ")"
+done
+echo "service-account users:"
+k get users -r hugr -q username=service-account- --fields id,username,serviceAccountClientId --format csv --noquotes
+echo "the last client logins (time, type, client, user):"
+k get events -r hugr -q max=60 --fields time,type,clientId,userId --format csv --noquotes
+rm -f /tmp/kcadm.config' || true
+		fi
 		echo "== openbao"
 		k -n openbao logs -l app=openbao --tail 40 --prefix
 		local pod
