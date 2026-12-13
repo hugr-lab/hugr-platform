@@ -45,7 +45,7 @@ tresor_values() {
 	case "$CLUSTER_ISSUER" in https://kubernetes.default.svc*) private=true ;; esac
 	cat <<YAML
 namespaceOverride: $TRESOR_NS
-fullnameOverride: tresor
+fullnameOverride: tresor$([ -z "${HUGR_DEMO_TRESOR_TAG:-}" ] || printf '\n# another build of tresor-server than the chart'"'"'s (HUGR_DEMO_TRESOR_TAG: a tag of its image, e.g. sha-<commit> from its main)\nimage: {tag: "%s"}' "$HUGR_DEMO_TRESOR_TAG")
 replicas: 2
 tlsSecret: tresor-tls
 service: {port: 443}
