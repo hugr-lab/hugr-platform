@@ -88,6 +88,7 @@ up() {
 	install_db
 	stage db || return 0
 	install_idp
+	watch_node_claims
 	stage idp || return 0
 	install_vault
 	stage vault || return 0
