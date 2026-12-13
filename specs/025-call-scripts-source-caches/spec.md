@@ -1,6 +1,6 @@
 # Spec 025: user context scripts and source cache resets in the console
 
-- **Status**: draft
+- **Status**: accepted (2026-12-13)
 - **Date**: 2026-12-13
 
 ## Summary
