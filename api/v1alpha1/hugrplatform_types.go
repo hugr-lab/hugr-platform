@@ -441,6 +441,13 @@ type SizeSpec struct {
 	// Resources of the node's container. The node sizes its engine from limits.memory and requests.cpu; a size
 	// sets no CPU limit, which would only throttle.
 	Resources corev1.ResourceRequirements `json:"resources"`
+	// Threads is the nodes' DuckDB thread count, apart from their cores (spec 027): a node waits on its sources more
+	// than it computes. Handed to the node as HUGR_POD_THREADS (hugr-node spec 060), its default and its ceiling for a
+	// profile's threads. Unset: the CPU request in whole cores, as before.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1024
+	Threads *int32 `json:"threads,omitempty"`
 	// Scheduling places the pods: one pod per VM of a pool.
 	// +optional
 	Scheduling SchedulingSpec `json:"scheduling,omitempty"`

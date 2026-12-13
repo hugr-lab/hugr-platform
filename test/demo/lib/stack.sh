@@ -22,6 +22,8 @@ CONSOLE_GROUP=c
 # shellcheck disable=SC2206 # the groups are words
 IDENTITIES_=("${GROUPS_[@]}" "$CONSOLE_GROUP" ${HUGR_DEMO_EXTRA_GROUPS:-})
 NODE_CPU="${HUGR_DEMO_NODE_CPU:-1}"
+# spec 027: the size's DuckDB threads apart from its cores (empty: the CPU decides, as the node does by default)
+NODE_THREADS="${HUGR_DEMO_NODE_THREADS:-}"
 
 install_db() {
 	step "PostgreSQL 18 over TLS: the server of the catalog, tresor's state and kista's store; a source (sales)"

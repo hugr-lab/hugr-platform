@@ -13,6 +13,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+
+	appsv1 "k8s.io/api/apps/v1"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -311,5 +313,41 @@ func TestStoreMounts(t *testing.T) {
 	platform.Spec.Extensions.Storage.Claim = ""
 	if _, err := Deployment(platform, group, Settings{}, fixtureExt); err == nil {
 		t.Error("no store claim: a Deployment is made")
+	}
+}
+
+// spec 027: a size's threads reach the node as HUGR_POD_THREADS, beside HUGR_POD_CPU; without them the node has none
+// (its CPU decides)
+func TestSizeThreads(t *testing.T) {
+	envOf := func(d *appsv1.Deployment) map[string]string {
+		out := map[string]string{}
+		for _, c := range d.Spec.Template.Spec.Containers {
+			if c.Name != NodeName {
+				continue
+			}
+			for _, e := range c.Env {
+				out[e.Name] = e.Value
+			}
+		}
+		return out
+	}
+	platform, group := Fixture()
+	d, err := Deployment(platform, group, Settings{}, fixtureExt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := envOf(d)["HUGR_POD_THREADS"]; ok {
+		t.Error("a size without threads hands the node a thread count")
+	}
+	size := platform.Spec.Sizes[group.Spec.Size]
+	threads := int32(4)
+	size.Threads = &threads
+	platform.Spec.Sizes[group.Spec.Size] = size
+	d, err = Deployment(platform, group, Settings{}, fixtureExt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envOf(d)["HUGR_POD_THREADS"]; got != "4" {
+		t.Errorf("HUGR_POD_THREADS: %q, want 4", got)
 	}
 }

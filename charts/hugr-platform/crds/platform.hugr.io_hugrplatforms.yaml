@@ -1647,6 +1647,15 @@ spec:
                       required:
                       - size
                       type: object
+                    threads:
+                      description: |-
+                        Threads is the nodes' DuckDB thread count, apart from their cores (spec 027): a node waits on its sources more
+                        than it computes. Handed to the node as HUGR_POD_THREADS (hugr-node spec 060), its default and its ceiling for a
+                        profile's threads. Unset: the CPU request in whole cores, as before.
+                      format: int32
+                      maximum: 1024
+                      minimum: 1
+                      type: integer
                   required:
                   - resources
                   - temp

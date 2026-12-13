@@ -29,6 +29,7 @@
 #                     installs the chart afresh - the services' state and the catalog with it
 #   OTEL_COLLECTOR_VERSION  the OpenTelemetry Collector (contrib) platform A's audit goes to (spec 018)
 #   HUGR_DEMO_NODE_CPU  a node's CPU request (1; CI's 4-core runner: 250m - the node rounds it up to 1 thread)
+#   HUGR_DEMO_NODE_THREADS  the size's DuckDB threads apart from its CPU (spec 027; empty: the CPU decides)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT/test/demo"
