@@ -1,6 +1,6 @@
 # Spec 024: hugr_node from hugr-node's repository on GitHub Pages; kista optional
 
-- **Status**: draft
+- **Status**: accepted (2026-12-13)
 - **Date**: 2026-12-13
 
 ## Summary

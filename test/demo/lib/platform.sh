@@ -115,7 +115,7 @@ hugr-platform:
   admissionPolicies: {enabled: true}
   platform:
     spec:
-      node: {image: "$(img hugr-node)", imagePullPolicy: $PULL$NODE_CATALOG}$audience
+      node: {image: "$(img hugr-node)", imagePullPolicy: $PULL$NODE_CATALOG, extension: {source: hugr, version: "$NODE_EXT_VERSION"}}$audience
       heartbeat: {intervalSeconds: 5}
       # spec 021: the catalog's scanner filled into the store before any node starts, from duckdb's core; the store
       # filled for the cluster's architecture alone (the run publishes that one's hugr_node)
@@ -123,9 +123,7 @@ hugr-platform:
       extensions:
         platforms: [linux_$ARCH]
         sources:
-          - {name: core}
-          - {name: community}
-          - {name: kista, url: "$KISTA_PREFIX"}
+$(node_sources "          ")
       front: {replicas: 2}
       # the orchestrator's audit (spec 022): platform A's records and counters go to the collector (spec 018), whose
       # certificate the run's CA in the platform's bundle verifies
@@ -199,11 +197,11 @@ teardown() {
 	k kustomize "$HERE/overlay" | k delete -f - --ignore-not-found --timeout=300s >/dev/null 2>&1 || true
 	k delete -k "$ROOT/config/policy" --ignore-not-found >/dev/null 2>&1 || true
 	k delete clusterrolebinding hugr-demo-tresor-issuer-discovery --ignore-not-found >/dev/null 2>&1 || true
-	k delete namespace hugr hugr-b "$TRESOR_NS" "$KISTA_NS" hugr-openbao tresor kista --ignore-not-found --wait --timeout=300s \
+	k delete namespace hugr hugr-b "$TRESOR_NS" "$KISTA_NS" "$REPO_NS" hugr-openbao tresor kista --ignore-not-found --wait --timeout=300s \
 		>/dev/null ||
 		fail "the last run's namespaces are still being deleted"
 	# a provider whose volumes outlive their claims (minikube) clears them: the next install starts empty
-	! declare -F provider_volumes_gone >/dev/null || provider_volumes_gone hugr hugr-b "$TRESOR_NS" "$KISTA_NS" hugr-openbao tresor kista
+	! declare -F provider_volumes_gone >/dev/null || provider_volumes_gone hugr hugr-b "$TRESOR_NS" "$KISTA_NS" "$REPO_NS" hugr-openbao tresor kista
 	drop_databases
 }
 
@@ -229,7 +227,7 @@ chart_release() {
 
 install_chart() {
 	install_cert_manager
-	step "the umbrella chart hugr, given tresor, kista and the database: the operator, hugr-init, the groups"
+	step "the umbrella chart hugr, given tresor, ${KISTA_PREFIX:+kista, }the database: the operator, hugr-init, the groups"
 	teardown
 	install_services
 	namespace hugr
@@ -261,7 +259,7 @@ YAML
 		! grep -q 'failed calling webhook' "$WORK/webhook.err"
 	}
 	eventually 60 "the webhook answers" webhook_answers
-	ok "the release hugr: the operator serves (the node API, the webhook, the console), given tresor at https://$TRESOR_HOST and kista at $KISTA_PREFIX; hugr-init made the catalog's database and its secret"
+	ok "the release hugr: the operator serves (the node API, the webhook, the console), given tresor at https://$TRESOR_HOST${KISTA_PREFIX:+ and kista at $KISTA_PREFIX}, hugr_node from $HUGR_REPO_URL; hugr-init made the catalog's database and its secret"
 }
 
 install_platform() {
