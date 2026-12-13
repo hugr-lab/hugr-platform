@@ -368,6 +368,23 @@ func (r *Reconciler) target(ctx context.Context, p *v1alpha1.HugrPlatform, env e
 	s := r.Service
 	target := status.Target
 	if meta, err := s.Store.Set(target); target == "" || err != nil || meta.DuckDB != duckdb {
+		target = ""
+	}
+	if target == "" {
+		// the status may be one the cache has not caught up with (the set it named written a moment ago): the store's
+		// newest set for this duckdb is the target, and a set is made only when it has none - two first sets would
+		// roll the groups twice
+		if sets, err := s.Store.Sets(); err == nil {
+			for i := len(sets) - 1; i >= 0; i-- {
+				if sets[i].DuckDB == duckdb {
+					target = sets[i].ID
+					status.Target = target
+					break
+				}
+			}
+		}
+	}
+	if target == "" {
 		meta, err := s.Store.CreateSet(duckdb, "", "the store's first set for duckdb "+duckdb)
 		if err != nil {
 			return "the store cannot be written: " + err.Error()

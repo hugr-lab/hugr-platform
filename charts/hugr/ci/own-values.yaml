@@ -2,7 +2,7 @@
 install: {tresor: true, kista: true, catalogDatabase: true}
 global:
   tresor: {host: ""}
-  repository: {prefix: ""}
+  repository: {prefix: "", own: true}
   database: {host: ""}
   etcdEncryptionAtRest: true
 tresor:
