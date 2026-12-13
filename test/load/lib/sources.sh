@@ -126,7 +126,8 @@ spec:
               valueFrom: {secretKeyRef: {name: load-credentials, key: s3-secret}}
           ports: [{containerPort: 9000}]
           readinessProbe: {tcpSocket: {port: 9000}, periodSeconds: 5, timeoutSeconds: 10, failureThreshold: 12}
-          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+          # the nodes' parallel reads (4 threads each, spec 027) took it past 1Gi: OOM-killed mid-load on 2026-12-13
+          resources: {requests: {cpu: 100m, memory: 512Mi}, limits: {memory: 3Gi}}
           volumeMounts: [{name: data, mountPath: /data}]
       volumes: [{name: data, emptyDir: {}}]
 ---
