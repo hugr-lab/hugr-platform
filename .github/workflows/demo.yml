@@ -22,10 +22,6 @@ jobs:
       # four nodes at once (check 8) on a 4-core runner; the kubelet rounds a request up to whole CPUs (HUGR_POD_CPU 1)
       HUGR_DEMO_NODE_CPU: 250m
       HUGR_DEMO_KEEP: "1"
-      # until tresor-server 0.11.1: its main, which audits a list and whoami with the caller's principal and roles -
-      # the catalog-secret failure (a group's nodes never see hugr_policy_catalog) then shows what the node's token
-      # carried. Back to the chart's own image (drop this line) once the umbrella pins 0.11.1
-      HUGR_DEMO_TRESOR_TAG: sha-8e2e160
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-go@v5
