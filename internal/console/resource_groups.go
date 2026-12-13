@@ -67,7 +67,8 @@ type ResourceGroupRead struct {
 	Roles      []string          `json:"roles"`
 	DefaultIs  string            `json:"defaultIs,omitempty"`
 	NodeGroups []string          `json:"nodeGroups"`
-	// Scripted are the bound roles whose grant of the group has a session script (spec 016): a revoke drops it
+	// Scripted are the bound roles whose grant of the group has a session script (spec 016) or a user context script
+	// (spec 025): a revoke drops them
 	Scripted []string `json:"scripted"`
 }
 
@@ -92,7 +93,7 @@ type resourceGroupState struct {
 	groups   map[string]*ResourceGroupForm // by name, as the node spells it
 	roles    []string
 	defaults string
-	scripted map[string][]string // a group's bound roles whose grant has a session script
+	scripted map[string][]string // a group's bound roles whose grant has a session or a user context script
 }
 
 func (s *Server) readResourceGroups(ctx context.Context, token string) (*resourceGroupState, error) {

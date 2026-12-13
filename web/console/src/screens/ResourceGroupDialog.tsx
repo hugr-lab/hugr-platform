@@ -164,7 +164,7 @@ export function ResourceGroupDialog({ name = '', onDone }: { name?: string; onDo
               {roles.length === 0 && form.roles.length === 0 && <span className="text-sm text-ink-muted">The policy has no role.</span>}
             </div>
             {scripted.filter((r) => !form.roles.includes(r)).map((r) => (
-              <p key={r} role="alert" className="text-sm">Taking <span className="mono">{r}</span> out drops the session script of its grant of this group too.</p>
+              <p key={r} role="alert" className="text-sm">Taking <span className="mono">{r}</span> out drops the scripts of its grant of this group too: its session script and its user context script.</p>
             ))}
           </fieldset>
           {preview && (

@@ -238,3 +238,129 @@ func TestSessionScriptsOrder(t *testing.T) {
 		}
 	}
 }
+
+// TestUserContextScriptStatements (spec 025): the user context script's SET and DROP at each owner, in duckdb-acl spec
+// 212's grammar (ON ERROR FAIL CALL | CONTINUE); a kind the console does not know is refused.
+func TestUserContextScriptStatements(t *testing.T) {
+	stored := storedScript{sql: "SET operator_memory_limit = '512MB'", onError: "fail"}
+	cases := []struct {
+		name    string
+		form    SessionScriptForm
+		current storedScript
+		want    string
+	}{
+		{"a group's", SessionScriptForm{Group: "etl", Kind: "call", SQL: "SET VARIABLE lake = 'eu'"}, storedScript{},
+			`ALTER RESOURCE GROUP "etl" SET USER CONTEXT SCRIPT 'SET VARIABLE lake = ''eu''' ON ERROR FAIL CALL`},
+		{"a role's, continue", SessionScriptForm{Role: "analyst", Kind: "call", SQL: "SET VARIABLE x = 1", OnError: "continue"},
+			storedScript{}, `ALTER ROLE "analyst" SET USER CONTEXT SCRIPT 'SET VARIABLE x = 1' ON ERROR CONTINUE`},
+		{"a grant's", SessionScriptForm{Group: "etl", Role: "Odd role", Kind: "call", SQL: "SET VARIABLE y = 2"}, stored,
+			`ALTER RESOURCE GROUP "etl" FOR ROLE "Odd role" SET USER CONTEXT SCRIPT 'SET VARIABLE y = 2' ON ERROR FAIL CALL`},
+		{"a role's dropped", SessionScriptForm{Role: "analyst", Kind: "call", Op: "drop"}, stored,
+			`ALTER ROLE "analyst" DROP USER CONTEXT SCRIPT`},
+		{"a grant's dropped", SessionScriptForm{Group: "etl", Role: "analyst", Kind: "call", Op: "drop"}, stored,
+			`ALTER RESOURCE GROUP "etl" FOR ROLE "analyst" DROP USER CONTEXT SCRIPT`},
+		{"the session kind named", SessionScriptForm{Role: "analyst", Kind: "session", SQL: "SELECT 1"}, storedScript{},
+			`ALTER ROLE "analyst" SET SESSION SCRIPT 'SELECT 1' ON ERROR FAIL SESSION`},
+	}
+	for _, c := range cases {
+		got, err := c.form.statement(c.current)
+		if err != nil || got != c.want {
+			t.Errorf("%s: %q %v", c.name, got, err)
+		}
+	}
+	for name, form := range map[string]SessionScriptForm{
+		"another kind":    {Role: "analyst", Kind: "boot", SQL: "SELECT 1"},
+		"nothing to drop": {Role: "analyst", Kind: "call", Op: "drop"},
+		"as stored":       {Role: "analyst", Kind: "call", SQL: stored.sql},
+	} {
+		current := storedScript{}
+		if name == "as stored" {
+			current = stored
+		}
+		if got, err := form.statement(current); err == nil {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	// the same text and policy in either kind: two versions, never one taken for the other
+	if scriptVersion(kindCall, stored) == scriptVersion(kindSession, stored) || scriptVersion(kindCall, storedScript{}) != "" {
+		t.Error("a user context script's version is its own")
+	}
+}
+
+// TestUserContextScriptEditor (spec 025): kind call reads call_script and call_on_error, previews and writes the USER
+// CONTEXT SCRIPT statement as shown; a session script's version does not pass for the user context script's; a trial of
+// kind call is refused, nothing sent.
+func TestUserContextScriptEditor(t *testing.T) {
+	info := infoRow([]string{"observe", "policy"}, []string{"node_load", "sessions"}, []string{"try_session_script"})
+	h := newHarness(t, info, node("hugr-node-etl-a", "etl"))
+	var wrote, tried []string
+	sessionScriptsNode(h, &wrote, &tried)
+	session := h.nodes.answer
+	h.nodes.answer = func(n fleet.Node, statement string) (*Result, error) {
+		switch statement {
+		case stmtGroupCallScripts:
+			return &Result{Columns: []string{"group", "call_script", "call_on_error", "is_default"}, Rows: [][]any{
+				{"etl", nil, nil, false}, {"general", nil, nil, true}}}, nil
+		case stmtRoleCallScripts:
+			// the same text and policy as analyst's session script
+			return &Result{Columns: []string{"role", "call_script", "call_on_error"}, Rows: [][]any{
+				{"analyst", "SET VARIABLE region = 'north'", "continue"}, {"auditor", nil, nil}}}, nil
+		case stmtGrantCallScripts:
+			return &Result{Columns: []string{"role", "group", "call_script", "call_on_error"}, Rows: [][]any{
+				{"analyst", "etl", nil, nil}}}, nil
+		}
+		if strings.Contains(statement, "USER CONTEXT SCRIPT") {
+			wrote = append(wrote, statement)
+			return said(true, nil), nil
+		}
+		return session(n, statement)
+	}
+
+	code, out, body := h.do(t, "GET", APIPrefix+"policy/session-script?role=analyst&kind=call", opsToken, "")
+	if code != 200 || out["exists"] != true || out["onError"] != "continue" || out["version"] == "" {
+		t.Fatalf("analyst's user context script: %d %s", code, body)
+	}
+	v := out["version"].(string)
+	_, sessionRead, _ := h.do(t, "GET", APIPrefix+"policy/session-script?role=analyst", opsToken, "")
+	if sessionRead["version"] == v {
+		t.Fatalf("the session script's version is the user context script's: %v", sessionRead)
+	}
+	if code, _, _ := h.do(t, "GET", APIPrefix+"policy/session-script?role=analyst&kind=boot", opsToken, ""); code != http.StatusUnprocessableEntity {
+		t.Errorf("another kind: %d", code)
+	}
+
+	edit := `{"form": {"role": "analyst", "kind": "call", "sql": "SET operator_memory_limit = '256MB'", "onError": "fail"}, "version": "` + v + `"}`
+	want := `ALTER ROLE "analyst" SET USER CONTEXT SCRIPT 'SET operator_memory_limit = ''256MB''' ON ERROR FAIL CALL`
+	code, out, body = h.do(t, "POST", APIPrefix+"policy/session-script/preview", opsToken, edit)
+	if code != 200 || !reflect.DeepEqual(out["statements"], []any{want}) || len(wrote) != 0 {
+		t.Fatalf("preview: %d %s %q", code, body, wrote)
+	}
+	if code, out, _ := h.do(t, "POST", APIPrefix+"policy/session-script", opsToken, edit); code != http.StatusConflict ||
+		out["error"] != "not_shown" {
+		t.Errorf("a write without the statement shown: %d %v", code, out)
+	}
+	shown := strings.Replace(edit, `"version"`, `"statements": [`+jsonString(want)+`], "version"`, 1)
+	code, out, body = h.do(t, "POST", APIPrefix+"policy/session-script", opsToken, shown)
+	if code != 200 || !reflect.DeepEqual(wrote, []string{want}) || out["refused"] != nil {
+		t.Fatalf("write: %d %s %q", code, body, wrote)
+	}
+	// the session script's version, sent for the user context script: stale
+	stale := strings.Replace(shown, v, sessionRead["version"].(string), 1)
+	if code, out, _ := h.do(t, "POST", APIPrefix+"policy/session-script", opsToken, stale); code != http.StatusConflict ||
+		out["error"] != "script_changed" {
+		t.Errorf("the session script's version: %d %v", code, out)
+	}
+	// a drop of the grant's, which has none: refused
+	if code, _, _ := h.do(t, "POST", APIPrefix+"policy/session-script/preview", opsToken,
+		`{"form": {"group": "etl", "role": "analyst", "kind": "call", "op": "drop"}, "version": ""}`); code != http.StatusUnprocessableEntity {
+		t.Errorf("a drop of none: %d", code)
+	}
+	// never tried
+	if code, _, _ := h.do(t, "POST", APIPrefix+"policy/session-script/try", opsToken,
+		`{"form": {"role": "analyst", "kind": "call", "sql": "SELECT 1"}, "session": {"group": "etl"}}`); code != http.StatusUnprocessableEntity {
+		t.Errorf("a trial of a user context script: %d", code)
+	}
+	if len(wrote) != 1 || len(tried) != 0 {
+		t.Errorf("a refused edit or trial reached the node: %q %q", wrote, tried)
+	}
+}

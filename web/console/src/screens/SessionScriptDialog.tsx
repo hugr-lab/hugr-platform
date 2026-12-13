@@ -2,11 +2,13 @@
 // SQL a node runs as itself on a session's connection when it opens. Read first; tried first if the person asks (the
 // node runs what such a session would run with this text in place, duckdb-acl spec 183); the server composes the
 // statement, shows it, and runs it only while the script is as it was read - as the resource group editor does.
+// spec 025: its second tab is the owner's user context script (duckdb-acl spec 212) - run on every call in the user's
+// context, never tried (the trial opens no call's scope).
 import { useEffect, useState } from 'react'
 import { Dialog, messageOf } from '../components/ui'
 import { ApiError } from '../lib/api'
 import { useApp } from '../lib/context'
-import type { GrantWritten, SessionScriptForm, SessionScriptRead, SessionScriptTried } from '../lib/types'
+import type { GrantWritten, ScriptKind, SessionScriptForm, SessionScriptRead, SessionScriptTried } from '../lib/types'
 import { Written } from './GrantDialog'
 
 const field = 'w-full rounded-sm border border-ink-muted bg-surface px-3 text-base text-ink'
@@ -59,6 +61,7 @@ function Tried({ tried, session }: { tried: SessionScriptTried; session: string 
 export function SessionScriptDialog({ group = '', role = '', onDone }: { group?: string; role?: string;
   onDone: (changed: boolean) => void }) {
   const { api, rights } = useApp()
+  const [kind, setKind] = useState<ScriptKind>('session')
   const [read, setRead] = useState<SessionScriptRead>()
   const [sql, setSql] = useState('')
   const [onError, setOnError] = useState<SessionScriptForm['onError']>('fail')
@@ -72,7 +75,7 @@ export function SessionScriptDialog({ group = '', role = '', onDone }: { group?:
   const [session, setSession] = useState({ role, group })
   const [tried, setTried] = useState<{ text: string; result: SessionScriptTried }>()
   useEffect(() => {
-    api.sessionScriptRead(group, role).then((r) => {
+    api.sessionScriptRead(group, role, kind).then((r) => {
       setRead(r)
       setSql(r.sql)
       setOnError(r.onError === 'continue' ? 'continue' : 'fail')
@@ -80,8 +83,9 @@ export function SessionScriptDialog({ group = '', role = '', onDone }: { group?:
       // the session tried: a grant's is its own; a role's on its first group; a group's with no role until one is picked
       setSession((s) => ({ role: role || s.role, group: group || s.group || r.groups[0] || '' }))
     }, (e) => setError(messageOf(e)))
-  }, [api, group, role, reads])
-  const form: SessionScriptForm = { group, role, sql, onError }
+  }, [api, group, role, reads, kind])
+  const call = kind === 'call'
+  const form: SessionScriptForm = call ? { group, role, kind, sql, onError } : { group, role, sql, onError }
   const text = JSON.stringify([sql, onError])
   const problem = scriptProblem(sql)
   const run = async (what: () => Promise<void>) => {
@@ -101,36 +105,68 @@ export function SessionScriptDialog({ group = '', role = '', onDone }: { group?:
     setPreview(await api.sessionScriptPreview({ ...form, op: what }, read?.version ?? ''))
     setOp(what)
   })
-  const title = `The session script of ${ownerOf(group, role)}`
+  const title = `${call ? 'The user context script' : 'The session script'} of ${ownerOf(group, role)}`
+  // the other tab: the other script, read anew - nothing of this one's form carries over
+  const pick = (next: ScriptKind) => {
+    if (next === kind || busy) return
+    setKind(next)
+    setRead(undefined)
+    setPreview(undefined)
+    setTried(undefined)
+    setError(undefined)
+    setStale(false)
+    setOp('set')
+  }
+  const tabs = (
+    <div role="tablist" aria-label="The owner's scripts" className="flex gap-1 border-b border-line">
+      {(['session', 'call'] as const).map((k) => (
+        <button key={k} type="button" role="tab" aria-selected={kind === k}
+          className={`px-4 py-2 text-sm font-semibold ${kind === k ? 'border-b-2 border-ink' : 'text-ink-muted'}`}
+          onClick={() => pick(k)}>{k === 'session' ? 'Session' : 'User context'}</button>
+      ))}
+    </div>
+  )
   if (written) {
     return (
       <Dialog open title={title} onClose={() => onDone(true)}>
         <Written written={written} />
-        <p className="text-sm text-ink-muted">Sessions opened from now on run it; a session already open keeps what it ran.</p>
+        <p className="text-sm text-ink-muted">{call
+          ? 'Calls in the user\'s context run it from the next statement whose policy reads it.'
+          : 'Sessions opened from now on run it; a session already open keeps what it ran.'}</p>
         <div className="flex justify-end"><button type="button" className="btn-primary" onClick={() => onDone(true)}>Done</button></div>
       </Dialog>
     )
   }
   const refusedLast = tried?.text === text && !tried.result.rows.find((r) => r.level === 'session')?.ok
-  const canTry = rights.functions.includes('try_session_script')
+  const canTry = !call && rights.functions.includes('try_session_script')
+  const whose = group && role ? `of ${role} on ${group}'s nodes` : group ? `on ${group}'s nodes` : `of ${role}`
   return (
     <Dialog open title={title} onClose={() => onDone(false)}>
+      {tabs}
       {!read && !error && <p className="text-sm text-ink-muted">Reading the policy on a node…</p>}
       {read && (
         <fieldset disabled={busy} className="flex flex-col gap-4">
-          <p className="text-sm">Run as the node, with its full rights, on the connection of every session {group && role ? `of ${role} on ${group}'s nodes` : group ? `on ${group}'s nodes` : `of ${role}`} when it opens, before its first statement. Stored as written: nothing checks it, and whoever holds the policy bundle reads it - name a secret in tresor, never a credential.</p>
+          {call ? (
+            <>
+              <p className="text-sm">Run on every call in the user's context (a function granted AS USER, acl_user_call) of the sessions {whose}: on the call's own connection, before the call's text, as the node but with the user's credentials - a secrets service resolves the user's secrets there. Its own budget and the variables only the call's definitions read.</p>
+              <p role="note" className="text-sm font-semibold">It acts as the node with each user's credentials: give the policy bundle as you would give the node itself.</p>
+              <p className="text-sm text-ink-muted">Keep it to SET and SET VARIABLE: it runs on every call, so an ATTACH or a persistent secret would repeat on each one. It is not tried first - a trial opens no call's scope.</p>
+            </>
+          ) : (
+            <p className="text-sm">Run as the node, with its full rights, on the connection of every session {whose} when it opens, before its first statement. Stored as written: nothing checks it, and whoever holds the policy bundle reads it - name a secret in tresor, never a credential.</p>
+          )}
           <div className="flex flex-col gap-2">
             <label htmlFor="ss-sql" className={label}>SQL</label>
             <textarea id="ss-sql" rows={8} className="w-full rounded-sm border border-ink-muted bg-surface px-3 py-2 font-mono text-[13px] leading-[22px] text-ink"
               value={sql} onChange={(e) => { setSql(e.target.value); setPreview(undefined) }} spellCheck={false} />
-            <p className="text-sm text-ink-muted">It may read <span className="mono">getvariable('acl_session_roles')</span>, <span className="mono">acl_session_groups</span>, <span className="mono">acl_session_group</span> and <span className="mono">acl_session_subject</span>: whose session it is.</p>
+            <p className="text-sm text-ink-muted">It may read <span className="mono">getvariable('acl_session_roles')</span>, <span className="mono">acl_session_groups</span>, <span className="mono">acl_session_group</span> and <span className="mono">acl_session_subject</span>: whose {call ? 'call' : 'session'} it is.</p>
           </div>
           <div className="flex flex-col gap-2">
             <label htmlFor="ss-on-error" className={label}>On error</label>
             <select id="ss-on-error" className={`${field} h-11`} value={onError}
               onChange={(e) => { setOnError(e.target.value as SessionScriptForm['onError']); setPreview(undefined) }}>
-              <option value="fail">Refuse the session</option>
-              <option value="continue">Log and serve</option>
+              <option value="fail">{call ? 'Fail the call' : 'Refuse the session'}</option>
+              <option value="continue">{call ? 'Log and run the call' : 'Log and serve'}</option>
             </select>
           </div>
           {canTry && !preview && (

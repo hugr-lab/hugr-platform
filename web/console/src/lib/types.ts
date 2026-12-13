@@ -452,9 +452,22 @@ export interface ResourceGroupRead {
 export interface SessionScriptForm {
   group: string
   role: string
+  /** spec 025: a user context script (duckdb-acl spec 212) is kind call; none is a session script */
+  kind?: ScriptKind
   sql: string
   onError: 'fail' | 'continue'
   op?: 'set' | 'drop'
+}
+
+/** an owner's two scripts: the session's (spec 016) and the user context script, run on every call (spec 025) */
+export type ScriptKind = 'session' | 'call'
+
+/** spec 025: a source's cache reset on every node - the node that wrote it, and what it named */
+export interface SourceRefreshed {
+  node: string
+  database: string
+  schema?: string
+  table?: string
 }
 
 /** the script as stored (with its version), and the sessions a trial may be of: for a group's script its roles, for a

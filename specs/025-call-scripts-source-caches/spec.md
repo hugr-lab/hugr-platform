@@ -97,6 +97,31 @@ session's.
   - a source's `TABLE` script set and dropped back to its default;
   - a table made in `sales` behind acl, then the refresh from the console: a node of the other group lists it.
 
+## As built (part 1, 2026-12-13)
+
+- **Part 2 waits for duckdb-acl spec 215.** Showing and editing the cache reset scripts needs its view
+  `platform.source_cache_resets` (database, type, attached, level, sql, origin). It is read from a node of the group
+  whose catalogs are shown, because attached catalogs are node-local. Nothing of part 2 is in the console yet.
+- **The editor's kind.** `kind` rides in the form and in `GET policy/session-script?…&kind=call`; none is a session
+  script.
+  - A user context script's version names its kind, so a session script's version, sent for the same owner's user
+    context script, is stale (409). Without that, two scripts with the same text and policy would share a version.
+  - A trial of kind `call` is refused (422) before the node is asked.
+- **A revoke's warning.** The resource group editor's "taking a role out drops its grant's scripts" now counts a
+  grant's user context script too (`call_script IS NOT NULL`).
+- **The refresh** runs on a node that writes (`s.write`), as a policy write does: acl writes the change to the
+  policy's log. acl answers `true`; the console answers the node and the names.
+  - `source.refresh` is recorded done, refused (the node judged it) or failed (no node wrote it).
+  - The Sources part is offered to the cluster bundle even without the exposures read. Its source list is the
+    exposures reader's, so such a person types the source's name.
+- **The demo** has no function granted `AS USER`, so no call runs the user context script there; acl's suite does.
+  - The check writes group a's script from the console, reads it back with its policy, sees the session script
+    untouched, drops it, and has a trial refused.
+  - The refresh check does not list a table made behind acl. The demo's PostgreSQL source runs the staleness check
+    (spec 024), so the table would be listed without any refresh. The proof is the nodes' own count of the reset,
+    `acl.source.cache_resets{database="sales"}`, from at least two nodes (both groups), and the orchestrator's
+    `source.refresh` record with the person.
+
 ## Alternatives considered
 
 - **Detecting schema changes in the orchestrator** (polling the sources): it would need the sources' credentials in

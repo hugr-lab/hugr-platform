@@ -1281,7 +1281,7 @@ ss_write() {
 # ss_change <form>: the script read for its version, then the form written over it
 ss_change() {
 	local read out
-	read="$(ss_read "$(json_get "$1" "'group=' + r['group'] + '&role=' + r['role']")")" || return 1
+	read="$(ss_read "$(json_get "$1" "'group=' + r['group'] + '&role=' + r['role'] + ('&kind=' + r['kind'] if r.get('kind') else '')")")" || return 1
 	out="$(ss_write "$1" "$(json_get "$read" "r['version']")")" || return 1
 	json_true "$out" "not r.get('refused') and r['answers'][0]['ok']"
 }
@@ -1326,6 +1326,8 @@ run_checks() {
 	check_extension_store
 	check_orchestrator_audit
 	check_policy_notices
+	check_user_context_scripts
+	check_source_refresh
 	check_no_secrets
 	echo
 	echo "PASS: the platform in one cluster ($PROVIDER)"

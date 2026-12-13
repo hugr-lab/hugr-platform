@@ -1,6 +1,6 @@
 // The console's API client (spec 003): the nodes' token as the bearer, nothing cached, never a cookie. A 401 renews
 // the token once and retries; a second one ends the session (the page shows the sign-in).
-import type { Answer, AuditEvent, BootstrapPage, ClusterPage, Config, Fleet, GroupPatch, GroupPolicy, GrantForm, GrantRead, GrantWritten, GroupSources, InventoryPage, MemoryPage, NewGroup, NodePage, PodPage, ProfileChange, ProfileWritten, ResourceGroupForm, ResourceGroupRead, Rights, SessionRow, SessionScriptForm, SessionScriptRead, SessionScriptTried, ViewPage, Extensions, ExtensionSourceWrite } from './types'
+import type { Answer, AuditEvent, BootstrapPage, ClusterPage, Config, Fleet, GroupPatch, GroupPolicy, GrantForm, GrantRead, GrantWritten, GroupSources, InventoryPage, MemoryPage, NewGroup, NodePage, PodPage, ProfileChange, ProfileWritten, ResourceGroupForm, ResourceGroupRead, Rights, SessionRow, SessionScriptForm, SessionScriptRead, SessionScriptTried, ViewPage, Extensions, ExtensionSourceWrite, ScriptKind, SourceRefreshed } from './types'
 
 export const prefix = '/api/v1/console/'
 
@@ -129,8 +129,8 @@ export class Api {
   resourceGroupWrite = (form: ResourceGroupForm, version: string, statements: string[]) =>
     this.request<GrantWritten>('POST', 'policy/resource-group', { form, version, statements })
   // spec 016: a session script - read with its version, its statement shown, written as shown; tried first
-  sessionScriptRead = (group: string, role: string) =>
-    this.request<SessionScriptRead>('GET', `policy/session-script?${query({ group, role })}`)
+  sessionScriptRead = (group: string, role: string, kind: ScriptKind = 'session') =>
+    this.request<SessionScriptRead>('GET', `policy/session-script?${query(kind === 'call' ? { group, role, kind } : { group, role })}`)
   sessionScriptPreview = (form: SessionScriptForm, version: string) =>
     this.request<GrantWritten>('POST', 'policy/session-script/preview', { form, version })
   sessionScriptWrite = (form: SessionScriptForm, version: string, statements: string[]) =>
@@ -138,6 +138,9 @@ export class Api {
   sessionScriptTry = (form: SessionScriptForm, session: { role: string; group: string }) =>
     this.request<SessionScriptTried>('POST', 'policy/session-script/try', { form, session })
   policySources = () => this.request<{ sources: string[] }>('GET', 'policy/sources')
+  // spec 025: a source's metadata cache reset on every node (duckdb-acl spec 214), the cluster bundle's
+  sourceRefresh = (database: string, scope: { schema?: string; table?: string }) =>
+    this.request<SourceRefreshed>('POST', `policy/sources/${part(database)}/refresh`, scope)
   // spec 021: the extension sources and the store - read by the fleet's readers, the sources written by the cluster
   extensions = () => this.request<Extensions>('GET', 'extensions')
   writeSources = (sources: ExtensionSourceWrite[]) => this.request<void>('PUT', 'extensions/sources', { sources })
