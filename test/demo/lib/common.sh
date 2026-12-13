@@ -74,6 +74,9 @@ eventually() {
 # every token blanked
 diagnose() {
 	{
+		# a diagnosis never stops at a command that fails (a pod with no previous run, a namespace not there): the run's
+		# errexit and pipefail are off for it
+		set +e +o pipefail
 		k get pods -A -o wide
 		k get events -A --sort-by=.lastTimestamp | tail -80
 		k -n hugr get hng,hp -o yaml
