@@ -33,8 +33,10 @@ esac
 # the realm's additions (the demo's IdP library reads them at its up): the load's principals and its groups' identities
 export HUGR_DEMO_EXTRA_PRINCIPALS="$LOAD_PRINCIPALS"
 export HUGR_DEMO_EXTRA_GROUPS="users etl"
-# a laptop: a node asks a quarter of a CPU (the node rounds it up to one thread)
+# a laptop: a node asks a quarter of a CPU, and runs 4 threads (spec 027): it waits on its sources more than it computes,
+# and one thread queues every client behind another
 export HUGR_DEMO_NODE_CPU="${HUGR_DEMO_NODE_CPU:-250m}"
+export HUGR_DEMO_NODE_THREADS="${HUGR_DEMO_NODE_THREADS:-4}"
 
 CACHE="${HUGR_DEMO_CACHE:-$HOME/.cache/hugr-platform-demo}"
 WORK="$CACHE/$PROVIDER"

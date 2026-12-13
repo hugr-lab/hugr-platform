@@ -157,6 +157,12 @@ SELECT acl_cluster_attach('', 'weather', '', 'iceberg', '',
                       AND contains(upper(spec::VARCHAR), 'TABLE_RESOLUTION'));
 -- the ETL's own OLTP store (its intermediate tables), PostgreSQL: a source of the cluster, in etl's set
 $(once_source etl_pg '' postgres load_pg_etl '{}')
+-- dbt's DDL in etl_pg reaches the other etl node by acl's resets (duckdb-acl spec 214): PostgreSQL's default resets the
+-- source alone, and leaves its tables and schemas to pg_staleness_query_enabled - which, set on every node, checks the
+-- policy catalog too on every read and stalled the readers for tens of seconds under dbt's writes (the 2026-12-13
+-- load). Its tables and schemas cleared here instead, on the version that names them
+SELECT acl_set_source_cache_reset('etl_pg', 'TABLE', 'CALL postgres_clear_cache()');
+SELECT acl_set_source_cache_reset('etl_pg', 'SCHEMA', 'CALL postgres_clear_cache()');
 -- etl attaches its sources lazily, each when a statement first reads it; a listing wakes none, so its dbt attaches
 -- them first (on-run-start: attach_lazy_sources('taxi'), duckdb-acl spec 210)
 SELECT acl_cluster_sources('set', 'etl', '["taxi", "northwind", "etl_pg"]', 'true', '')

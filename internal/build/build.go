@@ -172,6 +172,10 @@ func Deployment(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, 
 			ContainerName: NodeName, Resource: "requests.cpu", Divisor: resource.MustParse("1")}}},
 		corev1.EnvVar{Name: "HUGR_TEMP_DIRECTORY", Value: TempDir},
 		corev1.EnvVar{Name: "HUGR_TEMP_SIZE", Value: strconv.FormatInt(size.Temp.Size.Value(), 10)})
+	if size.Threads != nil {
+		// spec 027: the size's thread count apart from its cores (hugr-node spec 060)
+		env = append(env, corev1.EnvVar{Name: "HUGR_POD_THREADS", Value: strconv.Itoa(int(*size.Threads))})
+	}
 
 	federation := platform.Spec.IdP.FederationAudience
 	if federation == "" {

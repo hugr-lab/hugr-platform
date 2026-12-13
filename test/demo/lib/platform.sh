@@ -143,7 +143,8 @@ $(node_sources "          ")
 	"clients: [{name: tresor, clientID: \"$TRESOR_EXCHANGE_CLIENT\"}]")
       sizes:
         small:
-          resources: {requests: {cpu: "$NODE_CPU", memory: 1Gi}, limits: {memory: 2Gi}}
+          resources: {requests: {cpu: "$NODE_CPU", memory: 1Gi}, limits: {memory: 2Gi}}${NODE_THREADS:+
+          threads: $NODE_THREADS}
           temp: {medium: local, size: 2Gi}
       plan: {maxNodes: 4, sizes: [small]}
   # hugr-init (spec 005): the catalog's secret in tresor for the groups' identities and the seeder (which writes the

@@ -1080,6 +1080,11 @@ func (in *SecretRef) DeepCopy() *SecretRef {
 func (in *SizeSpec) DeepCopyInto(out *SizeSpec) {
 	*out = *in
 	in.Resources.DeepCopyInto(&out.Resources)
+	if in.Threads != nil {
+		in, out := &in.Threads, &out.Threads
+		*out = new(int32)
+		**out = **in
+	}
 	in.Scheduling.DeepCopyInto(&out.Scheduling)
 	in.Temp.DeepCopyInto(&out.Temp)
 }
