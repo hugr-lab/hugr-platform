@@ -324,6 +324,25 @@ func TestTheStoresFirstSet(t *testing.T) {
 	}
 }
 
+// a look at a status the cache has not caught up with (no target yet, the first set written a moment ago) takes the
+// store's newest set, and makes no second first set (the regression: two first sets 3 s apart rolled the groups twice)
+func TestAStaleStatusMakesNoSecondFirstSet(t *testing.T) {
+	r := newRig(t)
+	first := r.reconcile().Status.Extensions.Target
+	p := r.platform()
+	original := p.DeepCopy()
+	p.Status.Extensions.Target = ""
+	if err := r.client.Status().Patch(context.Background(), p, client.MergeFrom(original)); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.reconcile().Status.Extensions.Target; got != first {
+		t.Errorf("the target after a stale look: %q, want the first set %q", got, first)
+	}
+	if sets, _ := r.svc.Store.Sets(); len(sets) != 1 || len(r.kinds("extension.set")) != 1 {
+		t.Errorf("a stale look made another set: %d sets, %d records", len(sets), len(r.kinds("extension.set")))
+	}
+}
+
 // a new hugr_node version makes a new set from the newest, the old one untouched; an update a node asked for goes
 // into the next set too
 func TestReplacementsMakeTheNextSet(t *testing.T) {
