@@ -198,7 +198,9 @@ check_engine() {
 	local want_threads="${NODE_THREADS:-1}"
 	[ "$got" = "$(printf '%s\t%s\t%s' "$want_memory" "$want_threads" "$want_temp")" ] ||
 		fail "the node's engine: $got (want $want_memory, $want_threads, $want_temp)"
-	ok "the node runs memory_limit $want_memory, threads $want_threads, max_temp_directory_size $want_temp: 80% / ${NODE_THREADS:+the size's threads}${NODE_THREADS:-the CPU} / 90%"
+	local threads_from="the CPU"
+	[ -z "${NODE_THREADS:-}" ] || threads_from="the threads of the size"
+	ok "the node runs memory_limit $want_memory, threads $want_threads, max_temp_directory_size $want_temp: 80% / $threads_from / 90%"
 	got="$(plain_duckdb "$pod" "SELECT current_setting('memory_limit') || ' / ' || current_setting('threads') || ' / ' || current_setting('max_temp_directory_size')")"
 	CGROUP_FINDING="plain duckdb in the 2 GiB-limit container with a CPU request of $NODE_CPU chooses memory_limit / threads / max_temp_directory_size = $got"
 	ok "$CGROUP_FINDING: the threads and the spill are the node's doing, the memory DuckDB's own choice too"
