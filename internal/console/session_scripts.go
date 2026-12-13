@@ -21,15 +21,47 @@ import (
 // form's script in place of the stored one. The editor reads the script with a version, the server composes the
 // statement, and the write runs only the statement shown while the script is as it was read (spec 013's way). The
 // script's text is never logged.
+//
+// spec 025: the same editor writes a user context script (duckdb-acl spec 212), the second kind of script at the same
+// three owners - run on every call in the user's context (AS USER, acl_user_call) - by `kind: "call"`. It is never
+// tried: duckdb-acl's trial opens no call scope.
 
 // SessionScriptForm is a script as the editor writes it: its owner (a group's: Role ""; a role's: Group ""; a grant's:
-// both), its SQL and its policy on error.
+// both), its kind, its SQL and its policy on error.
 type SessionScriptForm struct {
 	Group   string `json:"group"`
 	Role    string `json:"role"`
+	Kind    string `json:"kind,omitempty"` // session (the default) | call: a user context script (spec 025)
 	SQL     string `json:"sql"`
 	OnError string `json:"onError"` // fail (the node's default) | continue
 	Op      string `json:"op,omitempty"`
+}
+
+// scriptKind is which of an owner's two scripts: the session's (spec 016) or the user context script (spec 025).
+type scriptKind string
+
+const (
+	kindSession scriptKind = "session"
+	kindCall    scriptKind = "call"
+)
+
+// kindOf a form's kind, session when none is named
+func kindOf(kind string) (scriptKind, error) {
+	switch kind {
+	case "", string(kindSession):
+		return kindSession, nil
+	case string(kindCall):
+		return kindCall, nil
+	}
+	return "", errors.New("the kind is session or call")
+}
+
+// noun is how a kind of script is named to the person
+func (k scriptKind) noun() string {
+	if k == kindCall {
+		return "user context script"
+	}
+	return "session script"
 }
 
 // SessionScriptRead is `GET policy/session-script?group=&role=`: the script as stored (none: Exists false) and its
@@ -73,9 +105,13 @@ const (
 	stmtGroupScripts = `SELECT "group", session_script, session_on_error, is_default FROM platform.resource_groups`
 	stmtRoleScripts  = `SELECT "role", session_script, session_on_error FROM platform.roles`
 	stmtGrantScripts = `SELECT "role", "group", session_script, session_on_error FROM platform.role_resource_groups`
+	// spec 025: the user context scripts (duckdb-acl spec 212), in the same views
+	stmtGroupCallScripts = `SELECT "group", call_script, call_on_error, is_default FROM platform.resource_groups`
+	stmtRoleCallScripts  = `SELECT "role", call_script, call_on_error FROM platform.roles`
+	stmtGrantCallScripts = `SELECT "role", "group", call_script, call_on_error FROM platform.role_resource_groups`
 )
 
-var errScriptChanged = errors.New("the session script changed since it was read: read it again")
+var errScriptChanged = errors.New("the script changed since it was read: read it again")
 
 // storedScript is a script as the node holds it ("" = none set).
 type storedScript struct {
@@ -90,15 +126,19 @@ type sessionScriptState struct {
 	defaults string
 }
 
-func (s *Server) readSessionScripts(ctx context.Context, token string) (*sessionScriptState, error) {
-	results, _, err := s.onNode(ctx, token, stmtGroupScripts, stmtRoleScripts, stmtGrantScripts)
+func (s *Server) readSessionScripts(ctx context.Context, token string, kind scriptKind) (*sessionScriptState, error) {
+	statements, column := []string{stmtGroupScripts, stmtRoleScripts, stmtGrantScripts}, "session"
+	if kind == kindCall {
+		statements, column = []string{stmtGroupCallScripts, stmtRoleCallScripts, stmtGrantCallScripts}, "call"
+	}
+	results, _, err := s.onNode(ctx, token, statements...)
 	if err != nil {
 		return nil, err
 	}
 	st := &sessionScriptState{groups: map[string]storedScript{}, roles: map[string]storedScript{},
 		grants: map[[2]string]storedScript{}}
 	script := func(row map[string]any) storedScript {
-		return storedScript{sql: str(row["session_script"]), onError: str(row["session_on_error"])}
+		return storedScript{sql: str(row[column+"_script"]), onError: str(row[column+"_on_error"])}
 	}
 	for _, row := range results[0].Records() {
 		st.groups[str(row["group"])] = script(row)
@@ -169,12 +209,17 @@ func (st *sessionScriptState) sessions(f SessionScriptForm) (roles, groups []str
 	return roles, groups
 }
 
-// scriptVersion of a script as read: its digest ("" = none set).
-func scriptVersion(s storedScript) string {
+// scriptVersion of a script as read: its digest ("" = none set). A user context script's digest names its kind, so a
+// version read of one kind is never taken for the other's.
+func scriptVersion(kind scriptKind, s storedScript) string {
 	if s.sql == "" {
 		return ""
 	}
-	b, _ := json.Marshal([]string{s.sql, s.onError})
+	parts := []string{s.sql, s.onError}
+	if kind == kindCall {
+		parts = append([]string{string(kindCall)}, parts...)
+	}
+	b, _ := json.Marshal(parts)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])
 }
@@ -218,18 +263,27 @@ func (f SessionScriptForm) onErrorOf() (string, error) {
 var errScriptText = fmt.Errorf("the script is not blank, at most %d KiB of UTF-8, with no control character but a "+
 	"line break and a tab", MaxScriptBytes>>10)
 
-// statement the form writes over the script as stored: a SET with its policy always written, or a DROP.
+// statement the form writes over the script as stored: a SET with its policy always written, or a DROP - a session
+// script's (duckdb-acl spec 181) or a user context script's (spec 212), in that grammar.
 func (f SessionScriptForm) statement(current storedScript) (string, error) {
+	kind, err := kindOf(f.Kind)
+	if err != nil {
+		return "", err
+	}
 	head, err := f.target()
 	if err != nil {
 		return "", err
 	}
+	clause, fail := " SESSION SCRIPT", " ON ERROR FAIL SESSION"
+	if kind == kindCall {
+		clause, fail = " USER CONTEXT SCRIPT", " ON ERROR FAIL CALL"
+	}
 	switch f.Op {
 	case "drop":
 		if current.sql == "" {
-			return "", errors.New("no session script is set there")
+			return "", fmt.Errorf("no %s is set there", kind.noun())
 		}
-		return head + " DROP SESSION SCRIPT", nil
+		return head + " DROP" + clause, nil
 	case "", "set":
 	default:
 		return "", errors.New("the op is set or drop")
@@ -249,16 +303,20 @@ func (f SessionScriptForm) statement(current storedScript) (string, error) {
 	if current.sql == f.SQL && stored == onError {
 		return "", errors.New("the script is as stored: nothing to write")
 	}
-	policy := " ON ERROR FAIL SESSION"
+	policy := fail
 	if onError == "continue" {
 		policy = " ON ERROR CONTINUE"
 	}
-	return head + " SET SESSION SCRIPT " + lit + policy, nil
+	return head + " SET" + clause + " " + lit + policy, nil
 }
 
 // composedScript reads the policy again and composes the edit's statement - only while the script is the one read.
 func (s *Server) composedScript(ctx context.Context, token string, edit *SessionScriptEdit) ([]string, error) {
-	st, err := s.readSessionScripts(ctx, token)
+	kind, err := kindOf(edit.Form.Kind)
+	if err != nil {
+		return nil, err
+	}
+	st, err := s.readSessionScripts(ctx, token, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +324,7 @@ func (s *Server) composedScript(ctx context.Context, token string, edit *Session
 	if err != nil {
 		return nil, err
 	}
-	if scriptVersion(current) != edit.Version {
+	if scriptVersion(kind, current) != edit.Version {
 		return nil, errScriptChanged
 	}
 	statement, err := edit.Form.statement(current)
@@ -278,8 +336,13 @@ func (s *Server) composedScript(ctx context.Context, token string, edit *Session
 
 func (s *Server) sessionScriptRead(w http.ResponseWriter, r *http.Request, token string, _ *person) {
 	q := r.URL.Query()
-	form := SessionScriptForm{Group: q.Get("group"), Role: q.Get("role")}
-	st, err := s.readSessionScripts(r.Context(), token)
+	form := SessionScriptForm{Group: q.Get("group"), Role: q.Get("role"), Kind: q.Get("kind")}
+	kind, err := kindOf(form.Kind)
+	if err != nil {
+		scriptProblem(w, err)
+		return
+	}
+	st, err := s.readSessionScripts(r.Context(), token, kind)
 	if err != nil {
 		policyProblem(w, err)
 		return
@@ -290,7 +353,7 @@ func (s *Server) sessionScriptRead(w http.ResponseWriter, r *http.Request, token
 		return
 	}
 	out := SessionScriptRead{Exists: current.sql != "", SQL: current.sql, OnError: current.onError,
-		Version: scriptVersion(current)}
+		Version: scriptVersion(kind, current)}
 	if out.Exists && out.OnError == "" {
 		out.OnError = "fail"
 	}
@@ -334,8 +397,8 @@ func (s *Server) sessionScriptWrite(w http.ResponseWriter, r *http.Request, toke
 	}
 	if out.Refused != nil {
 		// the owner, never the script's text
-		s.Log.Info("a session script not written", "group", edit.Form.Group, "role", edit.Form.Role, "by", p.subject,
-			"error", out.Refused.Message)
+		s.Log.Info("a script not written", "kind", edit.Form.Kind, "group", edit.Form.Group, "role", edit.Form.Role,
+			"by", p.subject, "error", out.Refused.Message)
 	}
 	answer(w, out)
 }
@@ -353,8 +416,14 @@ func (s *Server) sessionScriptTry(w http.ResponseWriter, r *http.Request, token 
 		problem(w, http.StatusBadRequest, "bad_request", "send {\"form\": {...}, \"session\": {\"role\", \"group\"}}")
 		return
 	}
+	// a user context script runs in a call's scope, which duckdb-acl's trial does not open (spec 025)
+	if kind, err := kindOf(in.Form.Kind); err != nil || kind != kindSession {
+		scriptProblem(w, errors.New("a user context script is not tried: duckdb-acl's trial runs a session's scripts, "+
+			"never a call's"))
+		return
+	}
 	ctx := r.Context()
-	st, err := s.readSessionScripts(ctx, token)
+	st, err := s.readSessionScripts(ctx, token, kindSession)
 	if err != nil {
 		policyProblem(w, err)
 		return

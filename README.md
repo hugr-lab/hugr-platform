@@ -229,6 +229,19 @@ The extension store (spec 021) is what every node loads its extensions from, and
 - **Sets.** A set only grows; a replacement (a new `hugr_node`, an update, a new key) is a new set, and the groups
   move to it by the rollout (spec 008), whose target is the node image and the set together.
 
+A source's metadata caches (duckdb-acl spec 214) follow a principal's DDL through acl by themselves. A change made
+outside acl - a migration, an ETL tool on another path - is reset on every node from the console's Policy → Sources
+(the cluster bundle, spec 025), or by the pipeline that made it, as its last step, with its own token:
+
+```sh
+curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"schema": "public", "table": "orders"}' https://<console>/api/v1/console/policy/sources/sales/refresh
+```
+
+The console runs `platform.refresh_source` on one node; every node that attaches the source resets its cache as it
+applies the policy's next version, and the orchestrator records `source.refresh` with who asked. User context scripts
+(duckdb-acl spec 212) are written in the session script dialog's User context tab, beside the session scripts.
+
 The front (spec 002) is the clients' one address: `spec.front` in the HugrPlatform makes the operator run it - the
 operator's own image, a Service with the Flight SQL (32010) and quack (9494) doors, of `serviceType` `ClusterIP` or
 `LoadBalancer`. It needs the public certificate's Secret (`hugr-front` by default; a cert-manager Certificate can

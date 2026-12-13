@@ -154,6 +154,9 @@ func (s *Server) Handler() http.Handler {
 	// spec 007: the policy's pages - each view and function checked against what the person reads, in the handler
 	mux.Handle("GET "+APIPrefix+"policy/views/{view}", s.person(nil, s.policyView))
 	mux.Handle("GET "+APIPrefix+"policy/sources", s.person(nil, s.policySources))
+	// spec 025: a source's cache reset on every node (duckdb-acl spec 214), the cluster bundle's
+	mux.Handle("POST "+APIPrefix+"policy/sources/{database}/refresh",
+		s.person(func(r Rights) bool { return r.Infrastructure }, s.sourceRefresh))
 	mux.Handle("GET "+APIPrefix+"policy/functions/{function}", s.person(nil, s.policyCall))
 	// spec 007 stage 2c: the grant editor - read a grant, see its statements, write them, check them; the node judges
 	// spec 013: a resource group's limits, comment, default mark and roles - with or without a group of nodes

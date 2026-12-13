@@ -58,6 +58,7 @@ trap 'stop_forwards' EXIT
 . "$HERE/lib/extstore.sh"
 . "$HERE/lib/notices.sh"
 . "$HERE/lib/noderepo.sh"
+. "$HERE/lib/callscripts.sh"
 . "$HERE/lib/stand.sh"
 . "$HERE/lib/federation.sh"
 . "$HERE/lib/provider-$PROVIDER.sh"

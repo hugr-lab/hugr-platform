@@ -2,7 +2,7 @@
 // function categories, the resource groups, the sources. Each part is offered by what the person reads.
 import { useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, useParams } from 'react-router-dom'
-import { Crumbs, Header, Problem } from '../components/ui'
+import { Crumbs, Header, Problem, messageOf } from '../components/ui'
 import { Rows, Section, ViewTable } from '../components/ViewTable'
 import { useApp, useLoad } from '../lib/context'
 import { calls, caps, grantColumns, grantMasks, policyParts, reads } from '../lib/policy'
@@ -316,15 +316,68 @@ export function ResourceGroups() {
   )
 }
 
-export function Sources() {
+/** spec 025: a source's metadata caches reset on every node (duckdb-acl spec 214) - after a change made outside acl
+ * (a migration, an ETL tool), which no node's extension saw. A pipeline calls the same route with its own token. */
+function SourceRefresh({ source }: { source?: string }) {
   const { api } = useApp()
-  const sources = useLoad(() => api.policySources(), [api])
+  const [database, setDatabase] = useState(source ?? '')
+  const [schema, setSchema] = useState('')
+  const [table, setTable] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState<string>()
+  const [error, setError] = useState<string>()
+  const [picked, setPicked] = useState(source)
+  if (source !== picked) {
+    // a source picked above names the one to refresh
+    setPicked(source)
+    setDatabase(source ?? '')
+  }
+  const field = 'h-11 w-full rounded-sm border border-ink-muted bg-surface px-3 text-base text-ink'
+  const lacks = !database.trim() ? 'Name the source.' : table.trim() && !schema.trim() ? "Name the table's schema too." : undefined
+  const refresh = async () => {
+    setBusy(true)
+    setError(undefined)
+    setDone(undefined)
+    try {
+      const out = await api.sourceRefresh(database.trim(), {
+        ...(schema.trim() ? { schema: schema.trim() } : {}), ...(table.trim() ? { table: table.trim() } : {}) })
+      const what = [out.database, out.schema, out.table].filter(Boolean).join('.')
+      setDone(`Every node resets ${what} as it applies the policy's next version (written on ${out.node}).`)
+    } catch (e) {
+      setError(messageOf(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Section title="Refresh on every node">
+      <p className="text-sm">After a change made outside acl - a migration, an ETL tool, an ACL NATIVE statement - every node resets this source's cache of schemas, tables and columns. A change a principal makes through acl is reset by acl itself.</p>
+      <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-3">
+        <label className="flex flex-col gap-1 text-sm font-semibold">Source<input className={field} value={database} onChange={(e) => setDatabase(e.target.value)} /></label>
+        <label className="flex flex-col gap-1 text-sm font-semibold">Schema (optional)<input className={field} value={schema} onChange={(e) => setSchema(e.target.value)} /></label>
+        <label className="flex flex-col gap-1 text-sm font-semibold">Table (optional)<input className={field} value={table} onChange={(e) => setTable(e.target.value)} /></label>
+      </fieldset>
+      {lacks && database && <p className="text-sm text-ink-muted">{lacks}</p>}
+      {done && <p role="status" className="text-sm">{done}</p>}
+      {error && <p role="alert" className="rounded-md bg-surface-soft px-4 py-3 text-sm font-medium">{error}</p>}
+      <div><button type="button" className="btn-primary" disabled={busy || !!lacks} onClick={refresh}>Refresh on every node</button></div>
+    </Section>
+  )
+}
+
+export function Sources() {
+  const { api, rights } = useApp()
+  const exposures = calls(rights, 'exposures')
+  const sources = useLoad(() => exposures ? api.policySources() : Promise.resolve({ sources: [] as string[] }), [api, exposures])
   const [source, setSource] = useState<string>()
   return (
-    <Frame title="Sources" lead="The node's attached sources, and what of the policy exposes each: relations, aliases and every stored body that names it, per role.">
-      {sources.error !== undefined && <Problem error={sources.error} />}
-      {sources.loading && !sources.data && <p className="text-sm text-ink-muted">Reading on a node…</p>}
-      {sources.data && (
+    <Frame title="Sources" lead={exposures
+      ? "The node's attached sources, and what of the policy exposes each: relations, aliases and every stored body that names it, per role."
+      : 'Refresh a source on every node.'}>
+      {rights.infrastructure && <SourceRefresh source={source} />}
+      {exposures && sources.error !== undefined && <Problem error={sources.error} />}
+      {exposures && sources.loading && !sources.data && <p className="text-sm text-ink-muted">Reading on a node…</p>}
+      {exposures && sources.data && (
         <ul className="flex flex-wrap gap-2">
           {sources.data.sources.map((s) => (
             <li key={s}>

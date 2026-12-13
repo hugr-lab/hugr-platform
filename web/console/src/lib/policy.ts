@@ -20,7 +20,8 @@ export const policyParts: { path: string; label: string; offered: (r: Rights) =>
     offered: (r) => ['function_categories', 'function_category_members', 'function_grants'].some((v) => reads(r, v)) },
   { path: 'resource-groups', label: 'Resource groups',
     offered: (r) => ['resource_groups', 'role_resource_groups'].some((v) => reads(r, v)) },
-  { path: 'sources', label: 'Sources', offered: (r) => calls(r, 'exposures') },
+  // spec 025: the cluster bundle refreshes a source's caches here, whether or not it reads what exposes one
+  { path: 'sources', label: 'Sources', offered: (r) => calls(r, 'exposures') || r.infrastructure },
 ]
 
 /** whether the person reads any part of the policy: the navigation's Policy */

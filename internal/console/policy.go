@@ -22,8 +22,10 @@ import (
 const (
 	stmtRoles          = "SELECT \"role\" FROM platform.roles ORDER BY \"role\""
 	stmtResourceGroups = "SELECT \"group\", is_default FROM platform.resource_groups"
-	// spec 016: whether the binding carries a session script, which a revoke drops with it
-	stmtRoleResourceGroups = "SELECT \"role\", \"group\", session_script IS NOT NULL AS scripted FROM platform.role_resource_groups"
+	// spec 016: whether the binding carries a session script, which a revoke drops with it - or a user context script
+	// (spec 025), which it drops too
+	stmtRoleResourceGroups = "SELECT \"role\", \"group\", (session_script IS NOT NULL OR call_script IS NOT NULL) AS scripted " +
+		"FROM platform.role_resource_groups"
 )
 
 // quoted is a name as an SQL identifier of the ACL's grammar: double quotes, a quote doubled. A name with a control

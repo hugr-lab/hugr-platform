@@ -169,6 +169,42 @@ describe("a session's scripts (spec 016)", () => {
     await waitFor(() => expect(screen.getByLabelText('analyst')).toBeTruthy())
     expect(screen.queryByText(/drops the session script/)).toBeNull()
     fireEvent.click(screen.getByLabelText('analyst'))
-    expect(screen.getByText(/drops the session script of its grant of this group too/)).toBeTruthy()
+    expect(screen.getByText(/drops the scripts of its grant of this group too/)).toBeTruthy()
+  })
+})
+
+describe("an owner's user context script (spec 025)", () => {
+  it('reads and writes the call kind on its own tab, never tried', async () => {
+    const statement = 'ALTER ROLE "analyst" SET USER CONTEXT SCRIPT \'SET VARIABLE lake = \'\'eu\'\'\' ON ERROR FAIL CALL'
+    const reads: string[] = []
+    const sent = serve((url) => {
+      if (url.includes('session-script?')) {
+        reads.push(url)
+        return url.includes('kind=call')
+          ? { exists: false, sql: '', onError: '', version: '', roles: [], groups: ['etl'] }
+          : { exists: true, sql: 'SELECT 1', onError: 'fail', version: 'v1', roles: [], groups: ['etl'] }
+      }
+      return { statements: [statement], answers: [{ ok: true, message: '' }] }
+    })
+    mount(<SessionScriptDialog role="analyst" onDone={vi.fn()} />)
+    await waitFor(() => expect((screen.getByLabelText('SQL') as HTMLTextAreaElement).value).toBe('SELECT 1'))
+    expect(screen.getByText('Try it first')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'User context', hidden: true }))
+    await waitFor(() => expect((screen.getByLabelText('SQL') as HTMLTextAreaElement).value).toBe(''))
+    expect(reads[reads.length - 1]).toMatch(/kind=call/)
+    expect(screen.getByText(/acts as the node with each user's credentials/)).toBeTruthy()
+    expect(screen.getByText(/Keep it to SET and SET VARIABLE/)).toBeTruthy()
+    expect(screen.queryByText('Try it first')).toBeNull()
+    expect(screen.getByRole('option', { name: 'Fail the call', hidden: true })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('SQL'), { target: { value: "SET VARIABLE lake = 'eu'" } })
+    fireEvent.click(screen.getByRole('button', { name: 'Show the statement', hidden: true }))
+    await waitFor(() => expect(screen.getByText(statement)).toBeTruthy())
+    expect(sent[0]).toEqual({ url: expect.stringMatching(/session-script\/preview$/),
+      body: { version: '', form: { group: '', role: 'analyst', kind: 'call', sql: "SET VARIABLE lake = 'eu'", onError: 'fail', op: 'set' } } })
+    fireEvent.click(screen.getByRole('button', { name: 'Write', hidden: true }))
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]).toMatchObject({ body: { form: { kind: 'call' }, statements: [statement] } })
+    await waitFor(() => expect(screen.getByText(/Calls in the user's context run it/)).toBeTruthy())
+    expect(sent.some((x) => x.url.includes('/try'))).toBe(false)
   })
 })
