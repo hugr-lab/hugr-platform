@@ -2,7 +2,7 @@
 # users over it - run as a Job in the namespace load
 FROM eclipse-temurin:21-jdk
 ARG ACL_JDBC_VERSION=0.1.2
-ADD --chmod=644 --checksum=sha256:6d72431974ebe66f94dc3b28d13b3e91ea26b91c96c61b3b43e1c17555791979 \
+ADD --chmod=644 --checksum=sha256:173ba5c730a6c4792bcf41f567ffff1bfd358ea114237277cfbdef60b9916a2b \
     https://github.com/hugr-lab/acl-clients/releases/download/v${ACL_JDBC_VERSION}/acl-jdbc-${ACL_JDBC_VERSION}-all.jar \
     /opt/acl-jdbc.jar
 COPY Worker.java /opt/src/Worker.java
