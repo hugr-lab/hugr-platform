@@ -8,10 +8,9 @@ name: load_etl
 version: "1.0"
 profile: load
 model-paths: [models]
-# etl keeps its sources lazy and a listing wakes none: attach them before dbt looks for its relations (duckdb-acl
-# spec 210) - the call runs on the node, in the CONNECT block
-on-run-start:
-  - "select attach_lazy_sources('taxi')"
+# etl keeps its sources lazy and a listing wakes none (duckdb-acl spec 210). on-run-start is too late to attach them:
+# dbt lists its relations (its relation cache) before the hooks run, so a fresh node's first run saw none of its tables
+# and failed on "already exists". The plugin (quack_connect.py) attaches them on every cursor, right after CONNECT
 vars:
   day_offset: 0
   stage: marts

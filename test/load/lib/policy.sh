@@ -48,6 +48,21 @@ install_extensions() {
 	ok "the load's extensions: postgres_scanner, ducklake, avro, iceberg (core) and mssql (community) in the profile and the store"
 }
 
+# cache_reset_items: etl_pg's reset scripts as LOAD_CACHE_RESET says (spec 028) - default drops the load's own (the
+# extension's default then applies), configured sets each level with ALTER SOURCE (duckdb-acl spec 218)
+cache_reset_items() {
+	local level
+	case "${LOAD_CACHE_RESET:-default}" in
+	default) echo "ACL ADMIN ALTER SOURCE etl_pg DROP CACHE RESET;" ;;
+	configured)
+		for level in TABLE SCHEMA SOURCE; do
+			echo "ACL ADMIN ALTER SOURCE etl_pg SET CACHE RESET $level 'SELECT count(*) FROM postgres_query(\${database}, ''SELECT 1'', clear_catalog_cache := true)';"
+		done
+		;;
+	*) fail "LOAD_CACHE_RESET is default or configured, not ${LOAD_CACHE_RESET}" ;;
+	esac
+}
+
 install_policy() {
 	install_extensions
 	step "the load's policy: the sources' secrets, the profile, the roles and groups, the catalogs"
@@ -157,12 +172,10 @@ SELECT acl_cluster_attach('', 'weather', '', 'iceberg', '',
                       AND contains(upper(spec::VARCHAR), 'TABLE_RESOLUTION'));
 -- the ETL's own OLTP store (its intermediate tables), PostgreSQL: a source of the cluster, in etl's set
 $(once_source etl_pg '' postgres load_pg_etl '{}')
--- dbt's DDL in etl_pg reaches the other etl node by acl's resets (duckdb-acl spec 214): PostgreSQL's default resets the
--- source alone, and leaves its tables and schemas to pg_staleness_query_enabled - which, set on every node, checks the
--- policy catalog too on every read and stalled the readers for tens of seconds under dbt's writes (the 2026-12-13
--- load). Its tables and schemas cleared here instead, on the version that names them
-SELECT acl_set_source_cache_reset('etl_pg', 'TABLE', 'CALL postgres_clear_cache()');
-SELECT acl_set_source_cache_reset('etl_pg', 'SCHEMA', 'CALL postgres_clear_cache()');
+-- dbt's DDL in etl_pg reaches the other etl node by acl's resets (duckdb-acl spec 214). LOAD_CACHE_RESET picks how
+-- (spec 028): default - PostgreSQL's own (spec 216: that attachment cleared, at every level); configured - the
+-- administrator's script per level (spec 218), the same clearing written out
+$(cache_reset_items)
 -- etl attaches its sources lazily, each when a statement first reads it; a listing wakes none, so its dbt attaches
 -- them first (on-run-start: attach_lazy_sources('taxi'), duckdb-acl spec 210)
 SELECT acl_cluster_sources('set', 'etl', '["taxi", "northwind", "etl_pg"]', 'true', '')

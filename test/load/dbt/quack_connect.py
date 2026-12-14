@@ -20,3 +20,7 @@ class Plugin(BasePlugin):
 
     def configure_cursor(self, cursor):
         cursor.execute("CONNECT remote")
+        # the catalog's lazy sources attached before dbt lists its relations: dbt builds its relation cache before
+        # on-run-start, and a listing wakes no lazy source (duckdb-acl spec 210) - a fresh etl node's first run would
+        # see none of the tables it made before, skip the backup rename and fail on "already exists"
+        cursor.execute("SELECT attach_lazy_sources('taxi')")
