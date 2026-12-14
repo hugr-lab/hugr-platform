@@ -38,6 +38,8 @@ import (
 type Workload struct {
 	Principals []Principal       `json:"principals"`
 	Classes    map[string]*Class `json:"classes"`
+	// Catalog: the administrator who changes the catalog while the load runs (spec 028); none without it
+	Catalog *CatalogCycle `json:"catalog,omitempty"`
 }
 
 // Principal: a client of the IdP and how many virtual users run as it
@@ -301,11 +303,12 @@ func quantiles(sorted []time.Duration) map[string]float64 {
 
 // Report: the whole run
 type Report struct {
-	Started  time.Time     `json:"started"`
-	Seconds  float64       `json:"seconds"`
-	Users    int           `json:"users"`
-	Classes  []ClassReport `json:"classes"`
-	Failures int           `json:"failures"` // wrong + unexpected errors
+	Started  time.Time      `json:"started"`
+	Seconds  float64        `json:"seconds"`
+	Users    int            `json:"users"`
+	Classes  []ClassReport  `json:"classes"`
+	Catalog  *CatalogReport `json:"catalog,omitempty"`
+	Failures int            `json:"failures"` // wrong + unexpected errors, and failed catalog cycles
 }
 
 type tokenSource struct {
@@ -556,11 +559,48 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 			}()
 		}
 	}
+	var catalog *CatalogReport
+	if cc := workload.Catalog; cc != nil {
+		client := func(cookie bool) (*flightsql.Client, error) {
+			var middleware []flight.ClientMiddleware
+			if cookie {
+				middleware = append(middleware, flight.NewClientCookieMiddleware())
+			}
+			return flightsql.NewClient(node, nil, middleware, grpc.WithTransportCredentials(creds))
+		}
+		a, err := client(true)
+		if err != nil {
+			return err
+		}
+		r, err := client(false)
+		if err != nil {
+			return err
+		}
+		adminUser := &user{principal: &cc.Admin, client: a,
+			tokens: &tokenSource{url: tokenURL, host: tokenHost, client: cc.Admin.Client, secretFile: cc.Admin.SecretFile, pool: pool}}
+		reader := &user{principal: &cc.Reader, client: r,
+			tokens: &tokenSource{url: tokenURL, host: tokenHost, client: cc.Reader.Client, secretFile: cc.Reader.SecretFile, pool: pool}}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer a.Close()
+			defer r.Close()
+			defer adminUser.close(true)
+			got := RunCatalog(ctx, cc, adminUser, reader, wait)
+			mu.Lock()
+			catalog = &got
+			mu.Unlock()
+		}()
+	}
 	began := time.Now()
 	wg.Wait()
-	report := Report{Started: began, Seconds: time.Since(began).Seconds(), Users: users, Classes: Summarize(samples)}
+	report := Report{Started: began, Seconds: time.Since(began).Seconds(), Users: users, Classes: Summarize(samples),
+		Catalog: catalog}
 	for _, c := range report.Classes {
 		report.Failures += c.Outcomes[OutcomeWrong] + c.Outcomes[OutcomeError]
+	}
+	if catalog != nil {
+		report.Failures += catalog.Failed
 	}
 	fmt.Printf("%-22s %7s %5s %5s %6s %5s %9s %9s %9s %9s\n", "class", "count", "ok", "fail", "refusd", "retry",
 		"p50 ms", "p95 ms", "p99 ms", "1st p95")
@@ -571,6 +611,9 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 		for _, d := range c.Details {
 			fmt.Println("    " + d)
 		}
+	}
+	if catalog != nil {
+		PrintCatalog(*catalog)
 	}
 	if out != "" {
 		data, err := json.MarshalIndent(report, "", "  ")

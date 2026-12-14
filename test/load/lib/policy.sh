@@ -8,8 +8,9 @@
 #   - the virtual catalogs over the sources: sales (northwind), hr (Adventure Works), taxi (the DuckLake), weather
 #     (Iceberg), files (payments as parquet, the JSON service's rates).
 # The principals are the realm's (HUGR_DEMO_EXTRA_PRINCIPALS): load-eu and load-us (load_reader, region eu / us),
-# load-etl (load_etl), load-other (load_other: the other area's catalog only - its refusals).
-LOAD_PRINCIPALS="load-eu:load_reader:region=eu load-us:load_reader:region=us load-etl:load_etl load-other:load_other"
+# load-etl (load_etl), load-other (load_other: the other area's catalog only - its refusals), load-admin (load_admin:
+# the administrator who changes the catalog while the load runs, spec 028).
+LOAD_PRINCIPALS="load-eu:load_reader:region=eu load-us:load_reader:region=us load-etl:load_etl load-other:load_other load-admin:load_admin"
 
 # the regions as northwind's ship countries: what a reader of a region sees of the orders
 EU_COUNTRIES="'Austria','Belgium','Denmark','Finland','France','Germany','Ireland','Italy','Norway','Poland','Portugal','Spain','Sweden','Switzerland','UK'"
@@ -152,11 +153,18 @@ ACL ADMIN ALTER CLIENT demo SET ATTRIBUTES (region = 'region');
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_reader;
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_etl;
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_other;
+-- spec 028: the administrator of the catalog under load - the policy and cluster bundles (a source attached, a catalog
+-- published and granted), reached only through the client's own mapping (duckdb-acl spec 095), its sessions on users
+ACL ADMIN CREATE ROLE IF NOT EXISTS load_admin;
+ACL ADMIN GRANT ADMIN policy TO ROLE load_admin;
+ACL ADMIN GRANT ADMIN cluster TO ROLE load_admin;
+ACL ADMIN MAP CLAIM 'load_admin' FROM CLIENT demo TO ROLE load_admin;
 -- the groups: users for the people, etl for the service account; a limit each that the load reaches
 ACL ADMIN CREATE OR REPLACE RESOURCE GROUP users (max_sessions 400, queue_priority 1) COMMENT 'the load test: people';
 ACL ADMIN CREATE OR REPLACE RESOURCE GROUP etl (max_result_rows 2000000, queue_priority 5) COMMENT 'the load test: ETL';
 ACL ADMIN GRANT RESOURCE GROUP users TO ROLE load_reader;
 ACL ADMIN GRANT RESOURCE GROUP users TO ROLE load_other;
+ACL ADMIN GRANT RESOURCE GROUP users TO ROLE load_admin;
 ACL ADMIN GRANT RESOURCE GROUP etl TO ROLE load_etl;
 ACL ADMIN GRANT RESOURCE GROUP users TO ROLE node_breakglass;
 ACL ADMIN GRANT RESOURCE GROUP etl TO ROLE node_breakglass;
