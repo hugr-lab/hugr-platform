@@ -122,9 +122,10 @@ directly). What it reads and what it writes may all be the platform's, and it ma
   the server - the models' SQL, dbt's DDL (duckdb-acl spec 113) and introspection, in the platform's names
   (`taxi.trips`, `sales.orders`, `taxi.marts.<model>`). An attached catalog without `CONNECT` reads remote tables into
   the client unless a statement's every table is remote (a `CREATE TABLE … AS` over remote tables only is sent whole).
-- `etl` keeps its sources lazy (`SET SOURCES … LAZY`); a listing wakes none (duckdb-acl spec 177), so dbt's
-  `on-run-start` calls `attach_lazy_sources('taxi')` (duckdb-acl spec 210, granted to the ETL role by name) before it
-  looks for its relations.
+- `etl` keeps its sources lazy (`SET SOURCES … LAZY`); a listing wakes none (duckdb-acl spec 177), so the dbt plugin
+  calls `attach_lazy_sources('taxi')` (duckdb-acl spec 210, granted to the ETL role by name) on every cursor, right
+  after `CONNECT`. `on-run-start` was too late: dbt lists its relations before its hooks run, and a fresh etl node's
+  first run saw none of its tables and failed on "already exists" (2026-12-13).
 - The policy catalog's PostgreSQL bounds the platform: every node keeps a pool of connections to it (10-18 at rest,
   more under load - postgres_scanner's pool), beside kista's and tresor's. With six nodes the demo's default
   `max_connections = 100` ran out (`remaining connection slots are reserved`), and a statement whose policy read needed
