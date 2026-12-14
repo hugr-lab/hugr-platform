@@ -160,6 +160,14 @@ func RunCatalog(ctx context.Context, cc *CatalogCycle, adminUser, reader *user, 
 				break
 			}
 		}
+		if !ok {
+			// what the cycle made before it failed goes at once: the next cycle's names are its own
+			for _, s := range cc.Drop {
+				if err := admin(context.Background(), adminUser, Fill(s, n), wait); err != nil {
+					note("cycle %d, after its failure: %v - in %s", n, err, short(Fill(s, n)))
+				}
+			}
+		}
 		if ok {
 			published[n] = true
 			publish = append(publish, time.Since(began))

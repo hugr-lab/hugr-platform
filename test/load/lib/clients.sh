@@ -237,17 +237,22 @@ print(json.dumps([[i, m, a, v] for (i, m, a), v in last.items()]))
 }
 
 # catalog_clean: what an earlier run's catalog administrator left (spec 028) - its catalogs dropped, then its sources
-# detached (unused once no catalog reads them: a hot change, no drain), through a users node as the platform's admin
+# detached (unused once no catalog reads them: a hot change, no drain), through a users node as load-admin (the demo's
+# admin is served by groups a and b: a users node refuses it)
 catalog_clean() {
 	[ -n "$CHECKER" ] || checker_up
-	local pod name
+	local pod name names
 	pod="$(pods users | head -1)"
 	[ -n "$pod" ] || fail "no node of group users serves"
-	for name in $(as admin "$pod" "SELECT catalog FROM platform.catalogs WHERE catalog LIKE 'dyn%'"); do
-		as admin "$pod" "DROP VIRTUAL CATALOG IF EXISTS $name CASCADE" >/dev/null || fail "the earlier run's catalog $name"
+	names="$(as load-admin "$pod" "SELECT catalog FROM platform.catalogs WHERE catalog LIKE 'dyn%'")" ||
+		fail "the earlier run's catalogs could not be read: $names"
+	for name in $names; do
+		as load-admin "$pod" "DROP VIRTUAL CATALOG IF EXISTS $name CASCADE" >/dev/null || fail "the earlier run's catalog $name"
 	done
-	for name in $(as admin "$pod" "SELECT name FROM platform.cluster_items WHERE kind = 'source' AND name LIKE 'dynsrc%'"); do
-		as admin "$pod" "CLUSTER DETACH $name IN GROUP users" >/dev/null || fail "the earlier run's source $name"
+	names="$(as load-admin "$pod" "SELECT name FROM platform.cluster_items WHERE kind = 'source' AND name LIKE 'dynsrc%'")" ||
+		fail "the earlier run's sources could not be read: $names"
+	for name in $names; do
+		as load-admin "$pod" "CLUSTER DETACH $name IN GROUP users" >/dev/null || fail "the earlier run's source $name"
 	done
 }
 
