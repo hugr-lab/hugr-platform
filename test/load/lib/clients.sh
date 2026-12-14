@@ -347,7 +347,7 @@ YAML
 		"$WORK/load/jdbc-$stamp.log" "$WORK/load/quack-$stamp.log" "$WORK/load/dbt-$stamp.log" \
 		"$WORK/load/counters-before-$stamp.json" "$WORK/load/counters-after-$stamp.json" "${LOAD_CACHE_RESET:-default}" \
 		>"$WORK/load/report-$stamp.md" <<'PY'
-import os, re, sys
+import json, os, re, sys
 groups, began, gen, rested, duration, jdbc, quack, dbt, before, after, reset_mode = sys.argv[1:12]
 lines = [l.split() for l in open(groups) if l.strip()]
 def first(name, test):

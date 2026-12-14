@@ -155,7 +155,7 @@ func RunCatalog(ctx context.Context, cc *CatalogCycle, adminUser, reader *user, 
 		ok := true
 		for _, s := range cc.Publish {
 			if err := admin(context.Background(), adminUser, Fill(s, n), wait); err != nil {
-				failed("%s: %v", Fill(s, n), err)
+				failed("%v - in %s", err, short(Fill(s, n)))
 				ok = false
 				break
 			}
@@ -201,7 +201,7 @@ func RunCatalog(ctx context.Context, cc *CatalogCycle, adminUser, reader *user, 
 	for n := range published {
 		for _, s := range cc.Drop {
 			if err := admin(context.Background(), adminUser, Fill(s, n), wait); err != nil {
-				note("after the load, cycle %d: %s: %v", n, Fill(s, n), err)
+				note("after the load, cycle %d: %v - in %s", n, err, short(Fill(s, n)))
 			}
 		}
 	}
@@ -215,7 +215,7 @@ func retract(cc *CatalogCycle, adminUser, reader *user, old int, wait, deadline,
 	report *CatalogReport, revoked *[]time.Duration, failed func(string, ...any)) bool {
 	for _, s := range cc.Revoke {
 		if err := admin(context.Background(), adminUser, Fill(s, old), wait); err != nil {
-			failed("%s: %v", Fill(s, old), err)
+			failed("%v - in %s", err, short(Fill(s, old)))
 			return false
 		}
 	}
@@ -233,11 +233,19 @@ func retract(cc *CatalogCycle, adminUser, reader *user, old int, wait, deadline,
 	}
 	for _, s := range cc.Drop {
 		if err := admin(context.Background(), adminUser, Fill(s, old), wait); err != nil {
-			failed("%s: %v", Fill(s, old), err)
+			failed("%v - in %s", err, short(Fill(s, old)))
 			return false
 		}
 	}
 	return true
+}
+
+// short: a statement's head, for a failure's note (the error first: a note is cut at 300 characters)
+func short(sql string) string {
+	if len(sql) > 60 {
+		return sql[:60] + "..."
+	}
+	return sql
 }
 
 func sorted(d []time.Duration) []time.Duration {
