@@ -11,6 +11,8 @@ LOAD_DBT="${LOAD_DBT:-2}"         # load-etl's dbt runners: duckdb + quack throu
 LOAD_BROWSERS="${LOAD_BROWSERS:-2}" # a metadata browser (load-eu's): listings as DBeaver makes them
 LOAD_JDBC="${LOAD_JDBC:-4}"         # acl-clients' JDBC driver (load-us), through the front
 LOAD_QUACK="${LOAD_QUACK:-4}"       # duckdb clients attaching quack through the front (load-eu): the nodes stay closed
+LOAD_CATALOG="${LOAD_CATALOG:-1}"   # spec 028: the administrator changes the catalog while the load runs (0: off)
+LOAD_CATALOG_CYCLE="${LOAD_CATALOG_CYCLE:-30}" # seconds between its cycles
 
 # the JDBC and quack clients' classes: name|weight|rows_min|rows_max|sql (-1: no bound)
 jdbc_classes() {
@@ -72,10 +74,12 @@ job_done() { [ -n "$(k -n "$LOAD_NS" get job "$1" -o jsonpath='{.status.completi
 
 # the classes: each one SQL (with {rand:a:b} / {pick:x|y}), a weight, and what its answer must be
 workload_json() {
-	python3 - "$LOAD_READERS" "$LOAD_OTHERS" "$LOAD_ETLS" "${LOAD_MSSQL:-1}" "$LOAD_BROWSERS" <<'PY'
+	python3 - "$LOAD_READERS" "$LOAD_OTHERS" "$LOAD_ETLS" "${LOAD_MSSQL:-1}" "$LOAD_BROWSERS" "$LOAD_CATALOG" \
+		"$LOAD_CATALOG_CYCLE" "$EU_COUNTRIES" <<'PY'
 import json, sys
 readers, others, etls, mssql = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "1"
 browsers = int(sys.argv[5])
+catalog, cycle, eu = sys.argv[6] == "1", int(sys.argv[7]), sys.argv[8]
 c = {
     # sales (northwind, PostgreSQL): a point read, an aggregate, a join; the slice is the region's countries
     "sales_point": {"sql": "SELECT * FROM orders WHERE order_id = {rand:10248:11077}", "weight": 6, "rows_max": 1},
@@ -158,7 +162,34 @@ principals = [
     {"name": "load-eu-browser", "client": "demo-load-eu", "secret_file": secret("load-eu"), "users": browsers,
      "session": "cookie", "classes": ["meta_tables", "meta_columns"], "think_ms": 3000},
 ]
-print(json.dumps({"principals": [p for p in principals if p["users"] > 0], "classes": c}, indent=1))
+workload = {"principals": [p for p in principals if p["users"] > 0], "classes": c}
+if catalog:
+    # spec 028: each cycle a source (northwind again, under a new alias), a catalog over it with the region's row
+    # filter and the phone's mask - the object grants before the catalog grant, so no reader ever reads it unfiltered
+    rls = "(acl_claim('region') = 'eu') = (ship_country IN (" + eu + "))"
+    workload["catalog"] = {
+        "admin": {"name": "load-admin", "client": "demo-load-admin", "secret_file": secret("load-admin")},
+        "reader": {"name": "load-eu", "client": "demo-load-eu", "secret_file": secret("load-eu")},
+        "cycle_s": cycle, "visible_s": 30, "visible_tries": 5, "keep": 2,
+        "publish": [
+            "CLUSTER ATTACH '' AS dynsrc{i} (TYPE postgres, SECRET load_pg) IN GROUP users COMMENT 'spec 028'",
+            "CREATE VIRTUAL CATALOG dyn{i} COMMENT 'spec 028: cycle {i}'",
+            "CREATE VIRTUAL TABLE dyn{i}.orders AS dynsrc{i}.public.orders",
+            "CREATE VIRTUAL TABLE dyn{i}.customers AS dynsrc{i}.public.customers",
+            "GRANT TABLE dyn{i}.orders TO ROLE load_reader RLS (" + rls + ")",
+            "GRANT TABLE dyn{i}.customers TO ROLE load_reader MASK (phone AS '***')",
+            "GRANT CATALOG dyn{i} TO ROLE load_reader WITH (select)",
+        ],
+        # the reader's slice of the new catalog is its slice of sales (the same table, the same filter), every phone
+        # masked
+        "check": "SELECT (SELECT count(*) FROM dyn{i}.orders) = (SELECT count(*) FROM sales.orders) "
+                 "AND (SELECT count(*) FROM dyn{i}.customers WHERE phone IS DISTINCT FROM '***') = 0",
+        "expect": "true",
+        "revoke": ["REVOKE CATALOG dyn{i} FROM ROLE load_reader"],
+        "probe": "SELECT count(*) FROM dyn{i}.orders",
+        "drop": ["DROP VIRTUAL CATALOG IF EXISTS dyn{i} CASCADE"],
+    }
+print(json.dumps(workload, indent=1))
 PY
 }
 
@@ -174,6 +205,52 @@ wait_rest() {
 	return 1
 }
 
+# collector_counters: the nodes' counters the report compares (spec 028), the collector's last value of each - as
+# [instance, metric, attributes, value]; [] when the collector cannot be read
+collector_counters() {
+	k -n observability exec deploy/otel-collector -c reader -- cat /data/metrics.jsonl 2>/dev/null | python3 -c '
+import json, sys
+names = {"acl.policy.reloads", "acl.policy.cache_loads", "acl.source.cache_resets", "acl.rewrite.duration_sum",
+         "acl.rewrite.duration_count"}
+def val(v):
+    for k in ("stringValue", "intValue", "doubleValue", "boolValue"):
+        if k in v:
+            return v[k]
+last = {}
+for line in sys.stdin:
+    try:
+        doc = json.loads(line)
+    except ValueError:
+        continue
+    for rm in doc.get("resourceMetrics", []):
+        res = {a["key"]: val(a["value"]) for a in rm.get("resource", {}).get("attributes", [])}
+        inst = str(res.get("service.instance.id", "?")).split(":")[0]
+        for sm in rm.get("scopeMetrics", []):
+            for m in sm.get("metrics", []):
+                if m["name"] not in names:
+                    continue
+                for p in m.get("sum", {}).get("dataPoints", []):
+                    attrs = json.dumps({a["key"]: val(a["value"]) for a in p.get("attributes", [])}, sort_keys=True)
+                    last[(inst, m["name"], attrs)] = float(p.get("asInt", p.get("asDouble", 0)))
+print(json.dumps([[i, m, a, v] for (i, m, a), v in last.items()]))
+' || echo "[]"
+}
+
+# catalog_clean: what an earlier run's catalog administrator left (spec 028) - its catalogs dropped, then its sources
+# detached (unused once no catalog reads them: a hot change, no drain), through a users node as the platform's admin
+catalog_clean() {
+	[ -n "$CHECKER" ] || checker_up
+	local pod name
+	pod="$(pods users | head -1)"
+	[ -n "$pod" ] || fail "no node of group users serves"
+	for name in $(as admin "$pod" "SELECT catalog FROM platform.catalogs WHERE catalog LIKE 'dyn%'"); do
+		as admin "$pod" "DROP VIRTUAL CATALOG IF EXISTS $name CASCADE" >/dev/null || fail "the earlier run's catalog $name"
+	done
+	for name in $(as admin "$pod" "SELECT name FROM platform.cluster_items WHERE kind = 'source' AND name LIKE 'dynsrc%'"); do
+		as admin "$pod" "CLUSTER DETACH $name IN GROUP users" >/dev/null || fail "the earlier run's source $name"
+	done
+}
+
 run_load() {
 	step "the load for $LOAD_DURATION through the front: Flight $((LOAD_READERS * 2)) readers, $LOAD_OTHERS others, $LOAD_BROWSERS metadata browsers, $LOAD_ETLS ETL users; JDBC $LOAD_JDBC; quack $LOAD_QUACK; dbt $LOAD_DBT"
 	provider_build load-gen "$LOAD/gen"
@@ -183,7 +260,7 @@ run_load() {
 	LOAD_SECONDS="$(python3 -c "import re,sys; v=sys.argv[1]; print(int(re.match(r'\d+',v).group())*{'s':1,'m':60,'h':3600}[v[-1]])" "$LOAD_DURATION")"
 	namespace "$LOAD_NS"
 	local p args=()
-	for p in load-eu load-us load-etl load-other; do args+=(--from-file="principal-$p=$WORK/secrets/principal-$p"); done
+	for p in load-eu load-us load-etl load-other load-admin; do args+=(--from-file="principal-$p=$WORK/secrets/principal-$p"); done
 	k -n "$LOAD_NS" delete secret principals --ignore-not-found >/dev/null
 	k -n "$LOAD_NS" create secret generic principals "${args[@]}" >/dev/null || fail "the principals' Secret"
 	k -n "$LOAD_NS" delete configmap load --ignore-not-found >/dev/null
@@ -194,8 +271,10 @@ run_load() {
 		--from-file=ca.crt="$WORK/ca.crt" --from-file=jdbc-classes.txt="$WORK/jdbc-classes.txt" \
 		--from-file=quack-classes.txt="$WORK/quack-classes.txt" >/dev/null || fail "the workload's ConfigMap"
 	k -n "$LOAD_NS" delete job gen jdbc quack dbt --ignore-not-found --wait >/dev/null
+	[ "$LOAD_CATALOG" = 0 ] || catalog_clean
 	# the groups at rest first: etl at zero (its idle after its last session), users at one
 	eventually 900 "the groups at rest before the load (etl 0, users 1)" at_rest
+	collector_counters >"$WORK/load/counters-before.json"
 	local began=$SECONDS
 	# the JDBC and quack clients start with the generator, through the front like it: a node takes no client directly
 	# (its NetworkPolicy opens its doors to the front and the operator only)
@@ -262,11 +341,14 @@ YAML
 	local rested="never (within 900 s)"
 	! wait_rest 900 || rested="$((SECONDS - ended)) s"
 	sed '1,/^---$/d' "$WORK/load/gen-$stamp.log" >"$WORK/load/report-$stamp.json"
+	mv "$WORK/load/counters-before.json" "$WORK/load/counters-before-$stamp.json"
+	collector_counters >"$WORK/load/counters-after-$stamp.json"
 	python3 - "$WORK/load/groups-$stamp.log" "$began" "$WORK/load/gen-$stamp.log" "$rested" "$LOAD_DURATION" \
 		"$WORK/load/jdbc-$stamp.log" "$WORK/load/quack-$stamp.log" "$WORK/load/dbt-$stamp.log" \
+		"$WORK/load/counters-before-$stamp.json" "$WORK/load/counters-after-$stamp.json" "${LOAD_CACHE_RESET:-default}" \
 		>"$WORK/load/report-$stamp.md" <<'PY'
 import os, re, sys
-groups, began, gen, rested, duration, jdbc, quack, dbt = sys.argv[1:9]
+groups, began, gen, rested, duration, jdbc, quack, dbt, before, after, reset_mode = sys.argv[1:12]
 lines = [l.split() for l in open(groups) if l.strip()]
 def first(name, test):
     for i, l in enumerate(lines):
@@ -287,6 +369,25 @@ print(f"- etl: from zero to a ready node within ~{etl_s} s of the load's start (
       if etl_up else "- etl: never started")
 print(f"- users: up to {users_max} node(s) under the load")
 print(f"- back at rest (users 1, etl 0) {rested} after the load")
+# spec 028: what the load cost each node, from the collector - the counters' growth over the load
+def counters(path):
+    try:
+        return {(i, m, a): v for i, m, a, v in json.load(open(path))}
+    except (OSError, ValueError):
+        return {}
+b, a = counters(before), counters(after)
+grew = {k: v - b.get(k, 0) for k, v in a.items() if v - b.get(k, 0) > 0}
+nodes = sorted({k[0] for k in grew if "node-users" in k[0] or "node-etl" in k[0]})
+print(f"\nThe nodes during the load (the collector; etl_pg's cache reset: {reset_mode}):\n\n```")
+print(f"{'node':34} {'reloads':>8} {'cache loads':>11} {'rewrite ms':>10}  source resets")
+for n in nodes:
+    get = lambda m: sum(v for (i, mm, _), v in grew.items() if i == n and mm == m)
+    count = get("acl.rewrite.duration_count")
+    mean = get("acl.rewrite.duration_sum") / count / 1000 if count else 0  # the histogram is in microseconds
+    resets = ", ".join(f"{json.loads(at).get('database')}/{json.loads(at).get('level')} {v:.0f}"
+                       for (i, mm, at), v in sorted(grew.items()) if i == n and mm == "acl.source.cache_resets")
+    print(f"{n:34} {get('acl.policy.reloads'):8.0f} {get('acl.policy.cache_loads'):11.0f} {mean:10.2f}  {resets or '-'}")
+print("```" if nodes else "(no counters: the collector was not read)\n```")
 PY
 	redact <"$WORK/load/report-$stamp.md"
 	echo "  the report: $WORK/load/report-$stamp.md (and .json); the groups every 15 s: $WORK/load/groups-$stamp.log"
