@@ -314,10 +314,13 @@ YAML
 	mkdir -p "$WORK/load"
 	local stamp
 	stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-	# the groups while it runs: users' and etl's replicas every 15 s
+	touch "$WORK/load/began-$stamp" # the nodes' logs written from here on are the load's
+	# the groups while it runs: users' and etl's replicas every 15 s - and every node's log from its start, a node the
+	# load scaled up included (a scaled-down node's log is gone with its pod: an error on it was seen only by a client)
 	(
 		while k -n "$LOAD_NS" get job gen >/dev/null 2>&1 &&
 			[ -z "$(k -n "$LOAD_NS" get job gen -o jsonpath='{.status.completionTime}{.status.failed}')" ]; do
+			follow_logs >/dev/null 2>&1 || true
 			printf '%s users=%s etl=%s\n' "$(date -u +%H:%M:%S)" "$(pods users | wc -l | tr -d ' ')" \
 				"$(pods etl | wc -l | tr -d ' ')"
 			sleep 15
@@ -345,15 +348,21 @@ YAML
 	# after it: users back to one node, etl back to zero - each through its drain
 	local rested="never (within 900 s)"
 	! wait_rest 900 || rested="$((SECONDS - ended)) s"
+	# what the nodes' own logs say went wrong while it ran (their stderr: an internal error, an abort), the drains
+	# included - a client sees an error's class, never its node or its stack
+	find "$WORK/logs" -name 'hugr-node-*.log' -newer "$WORK/load/began-$stamp" 2>/dev/null | sort | while read -r f; do
+		grep -H -n -E 'INTERNAL Error|terminate called|what\(\):|Assertion|Abort|FATAL' "$f" 2>/dev/null | head -20
+	done | sed "s|$WORK/logs/||" >"$WORK/load/node-errors-$stamp.log" || true
 	sed '1,/^---$/d' "$WORK/load/gen-$stamp.log" >"$WORK/load/report-$stamp.json"
 	mv "$WORK/load/counters-before.json" "$WORK/load/counters-before-$stamp.json"
 	collector_counters >"$WORK/load/counters-after-$stamp.json"
 	python3 - "$WORK/load/groups-$stamp.log" "$began" "$WORK/load/gen-$stamp.log" "$rested" "$LOAD_DURATION" \
 		"$WORK/load/jdbc-$stamp.log" "$WORK/load/quack-$stamp.log" "$WORK/load/dbt-$stamp.log" \
 		"$WORK/load/counters-before-$stamp.json" "$WORK/load/counters-after-$stamp.json" "${LOAD_CACHE_RESET:-default}" \
+		"$WORK/load/node-errors-$stamp.log" \
 		>"$WORK/load/report-$stamp.md" <<'PY'
 import json, os, re, sys
-groups, began, gen, rested, duration, jdbc, quack, dbt, before, after, reset_mode = sys.argv[1:12]
+groups, began, gen, rested, duration, jdbc, quack, dbt, before, after, reset_mode, node_errors = sys.argv[1:13]
 lines = [l.split() for l in open(groups) if l.strip()]
 def first(name, test):
     for i, l in enumerate(lines):
@@ -393,6 +402,9 @@ for n in nodes:
                        for (i, mm, at), v in sorted(grew.items()) if i == n and mm == "acl.source.cache_resets")
     print(f"{n:34} {get('acl.policy.reloads'):8.0f} {get('acl.policy.cache_loads'):11.0f} {mean:10.2f}  {resets or '-'}")
 print("```" if nodes else "(no counters: the collector was not read)\n```")
+errors = open(node_errors).read().strip() if os.path.exists(node_errors) else ""
+print("\nThe nodes' logs: " + ("an internal error or an abort while the load ran:\n\n```\n" + errors + "\n```"
+                               if errors else "no internal error, no abort"))
 PY
 	redact <"$WORK/load/report-$stamp.md"
 	echo "  the report: $WORK/load/report-$stamp.md (and .json); the groups every 15 s: $WORK/load/groups-$stamp.log"
