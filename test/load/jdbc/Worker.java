@@ -182,7 +182,7 @@ public class Worker {
 				}
 				try {
 					if (conn != null) {
-						conn.close(); // the session closes with it
+						conn.close(); // the session closes with it (acl-jdbc 0.1.2, acl-clients spec 017: CloseSession on close)
 					}
 				} catch (Exception ignored) {
 				}
