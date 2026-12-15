@@ -98,10 +98,10 @@ hugr-platform:
       node:
         # the node the release pins, its DuckDB global.duckdbVersion (hugr-node v0.4.0: DuckDB v2.0.0); its catalog
         # schema (catalogSchema, catalogMinReader) is hugr-platform's value of the same release
-        image: ghcr.io/hugr-lab/hugr-node:v0.6.0
+        image: ghcr.io/hugr-lab/hugr-node:v0.6.2
         duckdbVersion: "{{ .Values.global.duckdbVersion }}"
         # spec 024: hugr_node from hugr-node's repository (GitHub Pages, hugr-node spec 058), the image's release
-        extension: {source: hugr, version: v0.6.0}
+        extension: {source: hugr, version: v0.6.2}
       idp:
         issuer: "{{ .Values.global.idp.issuer }}"
       # the given tresor, or the own one

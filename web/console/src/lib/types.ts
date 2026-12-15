@@ -470,6 +470,42 @@ export interface SourceRefreshed {
   table?: string
 }
 
+/** spec 025 part 2: one level of a catalog's cache reset scripts (duckdb-acl spec 215) - its script (shown false: the
+ * node shows this reader no script, the policy bundle's alone; '' resets nothing at that level), and whether it is the
+ * catalog's own or its extension's default */
+export interface CacheResetLevel {
+  level: 'TABLE' | 'SCHEMA' | 'SOURCE'
+  sql: string
+  shown: boolean
+  origin: 'set' | 'default'
+}
+
+/** a physical catalog as the node lists it: its extension's type ('' when not attached there), its levels, and the
+ * version an edit is made from */
+export interface CacheResetSource {
+  database: string
+  type: string
+  attached: boolean
+  levels: CacheResetLevel[]
+  version: string
+}
+
+/** `GET policy/source-cache-resets?group=`: the node that answered, its group, and its catalogs */
+export interface CacheResetsRead {
+  node: string
+  group: string
+  sources: CacheResetSource[]
+}
+
+/** a level's edit: its script set ('' resets nothing there) or back to the default; group is the one read */
+export interface CacheResetForm {
+  group: string
+  database: string
+  level: CacheResetLevel['level']
+  op: 'set' | 'default'
+  sql: string
+}
+
 /** the script as stored (with its version), and the sessions a trial may be of: for a group's script its roles, for a
  * role's the groups it is served on */
 export interface SessionScriptRead {

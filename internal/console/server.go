@@ -157,6 +157,11 @@ func (s *Server) Handler() http.Handler {
 	// spec 025: a source's cache reset on every node (duckdb-acl spec 214), the cluster bundle's
 	mux.Handle("POST "+APIPrefix+"policy/sources/{database}/refresh",
 		s.person(func(r Rights) bool { return r.Infrastructure }, s.sourceRefresh))
+	// spec 025 part 2: each attached catalog's cache reset scripts (duckdb-acl spec 215's view), read on a node of the
+	// group shown by whoever the node lets read the view; written by the policy bundle
+	mux.Handle("GET "+APIPrefix+"policy/source-cache-resets", s.person(nil, s.sourceCacheResetsRead))
+	mux.Handle("POST "+APIPrefix+"policy/source-cache-reset/preview", s.person(policyRight, s.sourceCacheResetPreview))
+	mux.Handle("POST "+APIPrefix+"policy/source-cache-reset", s.person(policyRight, s.sourceCacheResetWrite))
 	mux.Handle("GET "+APIPrefix+"policy/functions/{function}", s.person(nil, s.policyCall))
 	// spec 007 stage 2c: the grant editor - read a grant, see its statements, write them, check them; the node judges
 	// spec 013: a resource group's limits, comment, default mark and roles - with or without a group of nodes

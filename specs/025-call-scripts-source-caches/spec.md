@@ -122,6 +122,32 @@ session's.
     `acl.source.cache_resets{database="sales"}`, from at least two nodes (both groups), and the orchestrator's
     `source.refresh` record with the person.
 
+## As built (part 2, 2026-12-13)
+
+- **The view.** `platform.source_cache_resets` (duckdb-acl spec 215, 3183f7e) is read on a node of the group the
+  person picks (`GET policy/source-cache-resets?group=`; none: any node that seats the person). The answer names that
+  node and its group, because attached catalogs are a node's own.
+  - The read is offered to whoever the node lets read the view (console_info's `my_views`). A reader the node shows
+    no script (sql NULL) sees "not shown" and no edit.
+  - A catalog's version digests its three levels: each one's script as shown, whether it is shown, and its origin.
+- **The edit** (the policy bundle):
+  - `POST policy/source-cache-reset/preview` composes `CALL platform.set_source_cache_reset('<db>', '<LEVEL>',
+    '<sql>')`, or `CALL platform.drop_source_cache_reset('<db>', '<LEVEL>')` for "back to the default";
+  - every value is a literal, and the level is one of TABLE, SCHEMA, SOURCE;
+  - an empty script is written as `''`, nothing at that level; a blank one is refused;
+  - the write runs only the statement shown, while the catalog is as read: 409 `resets_changed` otherwise, 409
+    `not_shown` for another statement;
+  - a default that is already the level's, a script as stored, and a level whose script the node does not show are
+    refused before any node writes.
+- **No orchestrator record.** As for the other policy editors, acl's own `written` event records the write. A refused
+  write is logged with the catalog and the level, never the script.
+- **The web.** The Sources page has a "Cache reset scripts" section: a group picker (the fleet's groups), each
+  catalog's levels with a set/default badge, and an edit dialog that previews the statement. The Sources part is
+  also offered to a reader of the view.
+- **Remaining:** the demo check `check_source_cache_resets` (test/demo/lib/callscripts.sh) is written but not in
+  run_checks. The demo's node (hugr-node v0.6.0) lacks spec 215; it is wired at the hugr-node re-pin that carries it,
+  and then this spec is implemented.
+
 ## Alternatives considered
 
 - **Detecting schema changes in the orchestrator** (polling the sources): it would need the sources' credentials in
