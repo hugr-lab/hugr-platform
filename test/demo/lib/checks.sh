@@ -1332,6 +1332,7 @@ run_checks() {
 	check_policy_notices
 	check_user_context_scripts
 	check_source_refresh
+	check_source_cache_resets
 	check_no_secrets
 	echo
 	echo "PASS: the platform in one cluster ($PROVIDER)"

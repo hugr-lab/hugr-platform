@@ -79,9 +79,9 @@ cr_edit() {
 }
 
 # check_source_cache_resets (spec 025 part 2): the sales source's cache reset scripts read on a node of group a - its
-# extension's defaults (PostgreSQL: the source level alone) - its TABLE level set from the console, read back as set,
-# then back to its default. Written for the node that carries duckdb-acl spec 215 (its view
-# platform.source_cache_resets); not in run_checks until the demo's node does.
+# extension's defaults (PostgreSQL: that attachment cleared at every level, duckdb-acl spec 216) - its TABLE level set
+# from the console, read back as set, then back to its default (duckdb-acl spec 215's platform.source_cache_resets,
+# hugr-node v0.6.2)
 check_source_cache_resets() {
 	step "a source's cache reset scripts from the console (spec 025 part 2, duckdb-acl spec 215)"
 	local out version script="SELECT count(*) FROM postgres_query(\${database}, 'SELECT 1', clear_catalog_cache := true)"
