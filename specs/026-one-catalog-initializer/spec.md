@@ -107,7 +107,7 @@ start, "сначала что бы стартанула одна нода (ка�
   - sqllogictest of the plan: the init step appears only with `initialize`.
 - **The demo** (`check_entry`): group a with two replicas and group b start at once on a fresh install - exactly one
   node logs `first policy: written`, the others' waits are counted, and no node container restarted. It needs the node
-  with hugr-node spec 059.
+  with hugr-node spec 059: the charts pin hugr-node v0.6.3.
 
 ## Alternatives considered
 
