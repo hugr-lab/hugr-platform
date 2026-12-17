@@ -47,20 +47,23 @@ function CopyField({ label, value }: { label: string; value: string }) {
 type Discovery = { kind: 'loading' } | { kind: 'read'; clients: AdvertisedClient[] } | { kind: 'failed' }
 
 export function Connect() {
-  const { config } = useApp()
+  const { config, session } = useApp()
   const front = config.front
   const [discovery, setDiscovery] = useState<Discovery>({ kind: 'loading' })
   useEffect(() => {
     let live = true
-    // the door's own document, through the console's origin (it forwards /.well-known/quack-auth to the front)
-    fetch('/.well-known/quack-auth', { headers: { Accept: 'application/json' } })
+    // the door's own document, through the console's origin: it forwards /.well-known/quack-auth to the front for a
+    // person signed in to it (spec 007's quack mount), so the request carries the person's token for the nodes
+    session.getToken(config.audiences.nodes)
+      .then((token) => fetch('/.well-known/quack-auth', { headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+        credentials: 'omit', cache: 'no-store' }))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((doc) => live && setDiscovery({ kind: 'read', clients: advertisedClients(doc).filter((c) => c.client_id && c.flows.length) }))
       .catch(() => live && setDiscovery({ kind: 'failed' }))
     return () => {
       live = false
     }
-  }, [])
+  }, [session, config.audiences.nodes])
   return (
     <div className="flex max-w-[760px] flex-col gap-8">
       <div className="flex flex-col gap-2">

@@ -59,7 +59,8 @@ site.
   `ALTER CLIENT`, from the SQL page. The docs give the statement. The first policy is written once and is never
   re-applied.
 - **The card names the client the door advertises.** The browser reads the quack door's `GET /.well-known/quack-auth`
-  under the console's own origin, which already forwards it to the front (spec 007's quack mount). It is the same
+  under the console's own origin, which already forwards it to the front for a person signed in to it (spec 007's quack
+  mount): the request carries the person's token for the nodes, as the SQL page's does. It is the same
   document the Flight door's `discover-auth` handshake answers (duckdb-acl spec 064), unauthenticated and composed live
   from the policy, so the card says only what the plugin will find.
 

@@ -362,7 +362,8 @@ check_console() {
 	[ "$(grep -c 'BEGIN CERTIFICATE' <<<"$out")" -ge 1 ] && ! grep -q 'PRIVATE KEY' <<<"$out" ||
 		fail "ca.pem is not the internal CA's certificate alone"
 	if [ -n "${DEMO_DESKTOP_CLIENT:-}" ]; then
-		out="$(console_get /.well-known/quack-auth)" || fail "the door's discovery through the console"
+		# as a person who administers nothing - the Connect page's reader; the console's quack mount takes a signed-in person
+		out="$(console_api analyst-a GET /.well-known/quack-auth)" || fail "the door's discovery through the console"
 		json_true "$out" "any(c.get('client_id') == a[0] and 'authcode' in c.get('flows', []) for i in r['issuers'] for c in i.get('clients', []))" \
 			"$DEMO_DESKTOP_CLIENT" || fail "the door advertises no client $DEMO_DESKTOP_CLIENT through the console: $out"
 	fi
