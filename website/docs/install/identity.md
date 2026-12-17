@@ -103,8 +103,11 @@ DBeaver and the JDBC driver sign a person in with an application of their own. T
 - the device authorization grant on;
 - audience mappers for the nodes' audience and every group's client.
 
-Its tokens count once the policy has a client for it: list it in `platform.spec.firstPolicy.clients`, or add it later
-with `CREATE CLIENT`. The tools' side: [DBeaver](../connect/dbeaver.md), [JDBC](../connect/jdbc.md).
+Its tokens count once the policy has a client for it: list it in `platform.spec.firstPolicy.clients` with the flows
+people sign in with (`{name: desktop, clientID: hugr-desktop, flows: [authcode, device]}`; add `password` only if the
+IdP allows the password grant), or add it later with `CREATE CLIENT … CLIENT ID … FLOWS …`. With flows the doors
+advertise it, and the tools need nothing but the front's host and port. The tools' side:
+[DBeaver](../connect/dbeaver.md), [JDBC](../connect/jdbc.md).
 
 ### tresor's exchange client
 

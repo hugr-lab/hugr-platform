@@ -5,6 +5,11 @@ This page covers what is the platform's: the front's address, the client people 
 plugin's general setup and everything it shows are on duckdb-acl's
 [DBeaver page](https://hugr-lab.github.io/duckdb-acl/clients/dbeaver/).
 
+The console's **Connect** page says the same for your platform: the update site, the front's host and port, the
+platform's CA when the front's certificate is its own, and the clients the door signs you in with (see
+[the console](../console.md#connect)). It shows the address once the installer gives it (`front.address`, see
+[the charts](../install/charts.md)).
+
 ## Install the plugin
 
 From the update site, once:
@@ -45,9 +50,18 @@ connection stays on that node (see [Which node a connection lands on](./front.md
 ## The client you sign in with
 
 The plugin asks the door which issuer and client to sign in with, so the connection needs only host and port. The door
-advertises a policy client that has a `CLIENT ID` and `FLOWS`. The platform's first policy writes none: its clients
-(the console's and those of `firstPolicy.clients`) accept tokens only. An administrator adds the client people's tools
-sign in with.
+advertises a policy client that has a `CLIENT ID` and `FLOWS`. The console's client accepts tokens only. A client of
+`firstPolicy.clients` with `flows` is written with its id and flows by the node that writes the first policy (hugr-node
+v0.6.5 or later), so a platform installed with one advertises it from the start:
+
+```yaml
+platform:
+  spec:
+    firstPolicy:
+      clients: [{name: desktop, clientID: <desktop-client-id>, flows: [authcode, device]}]
+```
+
+A catalog that already has its policy gets the client from SQL (below): the first policy is written once.
 
 At the IdP, that client is a public client that allows:
 
@@ -58,8 +72,8 @@ At the IdP, that client is a public client that allows:
 
 Its tokens carry the nodes' audience. See [Identity](../install/identity.md) for Keycloak and Entra.
 
-In the policy, a client for it, written for example on the console's [SQL page](../console.md#the-sql-page) by a
-holder of the `policy` bundle:
+In a policy that has no such client, an administrator writes it, for example on the console's
+[SQL page](../console.md#the-sql-page) as a holder of the `policy` bundle:
 
 ```sql
 CREATE CLIENT desktop ISSUER <issuer> AUDIENCES ('<nodes-audience>') AZP ('<desktop-client-id>')

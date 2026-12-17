@@ -68,6 +68,7 @@ Kubernetes write) or by the node (for its own actions).
 | Write resource groups, session and user context scripts, cache reset scripts, a group's place in the policy | `policy` |
 | SQL | any of the pages above |
 | Secrets, Extensions | tresor-server's and kista's own answer |
+| Connect | nothing: everyone signed in |
 
 `passthrough` gives what `cluster` and `policy` give here. The first policy's `platform_admin` holds `cluster`,
 `policy` and `passthrough`. The bundles are duckdb-acl's: see its
@@ -314,6 +315,22 @@ When `hugr_door` does not serve you, the page runs nothing and says: tresor serv
 (`door.grants`). See [Installing the charts](./install/charts.md).
 
 To connect DBeaver, the duckdb CLI or a program instead, start at [The front](./connect/front.md).
+
+## Connect
+
+**Connect** says how to reach the platform from DBeaver, for everyone signed in. A person whose rights open no other
+page lands on it.
+
+- **The plugin**: the update site to add in DBeaver, and a link to the latest release, whose zip installs offline.
+- **The connection**: the front's host and Flight SQL port, from `spec.front.address` (the chart's `front.address`).
+  Without it the page says the platform does not know its public address.
+- **The platform's CA**: a download of the internal CA's certificate (`/api/v1/console/ca.pem`), shown when the
+  front's certificate is issued by it (the chart issues it so when it is given neither `front.secretName` nor
+  `front.issuerRef`).
+- **Signing in**: the clients the door advertises, read from its discovery document through the console. A warning
+  says when it advertises none, and DBeaver could not sign you in.
+
+The details are on [DBeaver](./connect/dbeaver.md).
 
 ## Secrets and Extensions
 
