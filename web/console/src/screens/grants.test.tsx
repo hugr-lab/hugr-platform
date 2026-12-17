@@ -5,7 +5,7 @@ import { Api } from '../lib/api'
 import type { Session } from '../lib/auth'
 import { AppContext } from '../lib/context'
 import type { Config, GrantForm, Rights } from '../lib/types'
-import { GrantDialog, Written, formProblem, namesOf } from './GrantDialog'
+import { GrantDialog, Written, formProblem, namesOf, toggledCaps } from './GrantDialog'
 
 // jsdom has no showModal: a <dialog> stays closed there, and its content is found with hidden: true
 
@@ -101,6 +101,19 @@ describe('the grant editor (spec 007 stage 2c)', () => {
     await waitFor(() => expect(sent).toHaveLength(3))
     expect(sent[2].body).toMatchObject({ version: 'v1', form: { op: 'revoke', role: 'r', target: 't' },
       statements: ['REVOKE OBJECT "c"."t" FROM ROLE "r"'] })
+  })
+
+  it('keeps trace and a capability it does not know when another box is ticked (duckdb-acl spec 222)', async () => {
+    expect(toggledCaps(['trace', 'select'], 'insert', true)).toEqual(['select', 'insert', 'trace'])
+    expect(toggledCaps(['select', 'next_cap'], 'insert', true)).toEqual(['select', 'insert', 'next_cap'])
+    expect(toggledCaps(['select', 'trace', 'next_cap'], 'trace', false)).toEqual(['select', 'next_cap'])
+    const read = { exists: true, version: 'v3', grant: { level: 'catalog', role: 'r', catalog: 'c', caps: ['select', 'trace', 'next_cap'] } }
+    const { sent } = show({ level: 'catalog', catalog: 'c', role: 'r' }, read)
+    await waitFor(() => expect((screen.getByLabelText('trace') as HTMLInputElement).checked).toBe(true))
+    fireEvent.click(screen.getByLabelText('insert'))
+    fireEvent.click(screen.getByRole('button', { name: 'Show the statements', hidden: true }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect((sent[0].body as { form: GrantForm }).form.caps).toEqual(['select', 'insert', 'trace', 'next_cap'])
   })
 
   it('offers only the revoke of a grant the node could not read', async () => {
