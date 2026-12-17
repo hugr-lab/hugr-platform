@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -109,5 +110,47 @@ func TestConnectFront(t *testing.T) {
 	}
 	if w := getRaw(h, APIPrefix+"ca.pem"); w.Code != http.StatusNotFound {
 		t.Fatalf("the CA served for the administrator's certificate: %d", w.Code)
+	}
+}
+
+// discoveringNodes answers a door's discovery document, or fails for the nodes it names
+type discoveringNodes struct {
+	*fakeNodes
+	fail  map[string]bool
+	asked []string
+}
+
+func (d *discoveringNodes) Discover(_ context.Context, node fleet.Node) ([]byte, error) {
+	d.asked = append(d.asked, node.Label)
+	if d.fail[node.Label] {
+		return nil, errUnreachable
+	}
+	return []byte(`{"issuers":[{"name":"corp","clients":[{"name":"desktop","client_id":"hugr-desktop","flows":["authcode","device"]}]}]}`), nil
+}
+
+// spec 030: the Connect page's clients - a node's Flight door's discovery, from the first node that answers, for anyone
+// signed in; the person's token is not what the door is asked with
+func TestConnectDiscovery(t *testing.T) {
+	h := newHarness(t, observeInfo, node("hugr-node-etl-a", "etl"), node("hugr-node-general-a", "general"))
+	d := &discoveringNodes{fakeNodes: h.nodes, fail: map[string]bool{}}
+	h.server.Nodes = d
+	code, out, _ := h.do(t, "GET", APIPrefix+"connect", opsToken, "")
+	doc, _ := out["discovery"].(map[string]any)
+	if code != 200 || doc == nil || len(doc["issuers"].([]any)) != 1 {
+		t.Fatalf("the door's discovery: %d %v", code, out)
+	}
+	// the first node unreachable: the next one answers
+	d.fail[d.asked[0]] = true
+	d.asked = nil
+	if code, out, _ = h.do(t, "GET", APIPrefix+"connect", opsToken, ""); code != 200 || len(d.asked) != 2 {
+		t.Fatalf("a node that does not answer, then one that does: %d %v %v", code, out, d.asked)
+	}
+	// none answers: 503, named
+	d.fail = map[string]bool{"hugr-node-etl-a": true, "hugr-node-general-a": true}
+	if code, out, _ = h.do(t, "GET", APIPrefix+"connect", opsToken, ""); code != http.StatusServiceUnavailable || out["error"] != "no_node" {
+		t.Fatalf("no node answers: %d %v", code, out)
+	}
+	if code, _, _ = h.do(t, "GET", APIPrefix+"connect", "", ""); code != http.StatusUnauthorized {
+		t.Fatalf("the clients without a sign-in: %d", code)
 	}
 }

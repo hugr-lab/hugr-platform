@@ -58,11 +58,12 @@ site.
 - **A catalog that already has its policy** gets the client by `CREATE CLIENT … CLIENT ID … FLOWS …`, or an
   `ALTER CLIENT`, from the SQL page. The docs give the statement. The first policy is written once and is never
   re-applied.
-- **The card names the client the door advertises.** The browser reads the quack door's `GET /.well-known/quack-auth`
-  under the console's own origin, which already forwards it to the front for a person signed in to it (spec 007's quack
-  mount): the request carries the person's token for the nodes, as the SQL page's does. It is the same
-  document the Flight door's `discover-auth` handshake answers (duckdb-acl spec 064), unauthenticated and composed live
-  from the policy, so the card says only what the plugin will find.
+- **The card names the client the door advertises.** The console's server reads a node's Flight door's discovery
+  document - its `discover-auth` handshake (duckdb-acl spec 064), asked with no bearer, as the plugin asks it - from the
+  first node of the platform that answers, and serves it at `GET /api/v1/console/connect` to anyone signed in. Every
+  node has the Flight door; the quack door's `/.well-known/quack-auth`, the same document, is only on a group with
+  `doors.quack` (the demo's check found a platform with none). It is composed live from the policy, so the card says
+  only what the plugin will find.
 
 ### The card
 

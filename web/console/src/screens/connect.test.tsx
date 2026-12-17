@@ -22,13 +22,13 @@ const desktop = { issuers: [{ name: 'corp', issuer: 'https://idp/realms/corp',
 function show(front: Config['front'], discovery: { status: number; body?: unknown }) {
   const config = { platform: 'corp', audiences: { nodes: 'hugr-nodes' }, mounts: {}, links: [], scopes: [], front } as unknown as Config
   const asked: string[] = []
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    asked.push(`${url} ${(init?.headers as Record<string, string>)?.Authorization ?? 'no token'}`)
-    return new Response(JSON.stringify(discovery.body ?? {}), { status: discovery.status })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    asked.push(url)
+    return new Response(JSON.stringify(discovery.status === 200 ? { discovery: discovery.body ?? {} } : { error: 'no_node', message: 'no node' }),
+      { status: discovery.status })
   }))
-  const session = { getToken: async (audience: string) => `token-for-${audience}` } as unknown as Session
   render(
-    <AppContext.Provider value={{ config, session, api: new Api({ getToken: async () => 't' }, 'hugr-nodes'), rights }}>
+    <AppContext.Provider value={{ config, session: {} as Session, api: new Api({ getToken: async () => 't' }, 'hugr-nodes'), rights }}>
       <MemoryRouter><Connect /></MemoryRouter>
     </AppContext.Provider>,
   )
@@ -50,9 +50,8 @@ describe('connect from DBeaver (spec 030)', () => {
     expect(screen.getByRole('link', { name: 'Download the CA' }).getAttribute('href')).toBe('/api/v1/console/ca.pem')
     await waitFor(() => expect(screen.getByRole('list', { name: 'Clients the door signs you in with' }).textContent)
       .toContain('desktop at corp: authcode, device'))
-    // the door's own document, through the console's origin with the person's token for the nodes (the console's quack
-    // mount lets only a signed-in person through) - never a request elsewhere
-    expect(asked).toEqual(['/.well-known/quack-auth Bearer token-for-hugr-nodes'])
+    // the door's own document, read by the console's server from a node - never a request elsewhere
+    expect(asked).toEqual(['/api/v1/console/connect'])
   })
 
   it('says the platform does not know its address, offers no CA for the administrator\'s certificate', async () => {

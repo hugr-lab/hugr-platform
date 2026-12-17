@@ -141,6 +141,8 @@ func (s *Server) Handler() http.Handler {
 	// spec 030: the internal CA's certificate, for a client of the front - public, as the config is
 	mux.HandleFunc("GET "+APIPrefix+"ca.pem", s.caPEM)
 	mux.Handle("GET "+APIPrefix+"me", s.person(nil, s.me))
+	// spec 030: the clients a door signs people in with, for the Connect page - anyone signed in
+	mux.Handle("GET "+APIPrefix+"connect", s.person(nil, s.connect))
 	mux.Handle("GET "+APIPrefix+"groups", s.person(func(r Rights) bool { return r.Fleet }, s.groups))
 	// spec 006: the groups themselves - the cluster bundle's, as a scale; a group's place in the policy - the node's
 	// to judge, offered to the policy bundle
@@ -446,6 +448,38 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	answer(w, out)
+}
+
+// connect is what the Connect page needs from a node (spec 030): its Flight door's discovery document, the issuers
+// and the clients a driver signs a person in with - read from a node of this platform, the first that answers. The
+// document is what the door serves to anyone; the person's token is not sent with it.
+func (s *Server) connect(w http.ResponseWriter, r *http.Request, _ string, _ *person) {
+	reader, ok := s.Nodes.(discoveryReader)
+	if !ok {
+		problem(w, http.StatusNotFound, "no_discovery", "this console reads no door's discovery")
+		return
+	}
+	view, err := s.platformView(r.Context())
+	if err != nil || view == nil || len(view.Nodes()) == 0 {
+		problem(w, http.StatusServiceUnavailable, "no_node", "no node of this platform answers now")
+		return
+	}
+	var last error
+	for _, n := range view.Nodes() {
+		doc, err := reader.Discover(r.Context(), *n)
+		if err != nil {
+			last = err
+			continue
+		}
+		var parsed map[string]any
+		if json.Unmarshal(doc, &parsed) != nil {
+			last = errors.New("the door's discovery document is not JSON")
+			continue
+		}
+		answer(w, map[string]any{"discovery": parsed})
+		return
+	}
+	problem(w, http.StatusServiceUnavailable, "no_node", "no node answered with its door's discovery: "+personMessage(last))
 }
 
 // caPEM is the internal CA's certificate (spec 030): only its CERTIFICATE blocks, never a key or anything else the
