@@ -236,6 +236,22 @@ Its install text moves to `install/*`.
 - **Read through once, on a fresh cluster:** install by the pages alone (kind, the demo's IdP), then connect DBeaver and
   run the dbt example by the pages. Every place the pages were not enough is fixed before the release.
 
+  **Done 2026-12-17, in part.** On minikube, installed by the load test's harness (not by the pages), with nodes of
+  hugr-node v0.6.4. These steps followed `etl/debugging.md` and `etl/dbt.md` as written:
+  - `ALTER GRANT … SET CAPS` with `trace` and `explain`, through the front as the load's administrator;
+  - `dbt run` of `test/load/dbt` in the cluster, with `on-run-start: SET SESSION TRACE FOR 30 MINUTES` and
+    `+pre-hook: SET acl_lineage_job = 'dbt.<model>'`: on a `CONNECT`ed cursor both reach the node as written. Before
+    the grant, the hook was refused for the missing capability. After it, all four models passed, `landing_daily`'s S3
+    files read as the user included;
+  - a new quack session read its 35 records from `platform.traces`, with timings and `explained`.
+
+  Not done by hand: installing from the pages alone, and DBeaver (a desktop application). The demo's checks cover the
+  console's Connect data (spec 030).
+
+  Found on the way: a quack client attached to a loopback host (`localhost`, a `kubectl port-forward`) speaks plain
+  HTTP, and the front refuses it. Reaching the front through a port-forward needs a name that is not loopback. This
+  is quack's rule, and `connect/duckdb-cli.md` says so.
+
 ## Alternatives considered
 
 - **Move hugr-node's docs here.** One repository for all the text, but a node change would then need a second PR here

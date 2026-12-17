@@ -6,7 +6,11 @@ itself is on duckdb-acl's [duckdb + quack page](https://hugr-lab.github.io/duckd
 
 ## Before you start
 
-- **The address**: `quack:<front-host>:9494` (see [The front](./front.md#the-address)).
+- **The address**: `quack:<front-host>:9494` (see [The front](./front.md#the-address)). The host must not be a
+  loopback one: a quack client attached to `localhost` or `127.0.0.1` speaks plain HTTP (duckdb-acl's
+  [quack page](https://hugr-lab.github.io/duckdb-acl/clients/quack/)), and the front, which serves TLS only, refuses it.
+  A `kubectl port-forward` to the front does not work for quack for that reason; DBeaver and the JDBC driver (Flight)
+  are not affected.
 - **A quack door on your group**: the front seats a quack client only on a node whose group opens the quack door
   (`doors.quack: true`). Without one you get the front's "no node" refusal.
 - **The DuckDB release the nodes run** (`duckdbVersion` in the chart's values, v2.0.1 by default). The load test's
