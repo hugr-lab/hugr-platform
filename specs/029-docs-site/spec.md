@@ -1,6 +1,6 @@
 # Spec 029: the platform's documentation - one site for the platform and its node
 
-- **Status**: accepted (2026-12-17)
+- **Status**: implemented (accepted and built 2026-12-17; the node's pages from hugr-node v0.6.5)
 - **Date**: 2026-12-17
 
 ## Summary
