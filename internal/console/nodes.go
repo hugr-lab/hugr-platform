@@ -222,6 +222,42 @@ func (p *Pool) Load(ctx context.Context, node fleet.Node, token string) (map[str
 	return FlatLoad(report)
 }
 
+// discoveryReader reads a door's discovery document (spec 030).
+type discoveryReader interface {
+	Discover(ctx context.Context, node fleet.Node) ([]byte, error)
+}
+
+// Discover is the node's Flight door's discovery document (duckdb-acl spec 064): a Handshake whose payload is
+// discover-auth, asked with no bearer - it is what the door answers to anyone before a sign-in - and so in no session.
+func (p *Pool) Discover(ctx context.Context, node fleet.Node) ([]byte, error) {
+	if node.FlightPort == 0 || node.Address == "" {
+		return nil, errUnreachable
+	}
+	client, err := p.client(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, p.timeout())
+	defer cancel()
+	stream, err := client.Client.Handshake(ctx)
+	if err != nil {
+		return nil, nodeError(err)
+	}
+	if err := stream.Send(&flight.HandshakeRequest{Payload: []byte("discover-auth")}); err != nil && !errors.Is(err, io.EOF) {
+		return nil, nodeError(err)
+	}
+	_ = stream.CloseSend()
+	answer, err := stream.Recv()
+	if errors.Is(err, io.EOF) {
+		return nil, errNoAnswer
+	}
+	if err != nil {
+		return nil, nodeError(err)
+	}
+	_, _ = stream.Recv()
+	return answer.GetPayload(), nil
+}
+
 func (p *Pool) handshakeLoad(ctx context.Context, client *flightsql.Client, label, token string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, p.timeout())
 	defer cancel()

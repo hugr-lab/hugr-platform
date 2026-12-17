@@ -49,6 +49,17 @@ refuses "an install naming no door" "hugrInit.door.scopes names the quack doors"
 refuses "an install naming nobody at the doors" "hugrInit.door.grants names who may use" \
 	--set 'hugr-platform.hugrInit.door.grants=null'
 refuses "Entra's api:// URI as the doors' audience" "not its api:// URI" --set 'hugr-platform.hugrInit.door.audience='
+# spec 030: the front's address for the console's card; its certificate the internal CA's unless the installer brings one
+renders "the front's certificate is the internal CA's when none is brought" '^      internalCA: true$'
+renders "the front's address passes to the platform" '^      host: hugr[.]example[.]org$' --set 'hugr-platform.front.address.host=hugr.example.org'
+refuses "a loopback front address" "is a loopback address" --set 'hugr-platform.front.address.host=127.0.0.1'
+render --set 'hugr-platform.front.secretName=hugr-front-corp' >"$OUT" || fail "the administrator's certificate: the render failed"
+! grep -Eq '^      internalCA: true$' "$OUT" || fail "the administrator's certificate is marked the internal CA's"
+render --set 'hugr-platform.platform.spec.front.certificate.secretName=hugr-front-corp' >"$OUT" ||
+	fail "the platform's own front Secret: the render failed"
+! grep -Eq '^      internalCA: true$' "$OUT" || fail "a front Secret named in the platform's spec is marked the internal CA's"
+echo "ok: a front Secret named in the platform's spec is not the internal CA's"
+echo "ok: the administrator's own certificate is not the internal CA's"
 # spec 017: the nodes use every native user, by the rule hugr-init writes; none without their principal
 renders "hugr-init gives the nodes use of the native users" '^      nodesPrincipal: "role:hugr_node"$'
 render --set global.idp.nodesPrincipal= >"$OUT" || fail "an external tresor without the nodes' principal: the render failed"

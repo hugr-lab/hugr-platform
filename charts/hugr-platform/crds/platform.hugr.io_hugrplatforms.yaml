@@ -279,6 +279,22 @@ spec:
                             its tokens'' azp.'
                           minLength: 1
                           type: string
+                        flows:
+                          description: |-
+                            Flows people sign in with by this client (spec 030, hugr-node spec 063): the first policy writes it with its id and
+                            these flows, and the doors advertise it - DBeaver and the JDBC driver need nothing but the front's address. A
+                            public client at the IdP (PKCE with a loopback redirect, the device code); none: the client is token-only.
+                          items:
+                            description: ClientFlow is a sign-in flow a door advertises
+                              for a client (duckdb-acl spec 064).
+                            enum:
+                            - authcode
+                            - device
+                            - password
+                            type: string
+                          maxItems: 3
+                          type: array
+                          x-kubernetes-list-type: set
                         name:
                           description: Name of the client in the policy.
                           pattern: ^[A-Za-z0-9_-]{1,63}$
@@ -335,6 +351,34 @@ spec:
                 description: Front is the clients' one address for the nodes' doors
                   (spec 002); without it the operator builds no front.
                 properties:
+                  address:
+                    description: |-
+                      Address is where the clients reach the front (spec 030): the console shows it to people. The platform cannot
+                      know it - a load balancer's name, a DNS record - so the installer gives it; without it the console shows none.
+                    properties:
+                      flightPort:
+                        description: 'FlightPort the clients reach the Flight SQL
+                          door on. Default: the front''s flightPort.'
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                      host:
+                        description: 'Host the clients connect to: a DNS name or an
+                          IP address, no scheme, port or path.'
+                        maxLength: 253
+                        pattern: ^([A-Za-z0-9]([-A-Za-z0-9]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([-A-Za-z0-9]{0,61}[A-Za-z0-9])?)*$|^[0-9a-fA-F:.]+$
+                        type: string
+                      quackPort:
+                        description: 'QuackPort the clients reach the quack door on.
+                          Default: the front''s quackPort.'
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    required:
+                    - host
+                    type: object
                   caBundle:
                     description: |-
                       CABundle verifies the nodes' doors (their group's certificate, spec 001 decision 3). Default: the platform's
@@ -359,6 +403,11 @@ spec:
                       Certificate is the Secret (kubernetes.io/tls) of the public certificate the clients see - the administrator's,
                       or the secretName of a cert-manager Certificate. Default hugr-front.
                     properties:
+                      internalCA:
+                        description: |-
+                          InternalCA says the certificate is issued by the platform's internal CA (the chart sets it when it issues the
+                          front's certificate from the internal issuer): the console then offers that CA to the clients (spec 030).
+                        type: boolean
                       secretName:
                         description: |-
                           SecretName is hugr-front or starts with hugr-front-: the front mounts no other Secret of the namespace (the

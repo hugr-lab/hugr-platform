@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Boxes, KeyRound, Layers, LogOut, Moon, Package, ScrollText, SlidersHorizontal, SquareTerminal, Sun } from 'lucide-react'
+import { Boxes, KeyRound, Layers, LogOut, Moon, Package, Plug, ScrollText, SlidersHorizontal, SquareTerminal, Sun } from 'lucide-react'
 import { readsPolicy } from '../lib/policy'
 import { NavLink } from 'react-router-dom'
 import logo from '../assets/hugr-logo-on-dark.svg'
@@ -87,6 +87,13 @@ export function Shell({ children }: { children: ReactNode }) {
               </NavLink>
             </li>
           )}
+          {/* spec 030: everyone signed in - how to reach the platform from DBeaver */}
+          <li>
+            <NavLink to="/connect" className={({ isActive }) => `${nav} ${isActive ? 'bg-navy-line text-white' : ''}`}>
+              <Plug size={20} aria-hidden="true" />
+              Connect
+            </NavLink>
+          </li>
         </ul>
         <div className="mt-auto flex flex-col gap-4 rounded-md border border-navy-line p-4">
           <div className="flex flex-col gap-0.5">

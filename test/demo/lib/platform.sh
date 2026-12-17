@@ -111,7 +111,9 @@ hugr-platform:
   internalCA: {existingSecret: hugr-internal-ca}
   # the checks and the console stand reach the console through a port-forward, at 127.0.0.1
   console: {dnsNames: [localhost], ipAddresses: [127.0.0.1]}
-  front: {dnsNames: [localhost], ipAddresses: [127.0.0.1]}
+  # spec 030: the address the console's Connect page shows - the stand's port-forward (a loopback host, which
+  # hugrInit.door.allowLoopback lets through)
+  front: {dnsNames: [localhost], ipAddresses: [127.0.0.1], address: {host: localhost}}
   admissionPolicies: {enabled: true}
   platform:
     spec:

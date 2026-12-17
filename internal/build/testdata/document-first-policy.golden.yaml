@@ -12,6 +12,9 @@ first_policy:
   - client_id: console-app
     name: console
   - client_id: dbeaver-app
+    flows:
+    - authcode
+    - device
     name: dbeaver
   issuer:
     audiences:

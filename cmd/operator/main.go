@@ -293,7 +293,9 @@ func main() {
 			Mounts: []*console.Mount{console.TresorMount(platforms.Find, roots.Pool),
 				console.KistaMount(platforms.Find, roots.Pool)},
 			Quack: quackMount(console.QuackMount(console.FrontQuackUpstream(platforms.Find), roots.Pool), logger),
-			Log:   logger.WithName("console"), Audit: auditor, Store: store.Store, Applier: mgr.GetClient()},
+			Log:   logger.WithName("console"), Audit: auditor, Store: store.Store, Applier: mgr.GetClient(),
+			// spec 030: the internal CA, the issuer of the operator's serving certificate - what the trust bundle reads
+			InternalCAFile: filepath.Join(certDir, "ca.crt")},
 		Pool:  pool,
 		Watch: watch.New(clientset, namespace, nodes, 15*time.Second).Run,
 	}

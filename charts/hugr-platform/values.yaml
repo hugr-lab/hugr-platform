@@ -62,6 +62,10 @@ front:
   ipAddresses: []
   issuerRef: {}
   secretName: ""
+  # spec 030: where the clients reach the front, which the platform cannot know - the console's "Connect from DBeaver"
+  # shows it: host (a DNS name or an IP address), and the ports when an outside load balancer's differ from the
+  # front's Service's. Empty: the console shows no address.
+  address: {} # {host: hugr.example.org, flightPort: 443, quackPort: 8443}
 
 # spec 001, Security: the ValidatingAdmissionPolicies that let a group's pods come only from the operator's chain
 # (Kubernetes 1.30+)
@@ -110,7 +114,9 @@ platform:
     # console.audiences.nodes) is always one of its clients, and its resource groups are the groups'.
     #   firstPolicy:
     #     issuer: {name: corp, rolesClaim: roles}   # url: default idp.issuer; audiences: besides the console's
-    #     clients: [{name: dbeaver, clientID: "..."}] # optional: tools' applications besides the console
+    #     clients: [{name: dbeaver, clientID: "...", flows: [authcode, device]}] # optional: tools' applications
+    #                                                 # besides the console; flows: a public client people sign in with,
+    #                                                 # which the doors advertise to DBeaver and the JDBC driver (spec 030)
     #     administrators: hugr-admins                 # the roles claim's value of the platform's administrators
     #     defaultGroup: etl                           # optional: the resource group of a principal bound to none
     sizes: {}

@@ -15,6 +15,7 @@ import { readsPolicy } from './lib/policy'
 import { Sql } from './screens/Sql'
 import { Cluster } from './screens/Cluster'
 import { Mounted } from './screens/Mounted'
+import { Connect } from './screens/Connect'
 import { Events } from './screens/node/Events'
 import { Inventory } from './screens/node/Inventory'
 import { Logs } from './screens/node/Logs'
@@ -93,7 +94,8 @@ export function App({ config, session }: { config: Config; session: Session }) {
             {(rights.fleet || readsPolicy(rights)) && <Route path="/sql" element={<Sql />} />}
             {config.mounts.tresor && <Route path="/secrets/*" element={<Mounted which="tresor" basePath="/secrets" />} />}
             {config.mounts.kista && <Route path="/extensions/*" element={<Mounted which="kista" basePath="/extensions" />} />}
-            <Route path="*" element={rights.fleet ? <Navigate to="/" replace /> : readsPolicy(rights) ? <Navigate to="/policy" replace /> : <NothingHere />} />
+            <Route path="/connect" element={<Connect />} />
+            <Route path="*" element={rights.fleet ? <Navigate to="/" replace /> : readsPolicy(rights) ? <Navigate to="/policy" replace /> : <Navigate to="/connect" replace />} />
           </Routes>
           </PageBoundary>
         </Shell>
@@ -102,14 +104,6 @@ export function App({ config, session }: { config: Config; session: Session }) {
   )
 }
 
-function NothingHere() {
-  return (
-    <div className="flex max-w-[640px] flex-col gap-2">
-      <h1 className="text-[32px] font-semibold leading-10">Nothing here for you</h1>
-      <p className="text-ink-muted">Your rights on this platform open none of the console's pages. They come from the policy; ask its administrator.</p>
-    </div>
-  )
-}
 
 /** a page that fails to draw says why; the console around it stays, and another page is drawn anew */
 function PageBoundary({ children }: { children: React.ReactNode }) {

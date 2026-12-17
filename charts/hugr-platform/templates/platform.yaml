@@ -26,10 +26,26 @@ whose prefix renders empty is none - a source known by name (core, community) ha
 {{- if hasKey $spec "front" }}
 {{- $front := default (dict) $spec.front }}
 {{- $certificate := default (dict) $front.certificate }}
+{{- /* spec 030: the chart issues the front's certificate from the internal CA when it is given neither a Secret (in the
+values or the platform's spec) nor an issuer - the console then offers that CA to the clients */}}
+{{- $own := or .Values.front.secretName .Values.front.issuerRef $certificate.secretName }}
 {{- if not $certificate.secretName }}
 {{- $_ := set $certificate "secretName" (default "hugr-front" .Values.front.secretName) }}
 {{- end }}
+{{- if and (not $own) (not (hasKey $certificate "internalCA")) }}
+{{- $_ := set $certificate "internalCA" true }}
+{{- end }}
 {{- $_ := set $front "certificate" $certificate }}
+{{- /* spec 030: where the clients reach the front, shown by the console; a loopback host only on a demo's stand */}}
+{{- with .Values.front.address }}
+{{- if .host }}
+{{- $host := lower .host }}
+{{- if and (or (eq $host "localhost") (hasPrefix "127." $host) (eq $host "::1")) (not $.Values.hugrInit.door.allowLoopback) }}
+{{- fail (printf "front.address.host %q is a loopback address: the clients reach the front by its public name (hugrInit.door.allowLoopback for a demo's stand)" .host) }}
+{{- end }}
+{{- $_ := set $front "address" . }}
+{{- end }}
+{{- end }}
 {{- $_ := set $spec "front" $front }}
 {{- end }}
 apiVersion: platform.hugr.io/v1alpha1
