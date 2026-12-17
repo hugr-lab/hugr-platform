@@ -1,0 +1,38 @@
+# spec 029: the docs site built on every PR that touches it, its node's pages (the chart's pinned hugr-node) or this
+# file - a broken link or anchor fails it (onBrokenLinks / onBrokenAnchors / onBrokenMarkdownLinks: throw)
+name: Docs site build
+on:
+  pull_request:
+    paths:
+      - "website/**"
+      - "scripts/docs/**"
+      - "charts/hugr/values.yaml"
+      - ".github/workflows/docs-build.yml"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: docs-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Build docs site
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: No absolute internal doc links
+        run: python3 scripts/docs/check_links.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: The node's pages, from the release the chart pins
+        run: scripts/docs/node_docs.sh website/docs
+      - name: npm ci && docusaurus build
+        working-directory: website
+        run: |
+          npm ci
+          npx docusaurus build

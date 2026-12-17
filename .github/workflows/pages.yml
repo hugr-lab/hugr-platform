@@ -1,0 +1,92 @@
+name: Deploy docs
+# spec 029: publishes website/ to GitHub Pages at https://hugr-lab.github.io/hugr-platform/.
+#
+# The docs build from MAIN, and Docusaurus VERSIONING keeps released content authoritative - made here, at build time,
+# from the TAGS (as duckdb-acl's pages.yml does): for every release tag vX.Y.Z whose tree has website/docs, the tag's
+# website/docs and sidebars, with the node's pages of the hugr-node release THAT tag's chart pins, are snapshotted as
+# version X.Y.Z. The latest release serves at the ROOT and main's docs publish as "Next" under /next/ with the
+# unreleased banner. Nothing is committed for it: the tag is the snapshot, and versions.json / versioned_docs/ /
+# versioned_sidebars/ are generated and gitignored.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - "scripts/docs/**"
+      - "charts/hugr/values.yaml"
+      - ".github/workflows/pages.yml"
+    # a release tag is a new docs version: the push of the tag is a person's event and runs this (a GitHub release made
+    # with GITHUB_TOKEN starts no workflows)
+    tags:
+      - 'v*'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: true
+# Two jobs: deploy-pages lists the run's artifacts, and right after an upload in the same job the listing was sometimes
+# still empty (duckdb-acl, 2026-12-03 and 2026-12-09). A job of its own starts after the upload has finished.
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the tags are the released versions of the docs
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Snapshot the released docs from the tags
+        # from the repository root: git's pathspecs are relative to the working directory
+        shell: bash
+        run: |
+          (cd website && npm ci)
+          git fetch --tags --force
+          for tag in $(git tag --list 'v*' | sort -V); do
+            case "$tag" in *-*) echo "$tag is a pre-release - not a docs version"; continue;; esac
+            ver="${tag#v}"
+            if [ -z "$(git ls-tree -d --full-tree "$tag" -- website/docs)" ]; then
+              echo "$tag carries no website/docs - skipped"
+              continue
+            fi
+            rm -rf snapshot && mkdir snapshot
+            git archive --format=tar "$tag" website/docs website/sidebars.ts | tar -x -C snapshot
+            # a page links this repository's files at main (the example's, the charts'); a version links them at its tag
+            { grep -rlE 'github\.com/hugr-lab/hugr-platform/(blob|tree)/main/' snapshot/website/docs || true; } |
+              xargs -r sed -i -E "s#github\.com/hugr-lab/hugr-platform/(blob|tree)/main/#github.com/hugr-lab/hugr-platform/\1/$tag/#g"
+            # the node's pages of the hugr-node release this tag's chart pins
+            scripts/docs/node_docs.sh snapshot/website/docs "$tag"
+            mv website/docs website/docs.next && mv snapshot/website/docs website/docs
+            cp website/sidebars.ts website/sidebars.next.ts && cp snapshot/website/sidebars.ts website/sidebars.ts
+            (cd website && npx docusaurus docs:version "$ver")
+            rm -rf website/docs && mv website/docs.next website/docs
+            mv website/sidebars.next.ts website/sidebars.ts && rm -rf snapshot
+            echo "snapshotted $tag as $ver"
+          done
+          cat website/versions.json 2>/dev/null || echo "no released docs yet - the current docs are the only version"
+      - name: The node's pages for main, from the release main's chart pins
+        run: scripts/docs/node_docs.sh website/docs
+      - name: Build the docs site
+        working-directory: website
+        run: npx docusaurus build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/build
+  deploy:
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

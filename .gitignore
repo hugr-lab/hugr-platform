@@ -8,3 +8,13 @@
 # the umbrella's dependencies, fetched by helm dependency build (Chart.lock pins them)
 /charts/hugr/charts/
 __pycache__/
+
+# the docs site (website/, spec 029): installed and built locally, deployed by pages.yml; the node's pages are
+# fetched from hugr-node (scripts/docs/node_docs.sh) and the versions made from the tags, never committed
+/website/node_modules/
+/website/.docusaurus/
+/website/build/
+/website/docs/node/
+/website/versioned_docs/
+/website/versioned_sidebars/
+/website/versions.json

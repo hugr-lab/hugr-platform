@@ -1,6 +1,6 @@
 # Spec 029: the platform's documentation - one site for the platform and its node
 
-- **Status**: draft
+- **Status**: accepted (2026-12-17)
 - **Date**: 2026-12-17
 
 ## Summary
