@@ -9,7 +9,8 @@ The platform has no user documentation. What exists is this repository's README 
 doors' secret, token exchange, the extension store) and hugr-node's `docs/` (the node, groups and the cluster profile,
 federation). This spec makes one documentation site for both, published from this repository to
 `https://hugr-lab.github.io/hugr-platform/`. The node's pages are written in hugr-node, next to the code they describe,
-and the site takes them from the hugr-node release the umbrella chart pins. hugr-node's README links to the site.
+and the site takes them from the hugr-node release the umbrella chart pins. Each platform release is a version of the
+site, with the node's pages of the node it installs; `main` is "Next". hugr-node's README links to the site.
 duckdb-acl's and tresor-server's own sites are linked rather than copied.
 
 The owner, 2026-12-17: the platform's user docs and the ETL/dbt docs go into the release, before duckdb-acl's
@@ -48,8 +49,7 @@ The working dbt example (`test/load/dbt`, spec 020) is a test fixture, not somet
 
   The repository's Pages are switched on once, with GitHub Actions as the source. That is a repository setting, so the
   owner does it.
-- **One version at first: `main`'s.** Per-release versions, as duckdb-acl makes them from its tags, come once two
-  releases have docs (follow-up).
+- **A version per release** (the owner, 2026-12-17: «И нужны версии»). See [Versions](#versions).
 - **GitHub Pages only.** The hugr-lab.com copy that duckdb-acl also builds is a follow-up, if wanted.
 
 ### The node's pages come from hugr-node
@@ -57,11 +57,14 @@ The working dbt example (`test/load/dbt`, spec 020) is a test fixture, not somet
 hugr-node keeps `docs/node.md`, `docs/cluster.md` and `docs/federation.md`. A node change edits them in the same PR,
 as now.
 
-The site's build takes them from the hugr-node tag that `charts/hugr/values.yaml` pins (the image's tag):
+The site's build takes them from the hugr-node tag that `charts/hugr/values.yaml` pins (the image's tag).
+`scripts/docs/node_docs.sh <platform ref> <folder>` does it:
 
-1. `scripts/docs/node_docs.sh` reads the tag and fetches `docs/` at that tag with a shallow clone.
-2. It copies the files into `website/docs/node/`. That folder is gitignored and generated.
-3. It gives each page a `custom_edit_url` front matter pointing at hugr-node's file.
+1. It reads the tag from the chart at that ref (`git show <ref>:charts/hugr/values.yaml`) and fetches hugr-node's
+   `docs/` at the tag with a shallow clone.
+2. It copies the files into `<folder>/node/`, which is generated: `website/docs/node/` is gitignored.
+3. It gives each page a `custom_edit_url` front matter pointing at hugr-node's file at that tag.
+4. It names the version in the section's label: "The node (hugr-node v0.6.3)".
 
 So:
 
@@ -74,6 +77,27 @@ URL. `onBrokenLinks: throw` fails the build on one that does not resolve, like t
 hugr-node fixes in its next PR.
 
 hugr-node's README says where its user docs are read: the site's "The node" section.
+
+### Versions
+
+Made as duckdb-acl's `pages.yml` makes them: at build time, from the tags, with nothing committed.
+
+- **One version per platform release.** For each release tag `vX.Y.Z` whose tree has `website/docs`, the build:
+  - takes the tag's `website/docs` and `website/sidebars.ts`;
+  - runs `node_docs.sh` with the tag, which adds the node's pages from the hugr-node release that tag's chart pins;
+  - snapshots the result as version `X.Y.Z` (`docusaurus docs:version`).
+
+  So a version describes what that release installs: its charts, its console, its node.
+- **A pre-release tag** (`v0.3.0-rc1`) is not a version.
+- **The latest release serves at the root.** `main` publishes as "Next" under `/next/`, with Docusaurus's banner for
+  unreleased docs and its node's pages from `main`'s chart. A version menu in the navbar switches between them.
+- **Only the latest release is indexed.** Next and older versions carry `noIndex`, since their text is nearly the same.
+- **Nothing is committed for a version.** `versions.json`, `versioned_docs/` and `versioned_sidebars/` are generated
+  and gitignored: the tag is the snapshot.
+- **The first version is the first release with `website/docs`**, the next one. Until then the current docs are the
+  only version, served at the root.
+- **duckdb-acl's and tresor-server's pages are linked at their sites' roots**: their latest releases. The node's acl
+  is a pinned commit, not one of duckdb-acl's releases, so there is no version to point at.
 
 ### What is linked, not copied
 
@@ -221,12 +245,13 @@ Its install text moves to `install/*`.
   the console, connecting and ETL are the platform's, and its chart pins the node, not the other way round.
 - **Into duckdb-acl's site.** duckdb-acl is the open node, MIT, usable without the platform. Its site stays about that.
   The platform's site links it.
-- **Versioned from the first day.** Docusaurus versions need a docs snapshot per release. There is one release with
-  docs, so there is nothing to choose between yet.
+- **Versions committed to the repository** (`docusaurus docs:version` run by hand at each release): a copy of every
+  release's docs in `main`, which a fix to an old version edits in place. A tag is already that copy.
+- **The node's pages versioned by hugr-node's own releases**: a reader installs a platform release, not a node
+  release, so the platform's tag decides which node's pages they read.
 
 ## Follow-ups
 
-- Per-release versions, once two releases have docs.
 - The hugr-lab.com copy, if wanted.
 - The console's "connect from DBeaver" card (its own spec), linking `connect/dbeaver`.
 - An OpenLineage receiver in the demo, so the lineage section shows a run's DAG rather than only telling how to set it
