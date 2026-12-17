@@ -291,9 +291,9 @@ On Keycloak (standard token exchange):
 Without them, every session's grant fails, tresor logs "the identity provider refused to exchange this acl session's
 token", and a user's own secret is never read.
 
-The node asks for a refresh token in the exchange, so that a grant can be renewed. Keycloak refuses one to a
-client-credentials principal, and the node then takes an access token: such a grant lives as long as the session's
-token.
+The node asks for a refresh token in the exchange, so that a grant can be renewed. Keycloak refuses one without the
+client's `standard.token.exchange.enableRefreshRequestedTokenType`, and to a client-credentials principal even with
+it. The node then takes an access token: such a grant lives as long as the session's token.
 
 ## The nodes' principal
 

@@ -29,7 +29,8 @@ platform uses it for. [Install with the charts](./charts.md) installs the platfo
 - **ReadWriteMany storage** for the extension store: NFS, CephFS, EFS, Azure Files or Filestore. The operator writes the
   volume, and every node pod mounts its group's set of it read-only. A cluster without ReadWriteMany is not served.
 - **Egress for the operator** to the extension sources it fetches from. By default these are duckdb's `core` and
-  `community` repositories and hugr-node's repository on GitHub Pages (`https://hugr-lab.github.io/hugr-node/repository`).
+  `community` repositories, and with the umbrella chart `hugr` also hugr-node's repository on GitHub Pages
+  (`https://hugr-lab.github.io/hugr-node/repository`).
   The nodes need no egress and no credential for extensions. An air-gapped cluster mirrors the Pages site, or runs its
   own kista, and names that source instead.
 

@@ -153,10 +153,12 @@ size's limit, the quack seats left, and whether it admits new sessions. Under th
 Click a node to open its page. With `operate` it has **Drain** and **Resume**. Its tabs:
 
 - **Overview**: the node's load report; the pod's memory and CPU, and the engine's memory (the buffer pool and the
-  spill, shown when your roles hold the `meta` and `environment` function categories); the pod's address, the
+  spill, from the load report; **By use** breaks it down with `duckdb_memory()`, which takes the policy's `meta`
+  category); the pod's address, the
   Kubernetes node it runs on, its image, and when the doors' certificate expires.
-- **Sessions**: each session's principal, door, when it opened, its idle time and groups. With `operate`: **End
-  session**, and the session's audit level and profile level (tracing), or Inherit to follow the policy's rule.
+- **Sessions**: each session's id, principal and roles, door, idle time, and audit and profile levels. With
+  `operate`: **End session**, and the session's audit level and profile level (tracing), or Inherit to follow the
+  policy's rule.
 - **Sources and extensions**: the databases the node attached, its extensions and its settings, each against the
   cluster profile. Never an ATTACH string: a source's credentials are in tresor.
 - **Logs**: the pod's log (`cluster`: the current container or the previous one, the last 100 or 500 lines) and the

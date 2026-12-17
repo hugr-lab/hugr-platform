@@ -346,10 +346,10 @@ It:
    only;
 2. writes that login into tresor as `hugr_policy_catalog` (`platform.spec.catalog.secret`) and grants its `use` to
    `hugrInit.tresor.grants`: the groups' identities in tresor, `role:…` or `group:…`;
-3. writes the doors' secret, `hugr_door`, and grants it ([The doors' secret](#the-doors-secret));
-4. gives the nodes' principal `use` of every native user, when `hugrInit.tresor.nodesPrincipal` is set;
-5. deletes the database administrator's one-time Secret (`hugr-init-db-admin`). It may delete that one Secret, by
-   name, and nothing else.
+3. deletes the database administrator's one-time Secret (`hugr-init-db-admin`). It may delete that one Secret, by
+   name, and nothing else;
+4. writes the doors' secret, `hugr_door`, and grants it ([The doors' secret](#the-doors-secret));
+5. gives the nodes' principal `use` of every native user, when `hugrInit.tresor.nodesPrincipal` is set.
 
 It logs in to tresor with its projected ServiceAccount token, its audience `hugrInit.tresor.audience`
 (`duckdb-secrets`). tresor-server trusts the cluster's ServiceAccount issuer for it and lists it among its

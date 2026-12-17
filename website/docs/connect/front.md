@@ -71,7 +71,8 @@ serves:
    groups that has one.
 4. If the node is at capacity or draining, the front tries another node of the same group.
 
-The front re-seats at most twice. After that, the node's refusal goes to the client as the node wrote it.
+The front re-seats at most twice for each of these. After that, the node's refusal goes to the client as the node
+wrote it.
 
 A node is placeable when it is ready, its heartbeat (its Lease) is current, and the heartbeat says it admits new
 sessions. A new pod is not placeable before its first heartbeat.

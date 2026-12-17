@@ -40,7 +40,7 @@ the values is in [Installing the charts](../install/charts.md).
 
 | key | what it configures |
 | --- | --- |
-| `install` | What the umbrella runs itself: `tresor`, `kista`, `catalogDatabase`, all `false` by default. A part with neither an address under `global` nor its flag refuses the render. |
+| `install` | What the umbrella runs itself: `tresor`, `kista`, `catalogDatabase`, all `false` by default. A part given both an address under `global` and its flag refuses the render, and so does tresor or the catalog's database given neither. |
 | `global.namespaces` | The namespaces of the umbrella's own parts (`hugr-tresor`, `hugr-kista`, `hugr-database`). They and their volumes stay when the release goes. |
 | `global.tresor` | An external tresor-server: `host` (`host:port`) and `caCert` (its CA, when private). |
 | `global.repository` | An external kista (optional): `prefix`, the https prefix of the platform's channel, and `caCert`. Empty, the platform has no kista. |

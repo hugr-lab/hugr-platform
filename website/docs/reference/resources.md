@@ -157,8 +157,8 @@ One pool of nodes, edited with standard tooling: the console, `kubectl`, GitOps.
 create and change against the platform's plan.
 
 The group's name is a DNS label of at most 36 characters: its pods' names, `hugr-node-<group>-<hash>-<id>`, are the
-nodes' labels. `kubectl get hng` shows its replicas, ready replicas, size, and the profile's target and applied
-versions.
+nodes' labels. `kubectl get hng` shows its replicas, ready replicas, size, the profile's target version and how many
+nodes applied it.
 
 ```yaml
 apiVersion: platform.hugr.io/v1alpha1

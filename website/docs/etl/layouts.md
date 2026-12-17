@@ -192,7 +192,7 @@ node resets it, the one you run it on included:
 
 - `REFRESH SOURCE etl_pg.staging` (or `etl_pg`, or `etl_pg.staging.<table>`): the `cluster` bundle's.
 - The console's refresh action on a catalog, or its API as a pipeline's last step. The pipeline uses its own token
-  from the IdP, and its principal holds the console's `infrastructure` right:
+  from the IdP, and its principal holds the `cluster` bundle:
 
   ```sh
   curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \

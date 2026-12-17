@@ -202,8 +202,7 @@ GRANT FUNCTION attach_lazy_sources TO ROLE load_etl;
   other, and the schemas themselves stay the administrator's.
 - In the role's MAIN catalog, a quack client that only attaches the platform sees the schemas as `remote.marts` and
   `remote.staging`. The dbt models name them in three parts, `taxi.marts.<model>`.
-- `ingest` is the capability of a door's bulk load (duckdb-acl spec 173). The load test grants it for its Flight ETL
-  client.
+- `ingest` is the capability of a door's bulk load (duckdb-acl spec 173), for a client that loads through the door.
 - Tracing the ETL's statements needs `trace` on the MAIN grant: see [debugging](./debugging.md).
 
 ## The ETL group
