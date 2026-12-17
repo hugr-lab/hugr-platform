@@ -123,7 +123,12 @@ for line in sys.stdin:
     line = line.strip()
     if not line:
         continue
-    for rl in json.loads(line).get("resourceLogs", []):
+    # the collector writes the file while it is read: its last line may be cut mid-record
+    try:
+        batch = json.loads(line)
+    except ValueError:
+        continue
+    for rl in batch.get("resourceLogs", []):
         resource = attrs(rl.get("resource", {}).get("attributes"))
         for sl in rl.get("scopeLogs", []):
             scope = sl.get("scope", {}).get("name", "")
@@ -149,7 +154,12 @@ for line in sys.stdin:
     line = line.strip()
     if not line:
         continue
-    for rm in json.loads(line).get("resourceMetrics", []):
+    # the collector writes the file while it is read: its last line may be cut mid-record
+    try:
+        batch = json.loads(line)
+    except ValueError:
+        continue
+    for rm in batch.get("resourceMetrics", []):
         resource = attrs(rm.get("resource", {}).get("attributes"))
         for sm in rm.get("scopeMetrics", []):
             for m in sm.get("metrics", []):
