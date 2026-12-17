@@ -118,9 +118,10 @@ func sameAsAPod(t *testing.T, h *harness, out *BootstrapAnswer) {
 		t.Fatal(err)
 	}
 	pod := deployment.Spec.Template
-	served, err := nodeapi.NodeDocument(&platform, &etl, groups.Items, "hugr-node-etl-a",
-		upgrade.Release(build.NodeImage(&pod.Spec), pod.Annotations[build.AnnotationExtensionSet]),
-		build.HeartbeatSeconds(&platform, pod.Annotations))
+	release := upgrade.Release(build.NodeImage(&pod.Spec), pod.Annotations[build.AnnotationExtensionSet])
+	// spec 026: the console shows the document the pod named to prepare the catalog would get
+	served, err := nodeapi.NodeDocument(&platform, &etl, groups.Items, "hugr-node-etl-a", release,
+		build.HeartbeatSeconds(&platform, pod.Annotations), nodeapi.StaticTurn(&platform, &etl, release))
 	served.NodeLabel = PodPlaceholder
 	a, _ := json.Marshal(served)
 	b, _ := json.Marshal(out.Document)

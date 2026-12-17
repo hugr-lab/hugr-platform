@@ -39,8 +39,10 @@ func (s *Server) groupBootstrap(w http.ResponseWriter, r *http.Request, _ string
 		groups = list.Items
 	}
 	// a valid label for the node's check, shown as the placeholder: every pod gets its own
-	document, err := nodeapi.NodeDocument(platform, group, groups, "pod", upgrade.TargetRelease(platform),
-		build.HeartbeatSeconds(platform, nil))
+	// spec 026: shown as the pod named would get it - the first policy's platform initializes, the canary migrates
+	release := upgrade.TargetRelease(platform)
+	document, err := nodeapi.NodeDocument(platform, group, groups, "pod", release, build.HeartbeatSeconds(platform, nil),
+		nodeapi.StaticTurn(platform, group, release))
 	document.NodeLabel = PodPlaceholder
 	out := BootstrapAnswer{Document: document, Served: err == nil}
 	if err != nil {

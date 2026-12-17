@@ -94,6 +94,9 @@ type Catalog struct {
 	Extensions []CatalogExtension `json:"extensions,omitempty"`
 	// Migrate tells the upgrade's canary to migrate the catalog at its step 5 (spec 008, hugr-node spec 017)
 	Migrate bool `json:"migrate,omitempty"`
+	// Initialize tells the one pod the orchestrator names to create an empty catalog and write the first policy
+	// (spec 026, hugr-node spec 059); never with Migrate
+	Initialize bool `json:"initialize,omitempty"`
 }
 
 // Heartbeat is how often the node reports.
@@ -125,6 +128,9 @@ func (d Document) Validate() error {
 	}
 	if d.NodeGroup == "" {
 		problems = append(problems, "no node_group")
+	}
+	if d.Catalog.Initialize && d.Catalog.Migrate {
+		problems = append(problems, "the catalog is to be initialized or migrated, never both") // hugr-node spec 059
 	}
 	if !ValidLabel(d.NodeLabel, 63) {
 		problems = append(problems, "node_label is not a DNS label")
