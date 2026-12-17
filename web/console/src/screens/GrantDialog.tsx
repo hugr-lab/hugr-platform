@@ -10,9 +10,18 @@ import { useApp } from '../lib/context'
 import { calls } from '../lib/policy'
 import type { GrantForm, GrantWritten, ViewPage } from '../lib/types'
 
-/** every capability a grant may name, in the node's order (duckdb-acl spec 012 and after) */
+/** every capability a grant may name, in the node's order (duckdb-acl spec 012 and after; `trace`, spec 222) */
 export const CAPABILITIES = ['select', 'insert', 'update', 'delete', 'merge', 'create', 'drop', 'temp', 'explain',
-  'secrets', 'lineage', 'ingest', 'manage']
+  'secrets', 'lineage', 'ingest', 'trace', 'manage']
+
+/** the caps after one box is ticked or cleared: the known ones in the node's order, then any the grant holds that this
+ *  list does not know (a newer node's) - kept, never dropped by an edit of another */
+export function toggledCaps(caps: string[], c: string, on: boolean): string[] {
+  if (!on) {
+    return caps.filter((x) => x !== c)
+  }
+  return [...CAPABILITIES.filter((x) => x === c || caps.includes(x)), ...caps.filter((x) => !CAPABILITIES.includes(x))]
+}
 
 const field = 'w-full rounded-sm border border-ink-muted bg-surface px-3 text-base text-ink'
 const label = 'text-sm font-semibold'
@@ -267,7 +276,7 @@ function Caps({ caps, level, onChange }: { caps: string[] | null; level: GrantFo
           {CAPABILITIES.map((c) => (
             <label key={c} className="flex items-center gap-2 text-sm">
               <input type="checkbox" className="h-5 w-5" checked={caps.includes(c)}
-                onChange={(e) => onChange(e.target.checked ? CAPABILITIES.filter((x) => x === c || caps.includes(x)) : caps.filter((x) => x !== c))} />
+                onChange={(e) => onChange(toggledCaps(caps, c, e.target.checked))} />
               <span className="mono">{c}</span>
             </label>
           ))}

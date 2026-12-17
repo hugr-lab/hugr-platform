@@ -222,6 +222,9 @@ check, duckdb-acl spec 122); the node judges every write. A row's role opens its
   composes exactly those (else 409); the form is locked while the node is asked.
 - **The version check is best-effort**: read, compare, then write are separate calls, so two editors who both read
   the same version may both write it (the last wins). A compare-and-set needs the node's support (a follow-up).
+- **Every capability the node knows, and any it does not** (2026-12-17): the boxes list the node's capabilities in its
+  order, `trace` (duckdb-acl spec 222, hugr-node v0.6.4) among them; a capability the grant holds that the list does
+  not know (a newer node's) is kept when another box is ticked or cleared, never dropped by the edit.
 - **A grant the node cannot read is only revoked**: an object grant whose `COLUMNS` or `MASK` the view answers NULL
   (the node could not read them) would show what they hide if written anew, so the editor offers its revoke alone. A
   catalog grant carrying an older build's column list keeps it: its versions are not changed here (written again,
