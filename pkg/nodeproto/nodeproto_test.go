@@ -51,7 +51,8 @@ func validFirstPolicy() *FirstPolicy {
 	return &FirstPolicy{
 		Issuer: FirstPolicyIssuer{Name: "corp", URL: "https://login.example/t/v2.0", Audiences: []string{"api://hugr"},
 			RolesClaim: "roles"},
-		Clients:        []FirstPolicyClient{{Name: "console", ClientID: "console-app"}, {Name: "dbeaver", ClientID: "dbeaver-app"}},
+		Clients: []FirstPolicyClient{{Name: "console", ClientID: "console-app"},
+			{Name: "dbeaver", ClientID: "dbeaver-app", Flows: []string{"authcode", "device"}}},
 		Administrators: "hugr-admins",
 		ResourceGroups: []FirstPolicyGroup{{Name: "bi"}, {Name: "etl", Default: true}},
 	}
@@ -65,17 +66,20 @@ func TestFirstPolicyValidate(t *testing.T) {
 		t.Fatalf("a complete first policy is refused: %v", err)
 	}
 	cases := map[string]func(*FirstPolicy){
-		"an issuer name with a dot":    func(p *FirstPolicy) { p.Issuer.Name = "corp.x" },
-		"an issuer over http":          func(p *FirstPolicy) { p.Issuer.URL = "http://login.example" },
-		"an issuer's userinfo":         func(p *FirstPolicy) { p.Issuer.URL = "https://u:p@login.example" },
-		"no roles claim":               func(p *FirstPolicy) { p.Issuer.RolesClaim = "" },
-		"no audience":                  func(p *FirstPolicy) { p.Issuer.Audiences = nil },
-		"an empty audience":            func(p *FirstPolicy) { p.Issuer.Audiences = append(p.Issuer.Audiences, "") },
-		"no client":                    func(p *FirstPolicy) { p.Clients = nil },
-		"a client without its id":      func(p *FirstPolicy) { p.Clients[1].ClientID = "" },
-		"a client named twice":         func(p *FirstPolicy) { p.Clients[1].Name = "console" },
-		"an application twice":         func(p *FirstPolicy) { p.Clients[1].ClientID = "console-app" },
-		"a client name with a quote":   func(p *FirstPolicy) { p.Clients[1].Name = `db"x` },
+		"an issuer name with a dot":  func(p *FirstPolicy) { p.Issuer.Name = "corp.x" },
+		"an issuer over http":        func(p *FirstPolicy) { p.Issuer.URL = "http://login.example" },
+		"an issuer's userinfo":       func(p *FirstPolicy) { p.Issuer.URL = "https://u:p@login.example" },
+		"no roles claim":             func(p *FirstPolicy) { p.Issuer.RolesClaim = "" },
+		"no audience":                func(p *FirstPolicy) { p.Issuer.Audiences = nil },
+		"an empty audience":          func(p *FirstPolicy) { p.Issuer.Audiences = append(p.Issuer.Audiences, "") },
+		"no client":                  func(p *FirstPolicy) { p.Clients = nil },
+		"a client without its id":    func(p *FirstPolicy) { p.Clients[1].ClientID = "" },
+		"a client named twice":       func(p *FirstPolicy) { p.Clients[1].Name = "console" },
+		"an application twice":       func(p *FirstPolicy) { p.Clients[1].ClientID = "console-app" },
+		"a client name with a quote": func(p *FirstPolicy) { p.Clients[1].Name = `db"x` },
+		// spec 030, hugr-node spec 063: a client's flows are authcode, device and password, each once
+		"an unknown flow":              func(p *FirstPolicy) { p.Clients[1].Flows = []string{"implicit"} },
+		"a flow twice":                 func(p *FirstPolicy) { p.Clients[1].Flows = []string{"device", "device"} },
 		"no administrators":            func(p *FirstPolicy) { p.Administrators = "" },
 		"two defaults":                 func(p *FirstPolicy) { p.ResourceGroups[0].Default = true },
 		"a group twice":                func(p *FirstPolicy) { p.ResourceGroups[0].Name = "etl" },

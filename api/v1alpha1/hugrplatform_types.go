@@ -306,6 +306,10 @@ type FrontSpec struct {
 	// or the secretName of a cert-manager Certificate. Default hugr-front.
 	// +optional
 	Certificate FrontCertificateSpec `json:"certificate,omitempty"`
+	// Address is where the clients reach the front (spec 030): the console shows it to people. The platform cannot
+	// know it - a load balancer's name, a DNS record - so the installer gives it; without it the console shows none.
+	// +optional
+	Address *FrontAddress `json:"address,omitempty"`
 	// CABundle verifies the nodes' doors (their group's certificate, spec 001 decision 3). Default: the platform's
 	// caBundle.
 	// +optional
@@ -338,6 +342,28 @@ type FrontCertificateSpec struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	SecretName string `json:"secretName,omitempty"`
+	// InternalCA says the certificate is issued by the platform's internal CA (the chart sets it when it issues the
+	// front's certificate from the internal issuer): the console then offers that CA to the clients (spec 030).
+	// +optional
+	InternalCA bool `json:"internalCA,omitempty"`
+}
+
+// FrontAddress is the front's address as the clients reach it (spec 030).
+type FrontAddress struct {
+	// Host the clients connect to: a DNS name or an IP address, no scheme, port or path.
+	// +kubebuilder:validation:Pattern=`^([A-Za-z0-9]([-A-Za-z0-9]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([-A-Za-z0-9]{0,61}[A-Za-z0-9])?)*$|^[0-9a-fA-F:.]+$`
+	// +kubebuilder:validation:MaxLength=253
+	Host string `json:"host"`
+	// FlightPort the clients reach the Flight SQL door on. Default: the front's flightPort.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	FlightPort int32 `json:"flightPort,omitempty"`
+	// QuackPort the clients reach the quack door on. Default: the front's quackPort.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	QuackPort int32 `json:"quackPort,omitempty"`
 }
 
 // ConsoleSpec is the web console's sign-in (spec 003). The browser signs the person in at spec.idp.issuer with PKCE;
@@ -434,7 +460,18 @@ type FirstPolicyClient struct {
 	// ClientID is the application's id at the IdP: its tokens' azp.
 	// +kubebuilder:validation:MinLength=1
 	ClientID string `json:"clientID"`
+	// Flows people sign in with by this client (spec 030, hugr-node spec 063): the first policy writes it with its id and
+	// these flows, and the doors advertise it - DBeaver and the JDBC driver need nothing but the front's address. A
+	// public client at the IdP (PKCE with a loopback redirect, the device code); none: the client is token-only.
+	// +kubebuilder:validation:MaxItems=3
+	// +listType=set
+	// +optional
+	Flows []ClientFlow `json:"flows,omitempty"`
 }
+
+// ClientFlow is a sign-in flow a door advertises for a client (duckdb-acl spec 064).
+// +kubebuilder:validation:Enum=authcode;device;password
+type ClientFlow string
 
 // SizeSpec is what one size means: the container's resources, where it runs, and its spill volume.
 type SizeSpec struct {

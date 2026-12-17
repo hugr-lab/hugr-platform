@@ -354,6 +354,19 @@ check_console() {
 	out="$(console_get /api/v1/console/config)" || fail "the console's config"
 	json_true "$out" "r['issuer'] == a[0] and r['clientID'] == 'hugr-console' and r['mounts']['tresor']['base'] == '/tresor'" "$IDP_ISSUER" ||
 		fail "the console's config: $out"
+	# spec 030, Connect from DBeaver: the front's address and its certificate's CA - the internal one, its certificate
+	# alone - and the client the door advertises, read through the console's own origin
+	json_true "$out" "r['front'] == {'host': 'localhost', 'flightPort': 32010, 'quackPort': 9494, 'internalCA': True}" ||
+		fail "the console's config has no front address: $out"
+	out="$(console_get /api/v1/console/ca.pem)" || fail "the internal CA from the console"
+	[ "$(grep -c 'BEGIN CERTIFICATE' <<<"$out")" -ge 1 ] && ! grep -q 'PRIVATE KEY' <<<"$out" ||
+		fail "ca.pem is not the internal CA's certificate alone"
+	if [ -n "${DEMO_DESKTOP_CLIENT:-}" ]; then
+		out="$(console_get /.well-known/quack-auth)" || fail "the door's discovery through the console"
+		json_true "$out" "any(c.get('client_id') == a[0] and 'authcode' in c.get('flows', []) for i in r['issuers'] for c in i.get('clients', []))" \
+			"$DEMO_DESKTOP_CLIENT" || fail "the door advertises no client $DEMO_DESKTOP_CLIENT through the console: $out"
+	fi
+	ok "Connect from DBeaver: the front's address, the internal CA's certificate alone, the client the door advertises"
 
 	# analyst_a administers nothing: the console shows it nothing and does nothing for it (a node of b, asked first,
 	# refuses it and names a)

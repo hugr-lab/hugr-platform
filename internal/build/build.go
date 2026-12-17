@@ -413,7 +413,11 @@ func FirstPolicy(platform *v1alpha1.HugrPlatform, groups []v1alpha1.HugrNodeGrou
 	}
 	clients := []nodeproto.FirstPolicyClient{{Name: ConsoleClient, ClientID: console.ClientID}}
 	for _, client := range spec.Clients {
-		clients = append(clients, nodeproto.FirstPolicyClient{Name: client.Name, ClientID: client.ClientID})
+		var flows []string
+		for _, f := range client.Flows {
+			flows = append(flows, string(f))
+		}
+		clients = append(clients, nodeproto.FirstPolicyClient{Name: client.Name, ClientID: client.ClientID, Flows: flows})
 	}
 	var names []string
 	for i := range groups {

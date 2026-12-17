@@ -20,6 +20,8 @@ export interface Config {
   audiences: { nodes: string; tresor: string; kista?: string }
   mounts: Record<string, Mount>
   links: Link[]
+  /** where the clients reach the front (spec 030), when the installer gave it */
+  front?: { host: string; flightPort: number; quackPort: number; internalCA: boolean }
 }
 
 export interface Rights {

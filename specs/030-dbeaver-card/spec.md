@@ -1,6 +1,6 @@
 # Spec 030: "Connect from DBeaver" in the console
 
-- **Status**: draft
+- **Status**: implemented (accepted and built 2026-12-17; the node part is hugr-node spec 063)
 - **Date**: 2026-12-17
 
 ## Summary
@@ -58,19 +58,19 @@ site.
 - **A catalog that already has its policy** gets the client by `CREATE CLIENT … CLIENT ID … FLOWS …`, or an
   `ALTER CLIENT`, from the SQL page. The docs give the statement. The first policy is written once and is never
   re-applied.
-- **The card names the client the door advertises.** The console's server reads the quack door's
-  `GET /.well-known/quack-auth` from a node, the same document the Flight door's `discover-auth` handshake answers
-  (duckdb-acl spec 064). It is unauthenticated and composed live from the policy, so the card says only what the plugin
-  will find.
+- **The card names the client the door advertises.** The browser reads the quack door's `GET /.well-known/quack-auth`
+  under the console's own origin, which already forwards it to the front (spec 007's quack mount). It is the same
+  document the Flight door's `discover-auth` handshake answers (duckdb-acl spec 064), unauthenticated and composed live
+  from the policy, so the card says only what the plugin will find.
 
 ### The card
 
-- **Where**: the console's home, for every signed-in person (no right needed: it holds nothing that is not public),
-  and linked from the docs' `connect/dbeaver.md`.
+- **Where**: a page of its own, **Connect**, in the console's menu for every signed-in person (no right needed: it holds
+  nothing that is not public). It is also the landing page of a person whose rights open no other page: that person
+  saw "Nothing here for you" before. The docs' `connect/dbeaver.md` links it.
 - **What it shows**, each with a copy button:
-  1. **The plugin**: the update site `https://hugr-lab.github.io/acl-clients/dbeaver/`, and the latest release's zip
-     for an offline install. The release is read from GitHub's API by the browser and is never the console's
-     request; without network the card shows the releases page.
+  1. **The plugin**: the update site `https://hugr-lab.github.io/acl-clients/dbeaver/`, and a link to the latest
+     release, whose `acl-dbeaver-*.zip` installs offline. It is a link, not a request: the console asks GitHub nothing.
   2. **The connection**: **New Database Connection → Hugr Platform**, host and Flight port from `spec.front.address`.
   3. **The CA**: when the front's certificate is issued by the platform's internal CA, a download of that CA (public:
      the `hugr-ca-bundle` ConfigMap's internal CA, never a key). When the administrator's own certificate is used, no
@@ -89,8 +89,8 @@ site.
   never a Secret's data.
 - **The new client is public.** PKCE and a loopback redirect, so there is no client secret. The `password` flow is
   offered only if the administrator lists it, and the IdP must allow it.
-- **The browser fetches the plugin's latest release from GitHub.** The console server makes no outbound call for the
-  card.
+- **No outbound call for the card**: the plugin's release is a link, and the discovery document comes through the
+  console's own origin.
 
 ## Testing
 
@@ -103,8 +103,11 @@ site.
 - **Console (vitest)**: the card with an address, without one, with the internal CA, with the administrator's
   certificate, with an advertised client and with none.
 - **hugr-node**: the e2e's first policy with a client's flows, and the door's discovery naming it.
-- **The demo**: `seed.sh`'s hand-written desktop client is replaced by the first policy's. The check reads the
-  door's discovery through the front and finds the client, and the console's config has the front's address.
+- **The demo** (`check_console`): the console's config has the front's address and `internalCA`; `ca.pem` is a
+  certificate and no key; the door's discovery read through the console's origin names the realm's desktop client.
+  The demo keeps writing that client in `seed.sh`: its client also takes the analysts' tokens (no `AZP`, `UNMAPPED AS
+  ROLE`), and a first-policy client for the same tokens would be refused as a second client for them. The first
+  policy's flows are proven by hugr-node's e2e (spec 063) and the build's golden document.
 - **By hand**: DBeaver CE with the plugin from the update site connects to the demo by what the card says alone.
 
 ## Alternatives considered

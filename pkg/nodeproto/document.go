@@ -47,6 +47,8 @@ type FirstPolicyIssuer struct {
 type FirstPolicyClient struct {
 	Name     string `json:"name"`
 	ClientID string `json:"client_id"`
+	// Flows people sign in with by this client (hugr-node spec 063): authcode, device, password; none: token-only.
+	Flows []string `json:"flows,omitempty"`
 }
 
 // FirstPolicyGroup is a resource group of the deployment.
@@ -192,6 +194,13 @@ func (p *FirstPolicy) problems(nodeGroup string) []string {
 			add(fmt.Sprintf("the client %q is not a plain name with a client_id, both its own", c.Name))
 		}
 		names[c.Name], ids[c.ClientID] = true, true
+		seen := map[string]bool{}
+		for _, f := range c.Flows {
+			if (f != "authcode" && f != "device" && f != "password") || seen[f] {
+				add(fmt.Sprintf("the client %q has a flow %q that is not one of authcode, device, password, each once", c.Name, f))
+			}
+			seen[f] = true
+		}
 	}
 	if len(p.Clients) == 0 {
 		add("no client")

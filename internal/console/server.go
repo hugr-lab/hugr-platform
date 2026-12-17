@@ -3,9 +3,11 @@ package console
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"math/rand/v2"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +60,9 @@ type Server struct {
 	Store *extstore.Store
 	// Applier writes the platform's sources by server-side apply (spec 021); nil writes none.
 	Applier client.Writer
+	// InternalCAFile is the platform's internal CA (the issuer of the operator's serving certificate): the console
+	// serves its certificate to the clients when the front's certificate is that CA's (spec 030); empty serves none.
+	InternalCAFile string
 
 	rights rightsCache
 	seen   seenTokens
@@ -133,6 +138,8 @@ func (s *Server) platformGroups(ctx context.Context) (map[string]bool, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+APIPrefix+"config", s.config)
+	// spec 030: the internal CA's certificate, for a client of the front - public, as the config is
+	mux.HandleFunc("GET "+APIPrefix+"ca.pem", s.caPEM)
 	mux.Handle("GET "+APIPrefix+"me", s.person(nil, s.me))
 	mux.Handle("GET "+APIPrefix+"groups", s.person(func(r Rights) bool { return r.Fleet }, s.groups))
 	// spec 006: the groups themselves - the cluster bundle's, as a scale; a group's place in the policy - the node's
@@ -391,6 +398,17 @@ type ConfigAnswer struct {
 	Audiences v1alpha1.ConsoleAudiences `json:"audiences"`
 	Mounts    map[string]MountAnswer    `json:"mounts"`
 	Links     []v1alpha1.ConsoleLink    `json:"links"`
+	// Front is where the clients reach the front (spec 030), when the installer gave it.
+	Front *FrontAnswer `json:"front,omitempty"`
+}
+
+// FrontAnswer is the front's address as the clients reach it, and whether its certificate is the internal CA's (the
+// console then serves that CA at ca.pem).
+type FrontAnswer struct {
+	Host       string `json:"host"`
+	FlightPort int32  `json:"flightPort"`
+	QuackPort  int32  `json:"quackPort"`
+	InternalCA bool   `json:"internalCA"`
 }
 
 // MountAnswer is where a mounted console is served from (same origin, spec 003).
@@ -416,7 +434,51 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	if c.Audiences.Kista != "" {
 		out.Mounts["kista"] = MountAnswer{Base: "/kista", Audience: c.Audiences.Kista, Tenant: kistaTenant(platform)}
 	}
+	if f := platform.Spec.Front; f != nil && f.Address != nil {
+		flight, quack := f.EffectivePorts()
+		out.Front = &FrontAnswer{Host: f.Address.Host, FlightPort: flight, QuackPort: quack,
+			InternalCA: f.Certificate.InternalCA && s.InternalCAFile != ""}
+		if f.Address.FlightPort != 0 {
+			out.Front.FlightPort = f.Address.FlightPort
+		}
+		if f.Address.QuackPort != 0 {
+			out.Front.QuackPort = f.Address.QuackPort
+		}
+	}
 	answer(w, out)
+}
+
+// caPEM is the internal CA's certificate (spec 030): only its CERTIFICATE blocks, never a key or anything else the
+// file holds, and only while the front's certificate is that CA's - otherwise the clients have no use for it.
+func (s *Server) caPEM(w http.ResponseWriter, r *http.Request) {
+	platform, err := s.Platform(r.Context())
+	if err != nil || platform.Spec.Front == nil || !platform.Spec.Front.Certificate.InternalCA || s.InternalCAFile == "" {
+		problem(w, http.StatusNotFound, "no_ca", "the front's certificate is not the platform's internal CA's")
+		return
+	}
+	raw, err := os.ReadFile(s.InternalCAFile)
+	if err != nil {
+		problem(w, http.StatusServiceUnavailable, "no_ca", "the internal CA cannot be read")
+		return
+	}
+	var out []byte
+	for rest := raw; ; {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type == "CERTIFICATE" {
+			out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes})...)
+		}
+	}
+	if len(out) == 0 {
+		problem(w, http.StatusServiceUnavailable, "no_ca", "the internal CA holds no certificate")
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-pem-file")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+platform.Name+`-ca.pem"`)
+	_, _ = w.Write(out)
 }
 
 // kistaTenant the repository's prefix names (<kista>/<tenant>/<channel>), empty when it names none.

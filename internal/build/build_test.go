@@ -212,7 +212,8 @@ func TestFirstPolicy(t *testing.T) {
 	platform.Spec.FirstPolicy = &v1alpha1.FirstPolicySpec{
 		Issuer: v1alpha1.FirstPolicyIssuer{Name: "corp", Audiences: []string{"api://hugr-tools", "api://hugr"},
 			RolesClaim: "roles"},
-		Clients:        []v1alpha1.FirstPolicyClient{{Name: "dbeaver", ClientID: "dbeaver-app"}},
+		Clients: []v1alpha1.FirstPolicyClient{{Name: "dbeaver", ClientID: "dbeaver-app",
+			Flows: []v1alpha1.ClientFlow{"authcode", "device"}}},
 		Administrators: "hugr-admins",
 		DefaultGroup:   "etl",
 	}
