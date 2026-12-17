@@ -1,6 +1,6 @@
 # Spec 026: one node initializes or migrates the policy catalog; the others wait for it
 
-- **Status**: accepted (2026-12-13) - work starts after spec 025 and the load run
+- **Status**: implemented (accepted 2026-12-13; built 2026-12-17 with hugr-node spec 059)
 - **Date**: 2026-12-13
 
 ## Summary
@@ -39,23 +39,31 @@ start, "сначала что бы стартанула одна нода (ка�
 ### One preparer, chosen by the orchestrator
 
 - **The catalog's state** is what the nodes' heartbeats report (hugr-node spec 017's `catalog`: the stamp and the
-  build's schema). The platform's status keeps it as `status.catalog`:
-  - `schema`: the catalog's stamp; 0 or absent means not created;
-  - `preparing`: the pod named to prepare it, and since when.
+  build's schema), as the pods' own Leases carry it: the catalog is made when a live node reports a stamp, migrated
+  when one reports the release's schema (`spec.node.catalogSchema`). The preparer is the platform's Lease's holder.
+  (Built so; no `status.catalog` field: both are already the operator's, in its cache.)
 - **The preparer** is named by the node API when a pod asks for its bootstrap document while the catalog needs
   preparing:
-  - **Initialize.** The catalog has no schema, which `status.catalog` knows from a heartbeat. With none reported yet,
-    the first bootstrap of a fresh platform counts as initialize.
-  - **Migrate.** The rollout is in its Canary phase with `migrate` (spec 008), and the pod is the canary.
+  - **Initialize.** The platform has a first policy (spec 005: no node creates a catalog without one) and no live
+    node reports a stamp. With none reported yet, the first bootstrap of a fresh platform counts as initialize - and a
+    fleet restarted all at once names one node too, whose init finds the schema and creates nothing.
+  - **Migrate.** The rollout is in its Canary phase with `migrate` (spec 008), the pod is of the new build, and no
+    live node reports the release's schema: one pod of the canary group migrates. A release that does not say its
+    schema keeps spec 008's rule (the canary group's new pods migrate, nobody waits).
   - **Choosing.** A Kubernetes Lease per platform, `hugr-catalog-<platform>`, is taken by compare-and-set for the
     first pod that asks. Every replica of the operator answers bootstrap, so the choice cannot be in memory. The holder
     gets `catalog.initialize: true` (or `migrate: true`) in its document, and it alone writes the first policy.
-- **The others** asking meanwhile are answered `503` with `Retry-After` and one sentence: "the catalog is being prepared
-  by <pod>". They do not start.
-- **The end.** The holder's heartbeat reports the catalog at the target schema. The status records it, the Lease is
-  released, and the next bootstrap of every other pod is served.
-- **A preparer that dies** stops renewing the Lease through its heartbeat. After the Lease's duration (60 s) the next
-  pod that asks takes it. acl's init and migration are idempotent: init never touches a catalog that has its schema,
+- **The others** asking meanwhile are answered `503` with `Retry-After: 10` and one sentence: "the catalog is being
+  prepared by <pod>". They do not start. A pod of the new build outside the canary group waits for "the rollout's
+  canary" until one is named.
+- **The first policy** is judged for every pod's document (a policy no node could write is the platform's
+  misconfiguration, refused for all as before) and carried only by the pod named to initialize.
+- **The end.** The holder's heartbeat reports the catalog made (or at the release's schema). The Lease is released -
+  updated to no holder, not deleted: the operator deletes no Lease - and the next bootstrap of every other pod is
+  served.
+- **A preparer that dies** stops renewing the Lease through its heartbeat. A node heartbeats only once it serves, so the
+  Lease's duration (180 s, `CatalogLeaseSeconds`) covers the preparer's whole bootstrap; its heartbeats renew it. After
+  it lapses the next pod that asks takes it. acl's init and migration are idempotent: init never touches a catalog that has its schema,
   and a migration runs in one transaction and answers "already" at the target. A second preparer therefore finishes
   what the first left.
 
@@ -88,14 +96,18 @@ start, "сначала что бы стартанула одна нода (ка�
   - a stale Lease is taken over;
   - during a migrating Canary, only the canary pod gets `migrate`, and a new-build pod of another group is answered
     503.
-- **envtest:** two operator replicas, one Lease; two pods asking at once get one preparer.
+- Built as `internal/nodeapi/catalog_test.go`: one preparer and the other held (503, `Retry-After`, the holder named),
+  renewed by its heartbeat, released by its report; a lapsed preparer taken over; a made catalog names nobody, and a
+  platform without a first policy never initializes; a migration holds a new-build pod of another group until the
+  canary reports the schema. (envtest with two replicas: not built - the Lease's compare-and-set is the API server's,
+  read from it, not the cache.)
 - **hugr-node:**
   - the bootstrap e2e: a fake orchestrator answers 503 twice, and the node waits and starts;
   - a node without `initialize` on an empty catalog stops with the sentence above;
   - sqllogictest of the plan: the init step appears only with `initialize`.
-- **The demo:**
-  - group a with two replicas and group b start at once on a fresh install, and no node restarts;
-  - exactly one node logs `first policy: written`, and the others wait for it (their 503s are counted).
+- **The demo** (`check_entry`): group a with two replicas and group b start at once on a fresh install - exactly one
+  node logs `first policy: written`, the others' waits are counted, and no node container restarted. It needs the node
+  with hugr-node spec 059.
 
 ## Alternatives considered
 

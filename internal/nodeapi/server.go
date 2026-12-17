@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -118,8 +119,21 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		groups = list.Items
 	}
 	release := upgrade.Release(build.NodeImage(&node.Pod.Spec), node.Pod.Annotations[build.AnnotationExtensionSet])
+	// spec 026: one pod prepares the catalog; another that would open it waits for it (hugr-node spec 059 retries)
+	turn, err := s.catalogTurn(r.Context(), node, release)
+	if err != nil {
+		s.Log.Error(err, "the catalog's turn not decided", "pod", node.Pod.Name)
+		http.Error(w, "the orchestrator cannot read the platform now", http.StatusServiceUnavailable)
+		return
+	}
+	if turn.Wait != "" {
+		s.Log.V(1).Info("bootstrap held: the catalog is being prepared", "pod", node.Pod.Name, "by", turn.Wait)
+		w.Header().Set("Retry-After", strconv.Itoa(CatalogRetryAfter))
+		http.Error(w, "the catalog is being prepared by "+turn.Wait, http.StatusServiceUnavailable)
+		return
+	}
 	document, err := NodeDocument(node.Platform, node.Group, groups, node.Pod.Name, release,
-		build.HeartbeatSeconds(node.Platform, node.Pod.Annotations))
+		build.HeartbeatSeconds(node.Platform, node.Pod.Annotations), turn)
 	if err != nil {
 		// the installation is incomplete: the node would refuse the document, so it is not served
 		s.Log.Info("bootstrap document incomplete", "group", node.Group.Name, "pod", node.Pod.Name, "reason", err.Error())
@@ -134,22 +148,24 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 }
 
 // NodeDocument is what a pod of the group is served (spec 001, hugr-node spec 010), made from the pod's release (its
-// image and set): the rollout's canary migrates the catalog (spec 008), and the first policy names the namespace's
-// groups (spec 005) - or why it is refused: a document the node would refuse is never served. The console shows the
-// same (spec 010).
+// image and set) and its turn (spec 026): the one pod named initializes the catalog and alone carries the first
+// policy, which names the namespace's groups (spec 005); the one named of the canary group migrates it (spec 008) -
+// or why it is refused: a document the node would refuse is never served. The console shows the same (spec 010).
 func NodeDocument(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, groups []v1alpha1.HugrNodeGroup,
-	pod, release string, interval int32) (nodeproto.Document, error) {
+	pod, release string, interval int32, turn CatalogTurn) (nodeproto.Document, error) {
 	document := build.Document(platform, group, pod, interval)
-	if up := platform.Status.Upgrade; up != nil && up.Migrate && up.Phase == upgrade.PhaseCanary &&
-		up.Group == group.Name && up.To == upgrade.TargetRelease(platform) && release == up.To {
-		document.Catalog.Migrate = true
-	}
+	document.Catalog.Migrate = turn.Migrate
+	document.Catalog.Initialize = turn.Initialize
 	if platform.Spec.FirstPolicy != nil {
+		// judged for every pod - a first policy no node could write is the platform's misconfiguration, shown and
+		// refused alike - and carried by the one that initializes
 		policy, err := build.FirstPolicy(platform, groups)
 		if err != nil {
 			return document, err
 		}
-		document.FirstPolicy = policy
+		if turn.Initialize {
+			document.FirstPolicy = policy
+		}
 	}
 	return document, document.Validate()
 }
@@ -194,6 +210,8 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the orchestrator cannot keep the report now", http.StatusServiceUnavailable)
 		return
 	}
+	// spec 026: the catalog's preparer renews its turn, and ends it once it reports the catalog ready
+	s.catalogHeard(r.Context(), node, summary)
 	// spec 011: the node the autoscaler drains for a scale-down hears it here (hugr-node spec 045)
 	if node.Pod.Annotations[nodeproto.AnnotationScaleDown] == nodeproto.ScaleDownDrain {
 		w.Header().Set("Content-Type", "application/json")

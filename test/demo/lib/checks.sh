@@ -122,22 +122,24 @@ check_entry() {
 			[ "$(k -n hugr get lease "$pod" -o jsonpath='{.spec.holderIdentity}')" = "$pod" ] || fail "no Lease of $pod"
 		done
 	done
-	# spec 005: the platform installed itself - hugr-init made the catalog and its secret, a first node wrote the first
-	# policy into it (nodes that start together may both write it; one that comes after writes nothing)
-	# the writer may be a node a rollout has replaced since: every node log of the run is read (follow_logs keeps them)
-	local writers=0 log
+	# spec 005: the platform installed itself - hugr-init made the catalog's database and its secret, and one node wrote
+	# the first policy into it. Spec 026 / hugr-node spec 059: the orchestrator named that one node to create the
+	# catalog; the others that started with it waited (their bootstrap held with a 503) and wrote nothing - so the
+	# nodes that start together race no DDL, and none restarts for it
+	local writers=0 waited=0 restarts pod
 	for g in "${GROUPS_[@]}"; do
 		for pod in $(pods "$g"); do
-			grep -q 'step 5 first policy: \(written\|the catalog holds its policy\)' "$WORK/logs/$pod.log" ||
-				fail "node $pod's log shows no first-policy decision"
+			grep -q 'step 5 first policy: written' "$WORK/logs/$pod.log" && writers=$((writers + 1))
+			grep -q 'step 2 bootstrap document: waiting .* the catalog is being prepared by' "$WORK/logs/$pod.log" &&
+				waited=$((waited + 1))
 		done
-		for log in "$WORK"/logs/hugr-node-"$g"-*.log; do
-			[ -f "$log" ] || continue
-			grep -q 'step 5 first policy: written' "$log" && writers=$((writers + 1))
-		done
+		restarts="$(k -n hugr get pods -l "platform.hugr.io/group=$g" \
+			-o jsonpath='{.items[*].status.containerStatuses[?(@.name=="hugr-node")].restartCount}')"
+		[ -z "$(echo "$restarts" | tr ' ' '\n' | grep -v '^0$' | grep -v '^$')" ] ||
+			fail "group $g's nodes restarted while the platform installed itself: $restarts"
 	done
-	[ "$writers" -ge 1 ] || fail "no node wrote the first policy"
-	ok "every node fetched its document from the operator, logged in to tresor, attached the catalog hugr-init made ($writers wrote the first policy); each holds its Lease"
+	[ "$writers" = 1 ] || fail "$writers nodes wrote the first policy - the orchestrator names one"
+	ok "every node fetched its document from the operator, logged in to tresor, attached the catalog hugr-init made; one, named by the orchestrator, wrote the first policy ($waited waited for it), none restarted; each holds its Lease"
 }
 
 check_federation() {
