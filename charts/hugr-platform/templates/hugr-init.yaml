@@ -1,6 +1,6 @@
 {{/* hugr-init, the install Job (spec 005): the policy catalog's database and its login, the login into tresor as the
-catalog's secret, its grants to the groups' identities; the doors' secret and its grants to the people (spec 009); the
-nodes' use of every native user (spec 017); then the database administrator's one-time Secret deleted. A
+catalog's secret, its grants to the groups' identities; then the database administrator's one-time Secret deleted; the
+doors' secret and its grants to the people (spec 009); the nodes' use of every native user (spec 017). A
 hook ahead of the first groups (post-install, post-upgrade: a run again only grants), under a ServiceAccount of its own
 - no group's, so the admission policies leave it alone. tresor takes its projected token (tresor-server 0.7.0: the
 cluster's issuer, client:system:serviceaccount:<namespace>:hugr-init among its administrators). */}}
