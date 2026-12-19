@@ -11,7 +11,7 @@ ACTAS_URL="https://files.actas.example/"
 # on one session of the pool's:
 #   - the pool reads nothing of its own; acting, it reads what the analyst reads; it may not act for the admin
 #   - in the user's context analyst_a's secret is found in tresor's storage, analyst_b's call finds none
-#   - a temp table is refused under the header (a statement, not a session)
+#   - a temp table analyst_a makes in a session of its own is refused under the header (a statement, not a session)
 #   - after the secret's use is revoked from role:analyst_a in tresor-server, the session's NEXT statement finds none
 # and the records reach the collector naming the pool: acl's statement records (acl.actor.*), tresor's session_grant and
 # lookup records (tresor.actor).
@@ -31,6 +31,8 @@ SET GLOBAL acl_allow_anonymous_admin = true;
 ACL ADMIN CREATE ROLE IF NOT EXISTS mcp_pool;
 ACL ADMIN GRANT RESOURCE GROUP a TO ROLE mcp_pool;
 ACL ADMIN ALTER ROLE mcp_pool SET ACT FOR ROLES (analyst_a, analyst_b);
+-- analyst_a may make temps in a session of its own: under the pool's header it may not
+ACL ADMIN GRANT CATALOG demo TO ROLE analyst_a WITH (select, temp) MAIN;
 ACL ADMIN GRANT FUNCTION which_secret TABLE TO ROLE analyst_a;
 ACL ADMIN GRANT FUNCTION which_secret TABLE TO ROLE analyst_b;
 ACL ADMIN CREATE OR REPLACE VIRTUAL TABLE FUNCTION demo.my_secret(url VARCHAR) RETURNS TABLE (name VARCHAR, storage VARCHAR)
@@ -59,6 +61,8 @@ analyst-a	SELECT count(*) FROM demo.orders
 STEPS
 	local own
 	own="$(via_front analyst-a "SELECT count(*) FROM demo.orders")" || fail "analyst_a's own read: $own"
+	# the grant's temp reaches the nodes with the catalog's next version too
+	eventually 90 "analyst_a makes a temp in a session of its own" via_front analyst-a "CREATE TEMP TABLE actas_own AS SELECT 1"
 	rm -f "$WORK/act-as.revoked" "$WORK/act-as.out"
 	# the policy reaches the nodes with the catalog's next version: until then the pool may act for nobody
 	eventually 90 "the nodes know mcp_pool may act for analyst_a" pool_acts_for analyst-a
@@ -83,7 +87,7 @@ SQL
 	step_is 5 analyst-a $'actas_a\t*'
 	step_is 6 analyst-b ''
 	step_is 7 analyst-a 'refused: *'
-	ok "one session of the pool's: nothing of its own, analyst_a's and analyst_b's reads as theirs, the admin refused, a temp refused"
+	ok "one session of the pool's: nothing of its own, analyst_a's and analyst_b's reads as theirs, the admin refused, analyst_a's temp refused (its own session makes one)"
 	ok "in the user's context analyst_a's secret is tresor's ($(step_of 5 analyst-a | cut -f2)), analyst_b's call finds none"
 	step_is 9 analyst-a ''
 	step_is 10 analyst-a "$own"
