@@ -1349,6 +1349,7 @@ run_checks() {
 	check_user_context_scripts
 	check_source_refresh
 	check_source_cache_resets
+	[ "$IDP_NAME" != Keycloak ] || check_act_as
 	check_no_secrets
 	echo
 	echo "PASS: the platform in one cluster ($PROVIDER)"

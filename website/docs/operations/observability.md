@@ -41,7 +41,9 @@ What the nodes send:
 - duckdb-acl's audit events, as log records;
 - duckdb-acl's and tresor's counters, as metrics. acl-otel's own `acl_otel.healthy` and `acl_otel.export_errors` say
   whether its export works;
-- tresor's events (a lookup, a session's delegation grant), as log records;
+- tresor's events (a lookup, a session's delegation grant), as log records. A statement a service's pool ran for a
+  user names the pool: `acl.actor.*` on acl's records, `tresor.actor` and `tresor.actor_session` on tresor's (see
+  [A service's pool](../connect/front.md#a-services-pool-statements-as-its-users));
 - traces and OpenLineage events, when they are switched on.
 
 The records' fields, the levels and the metric names are acl-otel's and duckdb-acl's:

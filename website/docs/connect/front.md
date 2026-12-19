@@ -129,6 +129,26 @@ starts a node and seats it once that node admits sessions. The hold ends at the 
 at the client's own timeout, whichever comes first; quack's HTTP client gives up after 30 seconds and connects again.
 A group the operator cannot start is answered with the same "no node" refusal. See [Scaling](../operations/scaling.md).
 
+## A service's pool: statements as its users
+
+A service connected to the platform - an MCP server for agents, a GraphQL interface - keeps a few Flight connections
+of its own principal and runs its users' statements over them, each call carrying the user's token as
+`x-acl-act-as` (hugr-node v0.6.6 and later; duckdb-acl's
+[A pool acts for its users](https://hugr-lab.github.io/duckdb-acl/serving/#a-pool-acts-for-its-users)). Through the
+front it is an ordinary client:
+
+- **The pool needs a session first.** Its first call (a driver's handshake, `GetSessionOptions`) runs nothing and gets
+  the cookie; a call with the header and no cookie is refused. The front then sends every call of that connection,
+  whichever user it acts for, to the same node.
+- **The statement runs in the pool's resource group**, on the pool's node, with the pool session's limits. The user's
+  rights decide it: grants, row filters, masks, functions, and a call in the user's context reads with the user's
+  secrets in tresor.
+- **The right is the policy's:** `ALTER ROLE <pool role> SET ACT FOR ROLES (<role>, …)` (the `policy` bundle). A user
+  holding none of those roles, or a role that administers, is refused.
+- **quack refuses the header**: a quack client sends one set of headers per connection.
+- **The audit names the pool**: acl's records carry `acl.actor.*`, tresor's `tresor.actor` (see
+  [Observability](../operations/observability.md)).
+
 ## What the front answers itself
 
 Every other error a client sees comes from the node.

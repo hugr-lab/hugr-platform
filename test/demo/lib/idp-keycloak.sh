@@ -10,7 +10,7 @@
 #   NODES_PRINCIPAL                         the tresor principal every node's identity is: the nodes' secrets go to it
 #   HUGR_AUDIENCE, HUGR_ROLES_CLAIM         the principals' tokens for the nodes
 #   group_client_id <g>                     the group's identity.clientID
-#   principal_id <p>                        a principal's client id (p: seeder, analyst-a, analyst-b, admin)
+#   principal_id <p>                        a principal's client id (p: seeder, analyst-a, analyst-b, admin, pool)
 #   console_audience <aud>                  how the console's browser names an audience it asks a token for (spec 003)
 #   install_idp, idp_checker_up, token_flags   the install; the checker's way to the token endpoint
 #
@@ -60,7 +60,7 @@ install_idp() {
 	local sa_issuer
 	sa_issuer="$(k get --raw /.well-known/openid-configuration | python3 -c 'import json,sys; print(json.load(sys.stdin)["issuer"])')"
 	local p
-	for p in seeder analyst-a analyst-b admin breakglass; do secret_file "principal-$p" openssl rand -hex 24 >/dev/null; done
+	for p in seeder analyst-a analyst-b admin breakglass pool; do secret_file "principal-$p" openssl rand -hex 24 >/dev/null; done
 	local extra
 	for extra in ${HUGR_DEMO_EXTRA_PRINCIPALS:-}; do secret_file "principal-${extra%%:*}" openssl rand -hex 24 >/dev/null; done
 	# the console stand's person (spec 003: `run.sh <provider> console`) - a password made for the run, never printed
@@ -129,7 +129,7 @@ for spec in os.environ.get("HUGR_DEMO_EXTRA_PRINCIPALS", "").split():
 realm = {
     "realm": "hugr", "enabled": True, "eventsEnabled": True, "enabledEventTypes": ["CLIENT_LOGIN", "CLIENT_LOGIN_ERROR"],
     "roles": {"realm": [{"name": n} for n in ["hugr_node", "analyst_a", "analyst_b", "platform_admin", "node_breakglass",
-                                              "demo_seeder", "secrets_admin"] + extra_roles]},
+                                              "demo_seeder", "secrets_admin", "mcp_pool"] + extra_roles]},
     "groups": [{"name": "hugr-nodes", "path": "/hugr-nodes"}, {"name": "hugr-b-nodes", "path": "/hugr-b-nodes"}],
     # the cluster's ServiceAccount issuer: Keycloak reads its keys with its own ServiceAccount token
     "identityProviders": [{"alias": "k8s", "providerId": "kubernetes", "enabled": True, "config": {"issuer": sa_issuer}}],
@@ -143,6 +143,8 @@ realm = {
         caller("demo-admin", secret("admin"), "hugr", "duckdb-secrets", "hugr-b",
                nodes=[n for subjects in node_subjects.values() for n in subjects]),
         caller("demo-breakglass", secret("breakglass"), "hugr", nodes=node_subjects["hugr"]),
+        # a service's pool (duckdb-acl spec 223): its own session acts for the analysts' statements
+        caller("demo-pool", secret("pool"), "hugr", nodes=node_subjects["hugr"]),
         # the desktop tool's public client: the password grant the node runs, the browser's PKCE on a loopback port,
         # the device code; its tokens are for the nodes, and name them (spec 019: they act for its sessions)
         {"clientId": "hugr-desktop", "publicClient": True, "standardFlowEnabled": True, "directAccessGrantsEnabled": True,
@@ -180,6 +182,7 @@ realm = {
         {"username": "service-account-demo-analyst-b", "enabled": True, "serviceAccountClientId": "demo-analyst-b", "realmRoles": ["analyst_b"]},
         {"username": "service-account-demo-admin", "enabled": True, "serviceAccountClientId": "demo-admin", "realmRoles": ["platform_admin"]},
         {"username": "service-account-demo-breakglass", "enabled": True, "serviceAccountClientId": "demo-breakglass", "realmRoles": ["node_breakglass"]},
+        {"username": "service-account-demo-pool", "enabled": True, "serviceAccountClientId": "demo-pool", "realmRoles": ["mcp_pool"]},
         # the platform's operator, a person: the cluster and policy bundles (the console's every page), an admin of
         # tresor's by a role of its own (its console mounted; never the seeder's, which holds the first deployment's
         # grants), offline_access for the console's refresh token
