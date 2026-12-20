@@ -2,7 +2,9 @@
 // credentials (its secret read from a file, never an argument) and runs a statement through Flight SQL on a node
 // behind a port-forward, the TLS name the node's. Rows go to stdout as tab-separated text; a refusal goes to stderr
 // with exit code 1. The token is never printed. With -hold the call keeps the node's cookie and leaves its session
-// open, as a driver's connection does; with -console it calls the console's API (spec 003) instead.
+// open, as a driver's connection does; with -console it calls the console's API (spec 003) instead. With -steps it is a
+// service's pool (duckdb-acl spec 223): one session of the principal's runs each step's statement as the step names -
+// itself, or a user of -act whose token it sends as x-acl-act-as - and prints one line per step.
 //
 //	check -token-url https://127.0.0.1:<port>/realms/hugr/protocol/openid-connect/token -token-host keycloak.idp.svc \
 //	      -client demo-analyst-a -secret-file <file> -node 127.0.0.1:<port> -server-name hugr-node-a.hugr.svc \
@@ -16,6 +18,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -56,7 +59,11 @@ func main() {
 		door       = flag.String("door", "", "with -console (its origin): the doors' secret read through the console's "+
 			"/tresor, its minted token then the bearer of the console's me (spec 009)")
 		traceFile = flag.String("trace-file", "", "with -console: where the answer's traceresponse goes (spec 022)")
+		stepsFile = flag.String("steps", "", "instead of -sql: a file of steps, `<who>\\t<sql>` a line (who: pool, or a "+
+			"user of -act), or `wait\\t<path>` - the next step waits for the file")
+		users = actors{}
 	)
+	flag.Var(users, "act", "with -steps: a user the pool acts for, `name=client:secret-file` (repeated)")
 	flag.Parse()
 	idp := tokenRequest{url: *tokenURL, host: *tokenHost, client: *client, secretFile: *secretFile, scope: *scope}
 	var err error
@@ -65,6 +72,8 @@ func main() {
 		err = doorThroughTresor(idp, *consoleURL, *door, *serverName, *caFile)
 	case *consoleURL != "":
 		err = console(idp, *consoleURL, *method, *body, *serverName, *caFile, *traceFile)
+	case *stepsFile != "":
+		err = steps(idp, users, *node, *serverName, *caFile, *stepsFile, *wait)
 	default:
 		err = run(idp, *node, *serverName, *caFile, *sql, *hold, *timezone, *wait)
 	}
@@ -294,6 +303,154 @@ func doorThroughTresor(idp tokenRequest, origin, name, serverName, caFile string
 	}
 	fmt.Println(strings.TrimSpace(string(me)))
 	return nil
+}
+
+// actors: the users a pool acts for, by name - each a client of the IdP and its secret's file
+type actors map[string]tokenRequest
+
+func (a actors) String() string { return "" }
+
+func (a actors) Set(value string) error {
+	name, rest, ok := strings.Cut(value, "=")
+	client, file, ok2 := strings.Cut(rest, ":")
+	if !ok || !ok2 || name == "" || name == "pool" || name == "wait" || client == "" || file == "" {
+		return fmt.Errorf("-act %q: name=client:secret-file", value)
+	}
+	a[name] = tokenRequest{client: client, secretFile: file}
+	return nil
+}
+
+// steps is a service's pool (duckdb-acl spec 223): ONE session of the principal - its first call, which runs no
+// statement, gets the node's cookie, and every later call carries it - runs each step's statement as itself or, with
+// the user's token as x-acl-act-as, as that user. A line per step: `<n> <who>: <rows joined by " | ">` or
+// `<n> <who>: refused: <the refusal's first line>`. The first line is `pool: <sub>`, the pool's subject (a claim, never
+// the token). A token is never printed; a refusal is a step's answer, not the run's failure.
+func steps(idp tokenRequest, users actors, node, serverName, caFile, file string, wait time.Duration) error {
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return errors.New("the CA file holds no certificate")
+	}
+	script, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	token, err := clientCredentials(ctx, idp, pool)
+	if err != nil {
+		return fmt.Errorf("the pool's token: %w", err)
+	}
+	tokens := map[string]string{}
+	for name, user := range users {
+		user.url, user.host, user.scope = idp.url, idp.host, idp.scope
+		if tokens[name], err = clientCredentials(ctx, user, pool); err != nil {
+			return fmt.Errorf("%s's token: %w", name, err)
+		}
+	}
+	fmt.Printf("pool: %s\n", subjectOf(token))
+	creds := credentials.NewTLS(&tls.Config{RootCAs: pool, ServerName: serverName, MinVersion: tls.VersionTLS12})
+	conn, err := flightsql.NewClient(node, nil, []flight.ClientMiddleware{flight.NewClientCookieMiddleware()},
+		grpc.WithTransportCredentials(creds))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	base := metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	// the header is refused on a call without a session (duckdb-acl spec 223): the session first, as a driver's
+	// first call opens it
+	if _, err := conn.GetSessionOptions(base, &flight.GetSessionOptionsRequest{}); err != nil {
+		return err
+	}
+	for n, line := range strings.Split(strings.TrimSpace(string(script)), "\n") {
+		who, text, ok := strings.Cut(line, "\t")
+		if !ok {
+			return fmt.Errorf("step %d: <who>\\t<sql>", n+1)
+		}
+		if who == "wait" {
+			for {
+				if _, err := os.Stat(text); err == nil {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return fmt.Errorf("step %d: %s never appeared", n+1, text)
+				case <-time.After(500 * time.Millisecond):
+				}
+			}
+			continue
+		}
+		call := base
+		if who != "pool" {
+			user, ok := tokens[who]
+			if !ok {
+				return fmt.Errorf("step %d: no user %q (-act)", n+1, who)
+			}
+			call = metadata.AppendToOutgoingContext(base, "x-acl-act-as", user)
+		}
+		rows, err := collect(call, conn, text)
+		if err != nil {
+			fmt.Printf("%d %s: refused: %s\n", n+1, who, strings.SplitN(redact(err.Error()), "\n", 2)[0])
+			continue
+		}
+		fmt.Printf("%d %s: %s\n", n+1, who, strings.Join(rows, " | "))
+	}
+	return nil
+}
+
+// collect runs a statement and answers its rows, each tab-separated
+func collect(ctx context.Context, conn *flightsql.Client, sql string) ([]string, error) {
+	info, err := conn.Execute(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	var rows []string
+	for _, endpoint := range info.Endpoint {
+		reader, err := conn.DoGet(ctx, endpoint.Ticket)
+		if err != nil {
+			return nil, err
+		}
+		for reader.Next() {
+			record := reader.RecordBatch()
+			for row := 0; row < int(record.NumRows()); row++ {
+				cells := make([]string, record.NumCols())
+				for col := range cells {
+					if record.Column(col).IsNull(row) {
+						cells[col] = "NULL"
+						continue
+					}
+					cells[col] = valueString(record.Column(col), row)
+				}
+				rows = append(rows, strings.Join(cells, "\t"))
+			}
+		}
+		err = reader.Err()
+		reader.Release()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return rows, nil
+}
+
+// subjectOf is a token's sub claim - a claim, read without verifying (the node verifies the token)
+func subjectOf(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Sub string `json:"sub"`
+	}
+	_ = json.Unmarshal(payload, &claims)
+	return claims.Sub
 }
 
 // stringParam is a tresor parameter's string: bare, or typed ({"type": "VARCHAR", "value": ...})

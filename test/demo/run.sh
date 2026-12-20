@@ -4,7 +4,8 @@
 # OpenBao as the key store (or the demo's as the organisation's) and PostgreSQL as the organisation's database - and the
 # checks of what spec 001 and hugr-node spec 010 promise.
 #
-#   test/demo/run.sh minikube [up | check | down]   the main run, on a developer's machine (the profile hugr-demo)
+#   test/demo/run.sh minikube [up | check [<check>…] | down]   the main run, on a developer's machine (the profile
+#                                                   hugr-demo); `check act_as` runs check_act_as only
 #   test/demo/run.sh kind                           CI: makes the cluster, runs everything, deletes it
 #   test/demo/run.sh aks [up | check | down | leftovers]   by hand: one run makes and deletes everything of Azure
 #   test/demo/run.sh <provider> diagnose            the cluster's state, through the run's redaction (CI's on a failure)
@@ -40,7 +41,7 @@ COMMAND="${2:-all}"
 case "$PROVIDER" in
 kind | minikube | aks) ;;
 *)
-	sed -n '6,10p' "$0" >&2
+	sed -n '6,12p' "$0" >&2
 	exit 2
 	;;
 esac
@@ -63,6 +64,7 @@ trap 'stop_forwards' EXIT
 . "$HERE/lib/callscripts.sh"
 . "$HERE/lib/stand.sh"
 . "$HERE/lib/federation.sh"
+. "$HERE/lib/actas.sh"
 . "$HERE/lib/provider-$PROVIDER.sh"
 if [ "$PROVIDER" = aks ]; then
 	. "$HERE/lib/idp-entra.sh"
@@ -113,7 +115,13 @@ case "$COMMAND" in
 up) up ;;
 check)
 	provider_context
-	run_checks
+	if [ $# -gt 2 ]; then
+		# some checks only (their names without check_), after an up whose checks ran once
+		checker_up
+		for c in "${@:3}"; do "check_$c"; done
+	else
+		run_checks
+	fi
 	;;
 down) provider_down ;;
 diagnose)
