@@ -61,12 +61,16 @@ func TestRefusals(t *testing.T) {
 	if r, _ := FlightRefusal(true, "acl: node is draining - not accepting new sessions", nil); r != Busy {
 		t.Errorf("Flight's drain: %v", r)
 	}
+	if r, _ := FlightRefusal(true, "acl: node at capacity - it seats no new session now; try another node", nil); r != Busy {
+		t.Errorf("Flight's cap: %v", r)
+	}
 	for _, other := range []struct {
 		unavailable bool
 		message     string
 	}{
 		{false, wrong}, // another code than UNAVAILABLE is never the node's placement
-		{true, "acl: authentication failed"},
+		{false, "acl: authentication failed"},
+		{true, "acl: the node cannot decide now - try again"}, // the client's to retry: another node reads the same source
 		{true, "connection error"},
 	} {
 		if r, _ := FlightRefusal(other.unavailable, other.message, nil); r != None {

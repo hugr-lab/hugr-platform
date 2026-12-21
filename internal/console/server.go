@@ -765,8 +765,8 @@ func nodeProblem(w http.ResponseWriter, err error) {
 	case codes.NotFound:
 		status = http.StatusNotFound
 	case codes.Unavailable, codes.Unknown:
-		// draining, at capacity, a session the node did not seat ("authentication failed": the person's rights were
-		// read moments ago, so it is the node's state - its cap, its policy source - as often as the token)
+		// draining, at capacity, a policy it cannot read - the node's state, no sign-in to redo; a node before
+		// duckdb-acl's spec 227 says these as UNKNOWN "authentication failed"
 		status = http.StatusServiceUnavailable
 	}
 	problem(w, status, "node_refused", refused.Message)
