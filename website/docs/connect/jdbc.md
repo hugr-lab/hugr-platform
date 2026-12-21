@@ -1,8 +1,8 @@
 # The JDBC driver
 
 The duckdb-acl JDBC driver connects any JDBC tool or Java program to the platform through the front's Flight SQL door.
-It is the driver inside the [DBeaver plugin](./dbeaver.md). This page covers the platform's part; every property is in
-the [driver's README](https://github.com/hugr-lab/acl-clients/tree/main/jdbc).
+It is the driver inside the [DBeaver plugin](./dbeaver.md). This page covers the platform's part; every property is on
+the [driver's own page](../clients/jdbc.md).
 
 ## Get the driver
 
@@ -77,4 +77,4 @@ The token must be one the policy accepts: its issuer is the policy's, and a poli
 
 The driver's connection offers Flight SQL's ingest (`AclIngest`), including a load by key. Each load needs the
 `ingest` capability on the target besides its verb. See the
-[driver's README](https://github.com/hugr-lab/acl-clients/tree/main/jdbc).
+[driver's own page](../clients/jdbc.md).

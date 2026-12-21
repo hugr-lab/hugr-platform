@@ -1,6 +1,6 @@
 # Spec 032: the clients' pages in the platform's site
 
-- **Status**: draft
+- **Status**: implemented
 - **Date**: 2026-12-20
 
 ## Summary
@@ -33,14 +33,14 @@ release the platform pins, versioned with the platform's releases.
 - **The pin**: `website/acl-clients.version` holds the acl-clients tag the platform documents (a tag, never a branch -
   the site describes what a release published). A platform release changes it as a chart change changes the node's.
 - **The fetch**: `scripts/docs/clients_docs.sh <docs folder> [<git ref>]`, the twin of `node_docs.sh`: reads the pin
-  (the working tree's, or the ref's when `pages.yml` snapshots a version), clones acl-clients at that tag, writes the
+  (the working tree's, or the ref's when `pages.yml` snapshots a version - a release from before the pin has no section), clones acl-clients at that tag, writes the
   pages into `<docs folder>/clients/` with front matter (their position; `custom_edit_url` to the file at the tag) and
   `VERSION`; `sidebars.ts` names the section by it ("Clients (acl-clients vX.Y.Z)"). `docs-build.yml` and `pages.yml`
   run it beside `node_docs.sh`.
 - **This site's `connect/` pages keep the platform's part** - the front's address, its CA, the console's Connect page,
   what is sticky through the front - and link to the clients' pages for the rest; what is generic about a client moves
-  to acl-clients. A new page `connect/services.md` is spec 031's recipe: the ServiceAccount, the projected token,
-  the first policy's `services`, the pool's configuration.
+  to acl-clients. The recipe for a service is spec 031's
+  page (`install/services.md`); it links to the pools.
 - **duckdb-acl's client pages** stay its own (a node without the platform: the door, its stock clients) and link to
   the clients' section for our drivers and pools.
 - **acl-clients' READMEs** shrink to building and testing, and point at the section.

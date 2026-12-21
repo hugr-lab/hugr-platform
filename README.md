@@ -46,7 +46,7 @@ release (spec 029).
 - `make chart`: both charts linted and rendered with their example values.
 - `test/demo/run.sh kind|minikube`: the platform in one cluster, with its checks (spec 004); `test/load/run.sh`: the
   load test (spec 020).
-- The docs site: `scripts/docs/node_docs.sh website/docs`, then `npm ci` and `npx docusaurus start` in `website/`.
+- The docs site: `scripts/docs/node_docs.sh website/docs` and `scripts/docs/clients_docs.sh website/docs`, then `npm ci` and `npx docusaurus start` in `website/`.
 
 The work goes spec by spec (`specs/`): the owner accepts a spec before code is written.
 

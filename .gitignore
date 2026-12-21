@@ -15,6 +15,7 @@ __pycache__/
 /website/.docusaurus/
 /website/build/
 /website/docs/node/
+/website/docs/clients/
 /website/versioned_docs/
 /website/versioned_sidebars/
 /website/versions.json
