@@ -67,7 +67,7 @@ STEPS
 	if as_service demo-other "$WORK/act-as.steps" >"$WORK/act-as.out" 2>"$WORK/act-as.err"; then
 		fail "an account the policy does not name has a session"
 	fi
-	grep -qi 'unauthenticated' "$WORK/act-as.err" || fail "the other account, not refused as no principal: $(redact <"$WORK/act-as.err")"
+	grep -q 'acl: authentication failed' "$WORK/act-as.err" || fail "the other account, not refused as no principal: $(redact <"$WORK/act-as.err")"
 	[ -z "$(k -n agents get secrets -o name)" ] || fail "the namespace agents holds a Secret"
 	k delete namespace agents --wait=false >/dev/null
 	ok "demo-agent's projected token opens its session: nothing of its own, each analyst's rows as theirs, the admin refused; demo-other is no principal; no Secret in the namespace"
