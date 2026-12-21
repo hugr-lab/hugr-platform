@@ -30,6 +30,8 @@ hugr-platform:
         audiences: {nodes: api://hugr, tresor: api://tresor}
       firstPolicy:
         issuer: {name: corp, rolesClaim: roles}
+        services:
+          - {name: mcp, namespace: agents, serviceAccount: mcp-server, actFor: [analysts], group: etl}
         administrators: hugr-admins
       sizes:
         large:

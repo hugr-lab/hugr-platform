@@ -65,6 +65,7 @@ trap 'stop_forwards' EXIT
 . "$HERE/lib/stand.sh"
 . "$HERE/lib/federation.sh"
 . "$HERE/lib/actas.sh"
+. "$HERE/lib/service.sh"
 . "$HERE/lib/provider-$PROVIDER.sh"
 if [ "$PROVIDER" = aks ]; then
 	. "$HERE/lib/idp-entra.sh"

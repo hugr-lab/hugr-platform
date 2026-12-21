@@ -453,6 +453,33 @@ func TestFirstPolicyFields(t *testing.T) {
 	overHTTP.Spec.FirstPolicy.Issuer.URL = "http://login.example"
 	emptyAudience := first()
 	emptyAudience.Spec.FirstPolicy.Issuer.Audiences = []string{""}
+	// spec 031: the services next to the platform
+	withService := func(change func(*v1alpha1.HugrPlatform, *v1alpha1.FirstPolicyService)) *v1alpha1.HugrPlatform {
+		p := first()
+		p.Spec.ClusterIssuer = &v1alpha1.ClusterIssuerSpec{URL: "https://kubernetes.default.svc", Private: true}
+		service := v1alpha1.FirstPolicyService{Name: "mcp", Namespace: "agents", ServiceAccount: "mcp-server", ActFor: []string{"analysts"}}
+		change(p, &service)
+		p.Spec.FirstPolicy.Services = []v1alpha1.FirstPolicyService{service}
+		return p
+	}
+	must(t, c.client.Create(ctx, withService(func(*v1alpha1.HugrPlatform, *v1alpha1.FirstPolicyService) {}), client.DryRunAll))
+	for name, change := range map[string]func(*v1alpha1.HugrPlatform, *v1alpha1.FirstPolicyService){
+		"a service without the cluster's issuer": func(p *v1alpha1.HugrPlatform, _ *v1alpha1.FirstPolicyService) { p.Spec.ClusterIssuer = nil },
+		"a cluster issuer over http": func(p *v1alpha1.HugrPlatform, _ *v1alpha1.FirstPolicyService) {
+			p.Spec.ClusterIssuer.URL = "http://kubernetes.default.svc"
+		},
+		"a service that acts for none":   func(_ *v1alpha1.HugrPlatform, s *v1alpha1.FirstPolicyService) { s.ActFor = nil },
+		"a service for administrators":   func(_ *v1alpha1.HugrPlatform, s *v1alpha1.FirstPolicyService) { s.ActFor = []string{"platform_admin"} },
+		"a service for itself":           func(_ *v1alpha1.HugrPlatform, s *v1alpha1.FirstPolicyService) { s.ActFor = []string{"mcp"} },
+		"a service named platform_admin": func(_ *v1alpha1.HugrPlatform, s *v1alpha1.FirstPolicyService) { s.Name = "platform_admin" },
+		"a service named console":        func(_ *v1alpha1.HugrPlatform, s *v1alpha1.FirstPolicyService) { s.Name = "console" },
+		"a namespace with a colon":       func(_ *v1alpha1.HugrPlatform, s *v1alpha1.FirstPolicyService) { s.Namespace = "a:b" },
+		"a service without its account":  func(_ *v1alpha1.HugrPlatform, s *v1alpha1.FirstPolicyService) { s.ServiceAccount = "" },
+	} {
+		if err := c.client.Create(ctx, withService(change), client.DryRunAll); err == nil {
+			t.Errorf("%s: accepted, want the CRD's refusal", name)
+		}
+	}
 	for name, p := range map[string]*v1alpha1.HugrPlatform{"without the console": noConsole,
 		"a client named console": asConsole, "an issuer name with a dot": badName, "an issuer over http": overHTTP,
 		"an empty audience": emptyAudience} {

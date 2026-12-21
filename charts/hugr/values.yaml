@@ -74,8 +74,9 @@ global:
     nodesPrincipal: ""
 
   # The cluster's ServiceAccount issuer (kubectl get --raw /.well-known/openid-configuration): hugr-init logs in to
-  # tresor with its projected token. private: the API server's own issuer (kind, a self-managed cluster) - an own tresor
-  # reads its discovery with its own token and the cluster's CA; false for a public one (AKS, EKS, GKE)
+  # tresor with its projected token, the services next to the platform to the nodes with theirs (spec 031). private: the
+  # API server's own issuer (kind, a self-managed cluster) - an own tresor and the nodes read its discovery with their
+  # own tokens and the cluster's CA; false for a public one (AKS, EKS, GKE)
   clusterIssuer:
     url: "" # required
     private: true
@@ -104,6 +105,10 @@ hugr-platform:
         extension: {source: hugr, version: v0.6.7}
       idp:
         issuer: "{{ .Values.global.idp.issuer }}"
+      # spec 031: the services next to the platform prove themselves with its tokens
+      clusterIssuer:
+        url: "{{ .Values.global.clusterIssuer.url }}"
+        private: "{{ .Values.global.clusterIssuer.private }}"
       # the given tresor, or the own one
       tresor:
         host: >-

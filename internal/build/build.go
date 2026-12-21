@@ -53,6 +53,11 @@ const (
 	HomeSize         = "2Gi" // the extensions a node installs
 	TokenSeconds     = 3600
 	NodeUID          = 10001
+	// where Kubernetes mounts a ServiceAccount's token and the cluster's CA: acl's defaults (duckdb-acl spec 225)
+	ClusterDir       = "/var/run/secrets/kubernetes.io/serviceaccount"
+	ClusterCAMap     = "kube-root-ca.crt" // the ConfigMap Kubernetes keeps in every namespace
+	ClusterCAKey     = "ca.crt"
+	ClusterTokenFile = "token"
 )
 
 // The store in a node pod (spec 021, hugr-node spec 056): the group's set, read-only, as its only extension
@@ -218,6 +223,19 @@ func Deployment(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, 
 			LocalObjectReference: corev1.LocalObjectReference{Name: ref.Name},
 			Items:                []corev1.KeyToPath{{Key: ref.Key, Path: ref.Key}}}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: "ca", MountPath: CADir, ReadOnly: true})
+	}
+	// spec 031: the cluster's own issuer answers ServiceAccounts only - acl reads its keys with this token (its audience
+	// the API server's, the default) and the cluster's CA. The account has no role; a public issuer needs neither
+	if issuer := platform.Spec.ClusterIssuer; issuer != nil && issuer.Private {
+		volumes = append(volumes, corev1.Volume{Name: "cluster", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
+			Sources: []corev1.VolumeProjection{
+				{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+					ExpirationSeconds: ptr(int64(TokenSeconds)), Path: ClusterTokenFile}},
+				{ConfigMap: &corev1.ConfigMapProjection{
+					LocalObjectReference: corev1.LocalObjectReference{Name: ClusterCAMap},
+					Items:                []corev1.KeyToPath{{Key: ClusterCAKey, Path: ClusterCAKey}}}},
+			}}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "cluster", MountPath: ClusterDir, ReadOnly: true})
 	}
 
 	podLabels := labels(group)
@@ -388,6 +406,9 @@ func Document(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, po
 // ConsoleClient is the first policy's client for the console (hugr-node spec 015).
 const ConsoleClient = "console"
 
+// ClusterIssuer is the cluster issuer's name in the first policy (spec 031).
+const ClusterIssuer = "cluster"
+
 // FirstPolicy is the first policy a node of the platform gets in its document (spec 005, hugr-node spec 015), or nil
 // when the platform names none. The console's client is always one, its audience always counts, and the resource
 // groups are the platform's groups', one of them the default when the platform says which. An error is a platform
@@ -436,7 +457,19 @@ func FirstPolicy(platform *v1alpha1.HugrPlatform, groups []v1alpha1.HugrNodeGrou
 	for _, name := range names {
 		resourceGroups = append(resourceGroups, nodeproto.FirstPolicyGroup{Name: name, Default: name == spec.DefaultGroup})
 	}
+	// spec 031: the cluster's issuer beside the IdP, its tokens for the nodes' audience, and the services it signs for
+	var clusterIssuer *nodeproto.ClusterIssuer
+	if issuer := platform.Spec.ClusterIssuer; issuer != nil {
+		clusterIssuer = &nodeproto.ClusterIssuer{Name: ClusterIssuer, URL: issuer.URL, Private: issuer.Private,
+			Audiences: []string{console.Audiences.Nodes}}
+	}
+	var services []nodeproto.FirstPolicyService
+	for _, s := range spec.Services {
+		services = append(services, nodeproto.FirstPolicyService{Name: s.Name, Namespace: s.Namespace,
+			ServiceAccount: s.ServiceAccount, ActFor: s.ActFor, Group: s.Group})
+	}
 	return &nodeproto.FirstPolicy{
+		ClusterIssuer: clusterIssuer, Services: services,
 		Issuer: nodeproto.FirstPolicyIssuer{Name: spec.Issuer.Name, URL: url, Audiences: audiences,
 			RolesClaim: spec.Issuer.RolesClaim},
 		Clients: clients, Administrators: spec.Administrators, ResourceGroups: resourceGroups,

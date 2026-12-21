@@ -412,6 +412,8 @@ platform:
     firstPolicy:
       issuer: {name: corp, rolesClaim: roles}   # url: default idp.issuer; audiences: besides the console's
       clients: [{name: tresor, clientID: <the exchange client>}]   # tools' applications besides the console
+      services:                                 # optional: services next to the platform, by their ServiceAccounts
+        - {name: mcp, namespace: agents, serviceAccount: mcp-server, actFor: [analysts], group: etl}
       administrators: hugr-admins               # the roles claim's value of the platform's administrators
       defaultGroup: etl                         # optional: the resource group of a principal bound to none
 ```
@@ -420,6 +422,8 @@ platform:
   `console.audiences.nodes`) is always one of its clients.
 - **`clients`** lists the other applications whose tokens count: tresor's exchange client (for the doors' secret,
   named `tresor`) and a tool's application, such as DBeaver's.
+- **`services`** lists the services that run beside the platform and act for its users: see
+  [A service next to the platform](./services.md).
 - **What it writes**:
   - the issuer, and a client per application, each accepting only that application's tokens;
   - the role `platform_admin` with the bundles `cluster`, `policy` and `passthrough`, mapped from the `administrators`

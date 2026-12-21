@@ -19,7 +19,7 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'Install',
       collapsed: false,
-      items: ['install/requirements', 'install/charts', 'install/identity', 'install/upgrade'],
+      items: ['install/requirements', 'install/charts', 'install/identity', 'install/services', 'install/upgrade'],
     },
     {
       type: 'category',

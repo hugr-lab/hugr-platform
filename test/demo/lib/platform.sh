@@ -140,6 +140,9 @@ $(node_sources "          ")
       # data (the source, the analysts, the catalog demo) is the seed's, after
       firstPolicy:
         issuer: {name: idp, rolesClaim: "$HUGR_ROLES_CLAIM", audiences: ["$HUGR_AUDIENCE"]}
+        # spec 031: a service next to the platform, known by its ServiceAccount (check_service)
+        services:
+          - {name: demo_agent, namespace: agents, serviceAccount: demo-agent, actFor: [analyst_a, analyst_b], group: a}
         administrators: platform_admin$([ -z "$TRESOR_EXCHANGE_CLIENT" ] || printf '\n        %s\n        %s' \
 	"# the doors' token tresor mints for a person (spec 009): its azp is tresor's exchange client" \
 	"clients: [{name: tresor, clientID: \"$TRESOR_EXCHANGE_CLIENT\"}]")
@@ -200,7 +203,7 @@ teardown() {
 	k kustomize "$HERE/overlay" | k delete -f - --ignore-not-found --timeout=300s >/dev/null 2>&1 || true
 	k delete -k "$ROOT/config/policy" --ignore-not-found >/dev/null 2>&1 || true
 	k delete clusterrolebinding hugr-demo-tresor-issuer-discovery --ignore-not-found >/dev/null 2>&1 || true
-	k delete namespace hugr hugr-b "$TRESOR_NS" "$KISTA_NS" hugr-openbao tresor kista --ignore-not-found --wait --timeout=300s \
+	k delete namespace hugr hugr-b agents "$TRESOR_NS" "$KISTA_NS" hugr-openbao tresor kista --ignore-not-found --wait --timeout=300s \
 		>/dev/null ||
 		fail "the last run's namespaces are still being deleted"
 	# a provider whose volumes outlive their claims (minikube) clears them: the next install starts empty

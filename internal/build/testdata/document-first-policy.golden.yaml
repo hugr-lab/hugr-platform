@@ -16,6 +16,12 @@ first_policy:
     - authcode
     - device
     name: dbeaver
+  cluster_issuer:
+    audiences:
+    - api://hugr
+    name: cluster
+    private: true
+    url: https://kubernetes.default.svc.cluster.local
   issuer:
     audiences:
     - api://hugr
@@ -27,6 +33,14 @@ first_policy:
   - name: bi-prod
   - default: true
     name: etl
+  services:
+  - act_for:
+    - analysts
+    - engineers
+    group: bi-prod
+    name: mcp
+    namespace: agents
+    service_account: mcp-server
 heartbeat:
   interval_seconds: 15
 node_group: etl

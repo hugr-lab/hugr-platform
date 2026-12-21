@@ -46,6 +46,8 @@ when they are left unset.
 | --- | --- | --- |
 | `idp.issuer` | string (https), required | The organisation's IdP: users, nodes, the operator, tresor and kista trust it. The nodes' tokens for tresor come from it. |
 | `idp.federationAudience` | string | The audience of the ServiceAccount token a node presents to the IdP as its client assertion. Default `api://AzureADTokenExchange` (Entra's). |
+| `clusterIssuer.url` | string (https), required with `clusterIssuer` | The cluster's ServiceAccount issuer. The first policy trusts it, for the services it names. |
+| `clusterIssuer.private` | boolean | Only the API server publishes its keys (kind, a self-managed cluster): the nodes' pods then mount a ServiceAccount token for the API server and the cluster's CA, and read the keys with them. Default false. |
 | `tresor.host` | string, required | tresor-server's `host:port`. |
 | `tresor.scope` | string | The OAuth scope a node asks the IdP for, for tresor's token, if the IdP needs one. |
 | `operator.identity.clientID` | string | The operator's workload identity in the IdP, federated from its ServiceAccount, for its reads on the nodes. |
@@ -105,6 +107,7 @@ client is always one of its clients, and its resource groups are the namespace's
 | `firstPolicy.issuer.audiences` | list (at most 16) of string | Audiences the people's tokens may carry besides `console.audiences.nodes`. |
 | `firstPolicy.issuer.rolesClaim` | string, required | The claim that carries a person's roles: `roles` for Entra ID, `realm_access.roles` for Keycloak. |
 | `firstPolicy.clients[]` | list (at most 16) of `name`, `clientID` | Applications besides the console whose tokens count (a tool's registration). `clientID` is the application's `azp`. The name `console` is the console's own. |
+| `firstPolicy.services[]` | list (at most 16) of `name`, `namespace`, `serviceAccount`, `actFor`, `group` | [Services next to the platform](../install/services.md), each known by its ServiceAccount. It needs `clusterIssuer`. |
 | `firstPolicy.administrators` | string, required | The roles claim's value that makes a person the platform's administrator. |
 | `firstPolicy.defaultGroup` | string | The resource group of a principal bound to none: one of the namespace's groups' resource groups. Without it, a principal is served only by the groups an administrator binds it to. |
 

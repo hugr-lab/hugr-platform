@@ -1,6 +1,6 @@
 # Spec 031: a service next to the platform - its identity is its ServiceAccount's
 
-- **Status**: draft
+- **Status**: implemented (the demo's check on a real cluster waits for a node with hugr-node spec 065)
 - **Date**: 2026-12-20
 
 ## Summary
@@ -48,6 +48,10 @@ trust its cluster's issuer on the nodes and lets the installer name its services
   (`console.audiences.nodes`), `REQUIRE (sub = 'system:serviceaccount:<namespace>:<account>')`, `ROLES CONSTANT
   (<the role>)`. The written statements are the first policy's (hugr-node spec 015: names from the values, never SQL);
   hugr-node gains the items (a spec of its own there).
+- **As implemented** (2026-12-21): the platform's resource gains `clusterIssuer: {url, private}`, which the umbrella fills
+  from `global.clusterIssuer`; the document's first policy carries `cluster_issuer` and `services` (hugr-node spec 065).
+  The node creates a role of `actFor` that the catalog lacks, without grants - acl refuses to act for a role that does
+  not exist, and an empty catalog has none.
 - **A service added later** is the administrator's: the same three statements in the console's SQL page (the docs give
   them); a console page for services is a follow-up.
 - **The service's side** (the docs' recipe, acl-clients spec 018): a ServiceAccount, a projected token volume with the
@@ -70,8 +74,9 @@ trust its cluster's issuer on the nodes and lets the installer name its services
 - **The operator**: the nodes' pods carry the projected token and the CA only with a private issuer; the first policy's
   rendering of `services` (the role, `ACT FOR`, the group, the client); validation (`actFor` non-empty, names, at most
   16).
-- **The demo** (`test/demo`): a namespace `agents` with a ServiceAccount and a pod running the act-as check
-  (`check_act_as`, on acl-clients' Go pool once it is released) - the users' slices through one pool session, the pool's
+- **The demo** (`test/demo`): a namespace `agents` with a ServiceAccount and a pod whose
+  projected token is the pool's bearer (`check_service`: the checker of `check_act_as` with `-token-file`; acl-clients'
+  Go pool in the pod once it is released) - the users' slices through one pool session, the pool's
   own lease reading nothing, a ServiceAccount the policy does not name refused; no Secret in that namespace.
 
 ## Alternatives considered

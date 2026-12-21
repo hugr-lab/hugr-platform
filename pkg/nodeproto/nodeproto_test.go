@@ -2,6 +2,7 @@ package nodeproto
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -55,6 +56,11 @@ func validFirstPolicy() *FirstPolicy {
 			{Name: "dbeaver", ClientID: "dbeaver-app", Flows: []string{"authcode", "device"}}},
 		Administrators: "hugr-admins",
 		ResourceGroups: []FirstPolicyGroup{{Name: "bi"}, {Name: "etl", Default: true}},
+		ClusterIssuer: &ClusterIssuer{Name: "cluster", URL: "https://kubernetes.default.svc", Private: true,
+			Audiences: []string{"api://hugr"}},
+		Services: []FirstPolicyService{
+			{Name: "mcp", Namespace: "agents", ServiceAccount: "mcp-server", ActFor: []string{"analysts", "engineers"}, Group: "bi"},
+			{Name: "rest", Namespace: "agents", ServiceAccount: "rest.v1", ActFor: []string{"analysts"}}},
 	}
 }
 
@@ -78,13 +84,38 @@ func TestFirstPolicyValidate(t *testing.T) {
 		"an application twice":       func(p *FirstPolicy) { p.Clients[1].ClientID = "console-app" },
 		"a client name with a quote": func(p *FirstPolicy) { p.Clients[1].Name = `db"x` },
 		// spec 030, hugr-node spec 063: a client's flows are authcode, device and password, each once
-		"an unknown flow":              func(p *FirstPolicy) { p.Clients[1].Flows = []string{"implicit"} },
-		"a flow twice":                 func(p *FirstPolicy) { p.Clients[1].Flows = []string{"device", "device"} },
-		"no administrators":            func(p *FirstPolicy) { p.Administrators = "" },
-		"two defaults":                 func(p *FirstPolicy) { p.ResourceGroups[0].Default = true },
-		"a group twice":                func(p *FirstPolicy) { p.ResourceGroups[0].Name = "etl" },
-		"a group name with a space":    func(p *FirstPolicy) { p.ResourceGroups[0].Name = "b i" },
-		"not the node's own group":     func(p *FirstPolicy) { p.ResourceGroups = p.ResourceGroups[:1] },
+		"an unknown flow":           func(p *FirstPolicy) { p.Clients[1].Flows = []string{"implicit"} },
+		"a flow twice":              func(p *FirstPolicy) { p.Clients[1].Flows = []string{"device", "device"} },
+		"no administrators":         func(p *FirstPolicy) { p.Administrators = "" },
+		"two defaults":              func(p *FirstPolicy) { p.ResourceGroups[0].Default = true },
+		"a group twice":             func(p *FirstPolicy) { p.ResourceGroups[0].Name = "etl" },
+		"a group name with a space": func(p *FirstPolicy) { p.ResourceGroups[0].Name = "b i" },
+		"not the node's own group":  func(p *FirstPolicy) { p.ResourceGroups = p.ResourceGroups[:1] },
+		// spec 031, hugr-node spec 065
+		"services without an issuer":    func(p *FirstPolicy) { p.ClusterIssuer = nil },
+		"a cluster issuer over http":    func(p *FirstPolicy) { p.ClusterIssuer.URL = "http://kubernetes.default.svc" },
+		"the IdP as cluster issuer":     func(p *FirstPolicy) { p.ClusterIssuer.URL = p.Issuer.URL },
+		"the cluster issuer named corp": func(p *FirstPolicy) { p.ClusterIssuer.Name = "corp" },
+		"no cluster audience":           func(p *FirstPolicy) { p.ClusterIssuer.Audiences = nil },
+		"a service named as a client":   func(p *FirstPolicy) { p.Services[0].Name = "console" },
+		"a service twice":               func(p *FirstPolicy) { p.Services[1].Name = "mcp" },
+		"a service platform_admin":      func(p *FirstPolicy) { p.Services[0].Name = "platform_admin" },
+		"a namespace with a colon":      func(p *FirstPolicy) { p.Services[0].Namespace = "a:b" },
+		"no service account":            func(p *FirstPolicy) { p.Services[0].ServiceAccount = "" },
+		"one account for two services":  func(p *FirstPolicy) { p.Services[1].ServiceAccount = "mcp-server" },
+		"a service that acts for none":  func(p *FirstPolicy) { p.Services[0].ActFor = nil },
+		"a role to act for twice":       func(p *FirstPolicy) { p.Services[0].ActFor = []string{"a", "a"} },
+		"acting for administrators":     func(p *FirstPolicy) { p.Services[0].ActFor = []string{"platform_admin"} },
+		"acting for a service":          func(p *FirstPolicy) { p.Services[0].ActFor = []string{"rest"} },
+		"a service's group of no one":   func(p *FirstPolicy) { p.Services[0].Group = "nope" },
+		"seventeen services": func(p *FirstPolicy) {
+			p.Services = nil
+			for i := range 17 {
+				name := fmt.Sprintf("s%d", i)
+				p.Services = append(p.Services, FirstPolicyService{Name: name, Namespace: "n", ServiceAccount: name,
+					ActFor: []string{"analysts"}})
+			}
+		},
 		"the node's group by its case": func(p *FirstPolicy) { p.ResourceGroups[1].Name = "ETL" },
 	}
 	for name, change := range cases {
