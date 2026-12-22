@@ -68,7 +68,10 @@ SQL
 		echo "SELECT 'lake ' || epoch(get_current_timestamp())::BIGINT;"
 		echo "CALL dbgen(sf = $LOAD_PG_SF);"
 		for t in lineitem orders; do echo "DROP TABLE IF EXISTS pgh.$t; CREATE TABLE pgh.$t AS FROM $t;"; done
-		echo "CALL postgres_execute('pgh', 'CREATE INDEX ON lineitem (l_shipdate); CREATE INDEX ON orders (o_orderdate); ANALYZE');"
+		# one command a call: postgres_execute prepares its text
+		for sql in 'CREATE INDEX ON lineitem (l_shipdate)' 'CREATE INDEX ON orders (o_orderdate)' ANALYZE; do
+			echo "CALL postgres_execute('pgh', '$sql');"
+		done
 		echo "SELECT 'postgres ' || epoch(get_current_timestamp())::BIGINT;"
 		tpch_answers | while IFS='|' read -r name sql; do
 			# the generator's own || is no field's end: read puts the rest of the line into sql
