@@ -103,7 +103,8 @@ audit's price.
 
 The telemetry's resources are in a group of their own, `hugr-platform-load-telemetry`, so that a run can be looked
 into after its stand is gone; a daily cap bounds what is ingested, and `run.sh aks telemetry-down` deletes the group.
-`leftovers` names it as long as it is there. The collector's files and the report are also copied to
+It is
+deleted as the stand is, only later: once the report is written and the run looked into. `leftovers` names it until then. The collector's files and the report are also copied to
 `~/.cache/hugr-platform-load/<run>` before the stand's deletion.
 
 To be proven on the small run, before the full one: the region takes OTLP (the documentation lists none); acl's
