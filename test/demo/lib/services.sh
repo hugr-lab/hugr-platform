@@ -89,7 +89,7 @@ config:
       roles_claim: "$TRESOR_ROLES_CLAIM"
       groups_claim: "$TRESOR_GROUPS_CLAIM"
       ca_file: "$([ "$IDP_NAME" != Keycloak ] || echo /var/run/tresor/cas/idp.crt)"
-      service: {claim: "$TRESOR_SERVICE_CLAIM"}
+      service: {claim: "$TRESOR_SERVICE_CLAIM", equals: "$TRESOR_SERVICE_EQUALS"}
       service_flows: [client_credentials, private_key_jwt, federated]
 $([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
       # the doors' secret (spec 009): a token minted for its reader, the service authenticated by its own projected

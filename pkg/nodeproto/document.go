@@ -81,6 +81,8 @@ type FirstPolicyGroup struct {
 type Tresor struct {
 	Host     string   `json:"host"`
 	Identity Identity `json:"identity"`
+	// SessionAudience is the audience of a session's token, handed to tresor as it is (hugr-node spec 066)
+	SessionAudience string `json:"session_audience,omitempty"`
 }
 
 // Identity is the node's workload identity in the organisation's IdP.

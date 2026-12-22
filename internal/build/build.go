@@ -396,7 +396,8 @@ func Document(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, po
 		NodeGroup: group.EffectiveResourceGroup(),
 		NodeLabel: pod,
 		Tresor: nodeproto.Tresor{Host: platform.Spec.Tresor.Host, Identity: nodeproto.Identity{
-			Issuer: platform.Spec.IdP.Issuer, ClientID: group.Spec.Identity.ClientID, Scope: platform.Spec.Tresor.Scope}},
+			Issuer: platform.Spec.IdP.Issuer, ClientID: group.Spec.Identity.ClientID, Scope: platform.Spec.Tresor.Scope},
+			SessionAudience: platform.Spec.Tresor.SessionAudience},
 		Extensions: nodeproto.Extensions{Repository: nodeproto.ExtensionsRepository, Sources: sources},
 		Catalog:    nodeproto.Catalog{Secret: secret, Schema: schema, Extensions: catalogExtensions},
 		Heartbeat:  nodeproto.Heartbeat{IntervalSeconds: int(interval)},

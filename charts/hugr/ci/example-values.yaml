@@ -12,6 +12,9 @@ global:
     audience: api://hugr
     tresorAudience: api://tresor
     tresorScope: api://tresor/.default
+    tresorServiceClaim: idtyp
+    tresorServiceEquals: app
+    tresorServiceClientClaim: azp
     nodesPrincipal: role:hugr_node
   clusterIssuer:
     url: https://kubernetes.default.svc.cluster.local

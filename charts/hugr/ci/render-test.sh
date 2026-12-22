@@ -91,6 +91,23 @@ refuses "a tresor host with a scheme" "host[:port], no scheme" --set global.tres
 refuses "a channel over http" "the channel's https prefix" --set global.repository.prefix=http://kista.example.net/x
 # --- its own parts --------------------------------------------------------------------------------------------------
 own() { renders "$@" -f "$OWN"; }
+own "its own tresor tells a service by idtyp (Entra)" '^        equals: app$'
+own "a claim only a service carries needs no value (Keycloak)" '^        claim: client_id$' \
+	--set global.idp.tresorServiceClaim=client_id --set global.idp.tresorServiceEquals= \
+	--set global.idp.tresorServiceClientClaim=
+refuses "azp alone as the service's claim" "not azp alone" -f "$OWN" --set global.idp.tresorServiceClaim=azp \
+	--set global.idp.tresorServiceEquals=
+refuses "no service's claim" "not azp alone" -f "$OWN" --set global.idp.tresorServiceClaim=
+# spec 033: the sessions' audience reaches the platform, and its own tresor has to take it
+renders "the sessions' audience reaches the platform" '^    sessionAudience: nodes-api$' \
+	--set global.idp.sessionsAudience=nodes-api
+render >"$OUT" || fail "no sessions' audience: the render failed"
+! grep -Eq 'sessionAudience: .*[a-z0-9]' "$OUT" || fail "no sessions' audience: the platform names one"
+echo "ok: no sessions' audience, none in the platform"
+refuses "a sessions' audience its own tresor does not take" "must give the issuer" -f "$OWN" \
+	--set global.idp.sessionsAudience=nodes-api
+own "a sessions' audience its own tresor takes" '^        audience: 00000000-0000-0000-0000-00000000a001$' \
+	-f "$CHART/ci/entra-own-values.yaml"
 own "its own tresor serves https on 443" 'port: 443, targetPort: http'
 own "its own tresor keeps its state on SQLite" '^      kind: sqlite$'
 own "its own tresor's KEK is its Secret" 'key_file: /var/run/tresor/kek/key'

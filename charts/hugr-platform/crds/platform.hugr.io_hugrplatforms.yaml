@@ -1833,6 +1833,12 @@ spec:
                     description: Scope is the OAuth scope a node asks the IdP for,
                       if the IdP needs one.
                     type: string
+                  sessionAudience:
+                    description: |-
+                      SessionAudience is the audience of the tokens people sign in to the nodes with (spec 033). Set, a node hands a
+                      session's token to tresor as it is, and tresor-server exchanges it (its issuers[].sessions) - Entra's way; empty,
+                      the node exchanges it at the IdP first, Keycloak's.
+                    type: string
                 required:
                 - host
                 type: object

@@ -1,0 +1,30 @@
+# Over own-values.yaml: its own tresor on Entra, the nodes' sessions exchanged On-Behalf-Of (spec 033). A list is written
+# whole: the first issuer is values.yaml's with sessions added, the second is values.yaml's as it is
+global:
+  idp:
+    sessionsAudience: 00000000-0000-0000-0000-00000000a001 # the nodes' API's client id
+tresor:
+  config:
+    issuers:
+      - issuer: "{{ .Values.global.idp.issuer }}"
+        audience: "{{ .Values.global.idp.tresorAudience }}"
+        roles_claim: "{{ .Values.global.idp.tresorRolesClaim }}"
+        service:
+          claim: "{{ .Values.global.idp.tresorServiceClaim }}"
+          equals: "{{ .Values.global.idp.tresorServiceEquals }}"
+          client_claim: "{{ .Values.global.idp.tresorServiceClientClaim }}"
+        service_flows: [client_credentials, private_key_jwt, federated]
+        sessions:
+          audience: "{{ .Values.global.idp.sessionsAudience }}"
+          # as the nodes' API, proven by tresor-server's Azure identity
+          exchange:
+            client_id: "{{ .Values.global.idp.sessionsAudience }}"
+            client_auth: azure
+            grant: on_behalf_of
+      - issuer: "{{ .Values.global.clusterIssuer.url }}"
+        audience: duckdb-secrets
+        ca_file: "{{ if .Values.global.clusterIssuer.private }}/var/run/tresor/cluster/ca.crt{{ end }}"
+        discovery_token_file: "{{ if .Values.global.clusterIssuer.private }}/var/run/tresor/cluster/token{{ end }}"
+        service: {claim: kubernetes.io, client_claim: sub}
+        role_rules:
+          - {subject: "system:serviceaccount:{{ .Release.Namespace }}:hugr-platform", roles: [hugr-orchestrator]}

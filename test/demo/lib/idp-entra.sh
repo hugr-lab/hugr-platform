@@ -11,7 +11,9 @@ IDP_NAME=Entra
 IDP_FEDERATION_AUDIENCE="" # the platform's default, api://AzureADTokenExchange
 TRESOR_ROLES_CLAIM=roles
 TRESOR_GROUPS_CLAIM=""
-TRESOR_SERVICE_CLAIM=azp
+# spec 033: an application's token says idtyp app; azp alone is on a person's too
+TRESOR_SERVICE_CLAIM=idtyp
+TRESOR_SERVICE_EQUALS=app
 NODES_PRINCIPAL=role:hugr_node
 # tresor's On-Behalf-Of for the doors (spec 009) is not set up on Entra yet: no exchange client, no policy client
 TRESOR_EXCHANGE_CLIENT=""
@@ -62,10 +64,12 @@ print(json.dumps([{"allowedMemberTypes": ["Application"], "description": r, "dis
 	app_object() { object="$(az ad app show --id "$app" --query id -o tsv)" && [ -n "$object" ]; }
 	eventually 120 "the app $name in Graph" app_object
 	entra_put "object-$name" "$object"
-	# its tokens are v2 (the issuer .../v2.0, the audience the app id), its identifier api://<app id>
+	# its tokens are v2 (the issuer .../v2.0, the audience the app id), its identifier api://<app id>; an application's
+	# say idtyp app (tresor's service rule, spec 033)
 	patched() {
 		graph PATCH "applications/$object" --headers Content-Type=application/json --body "{
 			\"identifierUris\": [\"api://$app\"], \"api\": {\"requestedAccessTokenVersion\": 2},
+			\"optionalClaims\": {\"accessToken\": [{\"name\": \"idtyp\"}]},
 			\"tags\": [\"purpose=$ENTRA_PREFIX\", \"run=$RUN_ID\", \"expires=$(days_from_now 1 date)\"]}" -o none
 	}
 	eventually 120 "the app $name's identifier and token version" patched

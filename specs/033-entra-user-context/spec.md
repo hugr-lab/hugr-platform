@@ -1,6 +1,6 @@
 # Spec 033: Azure storage as the user, on Entra
 
-- **Status**: accepted (the owner, 2026-12-22), not implemented
+- **Status**: accepted (the owner, 2026-12-22); implemented but the live run and the pins of tresor-server and hugr-node
 - **Date**: 2026-12-22
 - **Asked by**: the owner: a user reads Azure storage from the user's context (`read_parquet('abfss://…')`), as it works
   with Keycloak
@@ -25,11 +25,12 @@ own roles and ACLs. No secret anywhere: tresor-server proves the application by 
 ### Values
 
 - `global.idp.sessionsAudience`: the nodes' API's client id. Empty, everything renders as today (Keycloak). Set, it
-  renders tresor-server's `issuers[].sessions` (`exchange: {client_id: <it>, client_auth: azure, grant:
-  on_behalf_of}`) and the operator's `platform.spec.tresor.sessionAudience`, which gives the nodes
-  `HUGR_TRESOR_SESSION_AUDIENCE`.
-- `global.idp.tresorServiceEquals`, `global.idp.tresorServiceClientClaim`, rendered as `equals` and `client_claim`. The
-  chart refuses `tresorServiceClaim: azp` without `equals`, naming what to set: Keycloak `client_id`; Entra `idtyp`
+  renders the operator's `platform.spec.tresor.sessionAudience`, which the nodes get in their document
+  (`tresor.session_audience`). The umbrella's own tresor takes `issuers[].sessions` in `tresor.config`, as it does an
+  `exchange`: a Helm value cannot add or leave out a block of a subchart's list. The chart refuses `sessionsAudience`
+  while its own tresor's issuer has no `sessions` of that audience; `ci/entra-own-values.yaml` is the whole entry.
+- `global.idp.tresorServiceEquals`, `global.idp.tresorServiceClientClaim`, rendered as `equals` and `client_claim`. With
+  `install.tresor` the chart refuses none, and `azp` without `equals`, naming what to set: Keycloak `client_id`; Entra `idtyp`
   with `equals: app` and `client_claim: azp`.
 
 ### What the administrator does once (identity.md, *Microsoft Entra ID*)

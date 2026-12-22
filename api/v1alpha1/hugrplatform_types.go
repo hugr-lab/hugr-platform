@@ -210,6 +210,11 @@ type TresorSpec struct {
 	// Scope is the OAuth scope a node asks the IdP for, if the IdP needs one.
 	// +optional
 	Scope string `json:"scope,omitempty"`
+	// SessionAudience is the audience of the tokens people sign in to the nodes with (spec 033). Set, a node hands a
+	// session's token to tresor as it is, and tresor-server exchanges it (its issuers[].sessions) - Entra's way; empty,
+	// the node exchanges it at the IdP first, Keycloak's.
+	// +optional
+	SessionAudience string `json:"sessionAudience,omitempty"`
 }
 
 // OperatorSpec is the operator's identity as a client of the nodes.
