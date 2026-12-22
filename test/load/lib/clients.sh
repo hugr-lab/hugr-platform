@@ -420,7 +420,7 @@ run_load() {
 	# the JDBC and quack clients start with the generator, through the front like it: a node takes no client directly
 	# (its NetworkPolicy opens its doors to the front and the operator only)
 	[ "$LOAD_JDBC" = 0 ] || client_job jdbc load-jdbc "$LOAD_JDBC" load-us "hugr-front.hugr.svc:32010"
-	[ "$LOAD_QUACK" = 0 ] || client_job quack load-quack "$LOAD_QUACK" load-eu "hugr-front.hugr.svc:9494"
+	[ "$LOAD_QUACK" = 0 ] || client_job quack load-quack "$LOAD_QUACK" load-eu "${LOAD_QUACK_DOOR:-hugr-front.hugr.svc:9494}"
 	# the ETL: dbt runners of load-etl, whose quack ATTACH through the front starts etl from zero
 	[ "$LOAD_DBT" = 0 ] || client_job dbt load-dbt "$LOAD_DBT" load-etl "hugr-front.hugr.svc:9494"
 	for pool in $LOAD_POOLS; do [ "$pool" = none ] || pool_job "$pool"; done
