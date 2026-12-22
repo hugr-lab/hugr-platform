@@ -32,8 +32,8 @@ lasts longer than a token. It is started by hand and deletes everything it made.
 | nodes | 4 | the hugr-node pods: `users` 1..3, `etl` 0..1 |
 | load | 2 | the sources, the clients, the collector |
 
-That is 28 vCPU, 32 with one VM of surge: the subscription's quota in the region is 10 and has to be raised first. A
-smaller run (`LOAD_SIZE=small`: 8 vCPU, a tenth of the data) checks behaviour, and its numbers are not kept.
+That is 28 vCPU, 32 with one VM of surge: the subscription's quota in the region is 10 and has to be raised first. The
+small stand (`LOAD_SIZE=small`: 2 VMs, 8 vCPU) checks behaviour, and its numbers are not kept.
 
 ### Who the clients are
 
@@ -83,10 +83,9 @@ changes' price. At the end `acl_check_catalog` finds nothing.
 
 ### Watching it: OpenTelemetry
 
-The demo's collector (spec 018) receives everything, keeps its files, and on Azure sends it on to Application Insights by
+The demo's collector (spec 018) receives everything, keeps its files, and sends it on to Application Insights by
 OTLP: logs and traces land in a Log Analytics workspace, metrics in an Azure Monitor workspace. The collector signs in
-with a workload identity (Monitoring Metrics Publisher on the ingestion rule): no connection string, no key. On minikube
-the files are all there is.
+with a workload identity (Monitoring Metrics Publisher on the ingestion rule): no connection string, no key.
 
 - **logs**: acl's decisions, tresor's and tresor-server's audit, the orchestrator's; the pods' own logs;
 - **metrics**: acl's, tresor's, tresor-server's and the orchestrator's counters; the pods' CPU and memory, the VMs';
@@ -102,9 +101,9 @@ the load does not start until every node has reported (on 2026-12-22's stand non
 lost). Audit runs at `decisions` in the steps; the long stage runs ten minutes at `all` and ten at `off`, for the
 audit's price.
 
-The telemetry's resources are in a group of their own, `hugr-platform-load-telemetry`, so that a run can be looked into
-after its stand is gone; a daily cap bounds what is ingested, and `run.sh aks telemetry-down` deletes the group. `leftovers`
-names it as long as it is there. The collector's files and the report are also copied to
+The telemetry's resources are in a group of their own, `hugr-platform-load-telemetry`, so that a run can be looked
+into after its stand is gone; a daily cap bounds what is ingested, and `run.sh aks telemetry-down` deletes the group.
+`leftovers` names it as long as it is there. The collector's files and the report are also copied to
 `~/.cache/hugr-platform-load/<run>` before the stand's deletion.
 
 To be proven on the small run, before the full one: the region takes OTLP (the documentation lists none); acl's
@@ -181,9 +180,10 @@ become the baseline, in this spec.
 
 - The generators' new classes and the pools' comparison: unit tests against the fake server, among them a server that
   answers for the wrong user - the client must fail.
-- `run.sh minikube` keeps working: the pools and the big catalog run there as well, smaller (`LOAD_OBJECTS=2000`,
-  `LOAD_ROLES=200`, scale 1), before any VM is paid for.
-- AKS: the small run first, then the full one.
+- Everything new is worked out on AKS, on the small stand (`LOAD_SIZE=small`: 8 vCPU, within today's quota; 2,000
+  objects, 200 roles, scale 1): Entra, the storage, the exchange of tokens and Application Insights are nowhere else.
+  The full run follows on a stand of its own.
+- Spec 020's run on minikube stays as it is, with none of this.
 
 ## Alternatives considered
 
