@@ -1,6 +1,6 @@
 # Spec 033: Azure storage as the user, on Entra
 
-- **Status**: draft
+- **Status**: accepted (the owner, 2026-12-22), not implemented
 - **Date**: 2026-12-22
 - **Asked by**: the owner: a user reads Azure storage from the user's context (`read_parquet('abfss://…')`), as it works
   with Keycloak
