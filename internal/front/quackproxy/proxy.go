@@ -115,6 +115,10 @@ func (p *Proxy) quack(w http.ResponseWriter, r *http.Request) {
 	defer metrics.StreamsOpen.WithLabelValues("quack").Dec()
 	body := bufio.NewReaderSize(r.Body, quackwire.HeaderLimit)
 	control := http.NewResponseController(w)
+	// The node may answer before the message is read to its end, and the transport looks for that end even past the
+	// last byte. Unless told otherwise the server closes the client's body as an answer begins: the read fails, and the
+	// transport cuts the node's answer.
+	_ = control.EnableFullDuplex()
 	_ = control.SetReadDeadline(time.Now().Add(HeaderWait))
 	header, err := quackwire.PeekHeader(body)
 	_ = control.SetReadDeadline(time.Time{}) // the body itself is the node's to wait for

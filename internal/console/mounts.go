@@ -172,6 +172,8 @@ func (m *Mount) Handler() http.Handler {
 		}
 		// the console's own policy on the page; a module's answer keeps the service's headers but these two
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// as the front's quack door: an answer that begins before the request's end is read is not cut
+		_ = http.NewResponseController(w).EnableFullDuplex()
 		proxy.ServeHTTP(w, r)
 	})
 }
