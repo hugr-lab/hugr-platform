@@ -233,6 +233,11 @@ What the code settled that the design above left open, and where it reads more n
   groups the node named. A Handshake that sends no message (a BasicAuth one: arrow-go, pyarrow) is forwarded as such.
   A client's status when the node did not answer is UNAVAILABLE `hugr: the node did not answer`, never the dial's
   text (it names the pod's address).
+- **An answer may begin before the message is read to its end** (found by the load run of spec 034): Go's transport
+  reads a body once past its last byte, the node may be answering by then, and an HTTP/1 server closes the client's body
+  as an answer begins - the failed read cut the answer ("Transferred a partial file", up to half of a client's 6M-row
+  reads). The door is full duplex (`EnableFullDuplex`), and so are the console's mounted services. Tests
+  `TestAnswerBeforeTheBodysEnd`, `TestAnswerBeforeTheMessageIsWhole`, `TestMountAnswerWhole`.
 - **quack's label is the message's own connection id first**, then `X-Quack-Connection-Id`, then the cookie: a jar
   holds one `acl_node`, and a client may hold connections on two nodes. The discovery document and a CORS preflight
   (`OPTIONS /quack`) are answered by any node that answers at all (a drain's 503: the next one), the default group's
