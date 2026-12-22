@@ -36,7 +36,9 @@ own roles and ACLs. No secret anywhere: tresor-server proves the application by 
 
 1. The nodes' API: the delegated permission Azure Storage `user_impersonation`, with admin consent; a federated
    credential for tresor-server's managed identity.
-2. tresor's API: the optional access token claim `idtyp`.
+2. tresor's API **and the nodes' API**: the optional access token claim `idtyp`. The claim is set per registration, and
+   tresor's `service` rule reads the tokens of both: an application's token for the nodes' API with no marker is taken
+   for a person's (seen on tresor-server's test IdP), and the secrets granted to its roles are served to it.
 3. The storage: a data role (`Storage Blob Data Reader`) or directory ACLs for the people.
 4. A secret and the grants:
 
@@ -58,7 +60,15 @@ are granted to roles and groups: a person's `sub` differs between the two applic
 - The Keycloak demo stays green: its path does not change.
 - Live, the demo on AKS with Entra: two people, one file each may read; each reads their own by path and by mask, and is
   refused the other's, the second after the first has read it; a session longer than an hour reads again; a pool acting
-  for a user; everything made is deleted after. **First of all**: a node's token carries `idtyp: app`.
+  for a user; everything made is deleted after. **First of all**, a real token of
+  each kind carries `idtyp: app`: a node's for tresor, and an application's for the nodes' API.
+
+## Rollout
+
+- `sessionsAudience` is set after every tresor-server replica runs a version with spec 050. Before a rollback it is
+  removed and the nodes' grants are revoked.
+- A person's `DELETE /v1/delegations` does not reach the grants made through a node: their `sub` differs. An
+  administrator revokes those.
 
 ## Order
 
