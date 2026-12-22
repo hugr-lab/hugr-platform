@@ -48,17 +48,18 @@ func main() {
 		secretFile = flag.String("secret-file", "", "the file holding the client's secret")
 		tokenFile  = flag.String("token-file", "", "instead of -client: the file holding the principal's own token - a "+
 			"ServiceAccount's (spec 031), a person's signed in elsewhere (spec 033)")
-		node       = flag.String("node", "", "the node's Flight address, reached through a port-forward")
-		serverName = flag.String("server-name", "", "the node's TLS name (its group's certificate)")
-		caFile     = flag.String("ca", "", "the run's CA")
-		sql        = flag.String("sql", "", "the statement")
-		hold       = flag.Bool("hold", false, "keep the node's cookie and leave the session open: a client's own session")
-		timezone   = flag.String("timezone", "", "the client's own zone, set on its session before the statement (Flight's SetSessionOptions)")
-		wait       = flag.Duration("timeout", 60*time.Second, "how long the statement may take (a node that starts for it: longer)")
-		consoleURL = flag.String("console", "", "instead of -sql: a console API URL (spec 003), reached through a port-forward")
-		method     = flag.String("method", "GET", "the console call's method")
-		body       = flag.String("body", "", "the console call's JSON body")
-		door       = flag.String("door", "", "with -console (its origin): the doors' secret read through the console's "+
+		node        = flag.String("node", "", "the node's Flight address, reached through a port-forward")
+		serverName  = flag.String("server-name", "", "the node's TLS name (its group's certificate)")
+		caFile      = flag.String("ca", "", "the run's CA")
+		sql         = flag.String("sql", "", "the statement")
+		hold        = flag.Bool("hold", false, "keep the node's cookie and leave the session open: a client's own session")
+		timezone    = flag.String("timezone", "", "the client's own zone, set on its session before the statement (Flight's SetSessionOptions)")
+		traceparent = flag.String("traceparent", "", "the W3C trace the statement's calls are sent with (spec 035)")
+		wait        = flag.Duration("timeout", 60*time.Second, "how long the statement may take (a node that starts for it: longer)")
+		consoleURL  = flag.String("console", "", "instead of -sql: a console API URL (spec 003), reached through a port-forward")
+		method      = flag.String("method", "GET", "the console call's method")
+		body        = flag.String("body", "", "the console call's JSON body")
+		door        = flag.String("door", "", "with -console (its origin): the doors' secret read through the console's "+
 			"/tresor, its minted token then the bearer of the console's me (spec 009)")
 		traceFile = flag.String("trace-file", "", "with -console: where the answer's traceresponse goes (spec 022)")
 		stepsFile = flag.String("steps", "", "instead of -sql: a file of steps, `<who>\\t<sql>` a line (who: pool, or a "+
@@ -79,7 +80,7 @@ func main() {
 	case *stepsFile != "":
 		err = steps(idp, users, *node, *serverName, *caFile, *stepsFile, *wait)
 	default:
-		err = run(idp, *node, *serverName, *caFile, *sql, *hold, *timezone, *wait)
+		err = run(idp, *node, *serverName, *caFile, *sql, *hold, *timezone, *traceparent, *wait)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, redact(err.Error()))
@@ -98,7 +99,8 @@ type tokenRequest struct {
 	tokenFile                            string // the token itself, nothing is asked for
 }
 
-func run(idp tokenRequest, node, serverName, caFile, sql string, hold bool, timezone string, wait time.Duration) error {
+func run(idp tokenRequest, node, serverName, caFile, sql string, hold bool, timezone, traceparent string,
+	wait time.Duration) error {
 	pem, err := os.ReadFile(caFile)
 	if err != nil {
 		return err
@@ -127,6 +129,9 @@ func run(idp tokenRequest, node, serverName, caFile, sql string, hold bool, time
 	}
 	defer conn.Close()
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	if traceparent != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, "traceparent", traceparent)
+	}
 	if timezone != "" {
 		// a session option needs a session the node keeps: the first call's answer carries its cookie (duckdb-acl
 		// spec 050), as a driver's first call does

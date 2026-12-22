@@ -12,7 +12,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"io"
-	"log/slog"
+	"log"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -29,6 +29,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/internal/front/flightproxy"
 	"github.com/hugr-lab/hugr-platform/internal/front/metrics"
 	"github.com/hugr-lab/hugr-platform/internal/front/quackwire"
+	"github.com/hugr-lab/hugr-platform/internal/front/report"
 	"github.com/hugr-lab/hugr-platform/internal/front/route"
 )
 
@@ -57,7 +58,8 @@ type Proxy struct {
 	// Demand wakes a group with no node (spec 011 stage 2); nil: none, a group with no node is refused after
 	// NoNodeWait.
 	Demand *demand.Demand
-	Log    *slog.Logger
+	// Report is what the front says of its calls; nil: the metrics alone
+	Report *report.Reporter
 	// Insecure speaks plain HTTP to the nodes - a test's only.
 	Insecure bool
 
@@ -111,8 +113,6 @@ func (p *Proxy) target(n *fleet.Node) *url.URL {
 }
 
 func (p *Proxy) quack(w http.ResponseWriter, r *http.Request) {
-	metrics.StreamsOpen.WithLabelValues("quack").Inc()
-	defer metrics.StreamsOpen.WithLabelValues("quack").Dec()
 	body := bufio.NewReaderSize(r.Body, quackwire.HeaderLimit)
 	control := http.NewResponseController(w)
 	// The node may answer before the message is read to its end, and the transport looks for that end even past the
@@ -122,7 +122,10 @@ func (p *Proxy) quack(w http.ResponseWriter, r *http.Request) {
 	_ = control.SetReadDeadline(time.Now().Add(HeaderWait))
 	header, err := quackwire.PeekHeader(body)
 	_ = control.SetReadDeadline(time.Time{}) // the body itself is the node's to wait for
+	kind, name := kindOf(header.Type)
+	call := p.Report.Begin(r.Context(), report.Quack, kind, name)
 	if err != nil {
+		call.End(ended(r, report.Refused), nil)
 		http.Error(w, "hugr: not a quack message", http.StatusBadRequest)
 		return
 	}
@@ -131,7 +134,7 @@ func (p *Proxy) quack(w http.ResponseWriter, r *http.Request) {
 		io.Closer
 	}{body, r.Body}
 	if header.Type == quackwire.Connect {
-		p.connect(w, r)
+		p.connect(w, r, call)
 		return
 	}
 	// the message's own connection id first: a cookie is one per jar, and a client holding connections on two nodes
@@ -144,19 +147,44 @@ func (p *Proxy) quack(w http.ResponseWriter, r *http.Request) {
 		label = route.CookieLabel(r.Header.Values("Cookie"))
 	}
 	view, _ := p.Fleet.View()
-	outcome := "routed"
+	outcome := report.Routed
 	n := view.Routable(label, fleet.Quack)
 	if n == nil {
 		// a node the front does not see: any node answers that it does not know the connection, and the client
 		// connects again - the front writes no quack message of its own
-		outcome = "unknown_label"
+		outcome = report.UnknownLabel
 		if n = p.choose(r, view.DefaultGroups(time.Now()), nil, nil, time.Time{}); n == nil {
+			call.End(ended(r, report.NoNode), nil)
 			p.refuseNoNode(w, nil)
 			return
 		}
 	}
-	p.forward(w, r, n)
-	p.done(header.Type, n, outcome)
+	p.forward(w, r, n, call, outcome)
+}
+
+// kindOf a message, for the metrics and records: a fixed set.
+func kindOf(t quackwire.Type) (kind, name string) {
+	switch t {
+	case quackwire.Connect:
+		return report.Connect, "connect"
+	case quackwire.Prepare:
+		return report.Statement, "prepare"
+	case quackwire.Fetch:
+		return report.Fetch, "fetch"
+	case quackwire.SendData:
+		return report.Other, "send_data"
+	case quackwire.Heartbeat:
+		return report.Other, "heartbeat"
+	}
+	return report.Other, "other"
+}
+
+// ended is the outcome, unless the client left first: then nothing went wrong here.
+func ended(r *http.Request, outcome string) string {
+	if r.Context().Err() != nil {
+		return report.ClientGone
+	}
+	return outcome
 }
 
 // choose a placeable node of the groups, waiting up to NoNodeWait for one - and, for groups a node named, while the
@@ -170,18 +198,38 @@ func (p *Proxy) choose(r *http.Request, groups []string, tried map[string]bool, 
 
 // unanswered: the nodes tried did not answer at all (gone between the fleet's view and the dial).
 func (p *Proxy) unanswered(w http.ResponseWriter) {
-	metrics.Calls.WithLabelValues("quack", "upstream_error").Inc()
 	http.Error(w, "hugr: the node did not answer", http.StatusBadGateway)
 }
 
 func (p *Proxy) refuseNoNode(w http.ResponseWriter, groups []string) {
-	metrics.Calls.WithLabelValues("quack", "no_node").Inc()
 	http.Error(w, flightproxy.NoNodeText(groups), http.StatusServiceUnavailable)
 }
 
-// forward one request to the node, its body streamed both ways.
-func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, n *fleet.Node) {
+// forward one request to the node, its body streamed both ways, and say how it ended: with `outcome` when the node's
+// answer reached the client whole. A proxy that cannot finish an answer ends the handler by a panic, which goes on to
+// the server: it is how the client learns that the answer is not whole.
+func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, n *fleet.Node, call *report.Call, outcome string) {
 	target := p.target(n)
+	var answer *answered
+	sent := false // the handler came to its end: what was read is written
+	call.Node("node chosen", n)
+	defer func() {
+		switch {
+		case sent && answer != nil && answer.whole: // a client that leaves right after its answer had all of it
+		case r.Context().Err() != nil:
+			outcome = report.ClientGone
+		case answer == nil: // ErrorHandler said so
+			outcome = report.UpstreamError
+		case answer.err != nil:
+			outcome = report.AnswerCut
+		case !answer.whole:
+			outcome = report.ClientGone // the node had more to say, and the client took no more
+		}
+		if answer != nil {
+			call.Sent(answer.bytes)
+		}
+		call.End(outcome, n)
+	}()
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = target.Scheme, target.Host
@@ -189,42 +237,70 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, n *fleet.Node) {
 		},
 		Transport: p.transport(n.Service),
 		ModifyResponse: func(resp *http.Response) error {
-			resp.Body = counting{resp.Body, "out"}
+			answer = &answered{ReadCloser: counting{resp.Body, "out"}}
+			resp.Body = answer
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			metrics.Calls.WithLabelValues("quack", "upstream_error").Inc()
 			http.Error(w, "hugr: the node did not answer", http.StatusBadGateway)
 		},
+		ErrorLog: silent, // the call's own record says it, without the addresses
 	}
 	r.Body = counting{r.Body, "in"}
 	proxy.ServeHTTP(w, r)
+	sent = true
+}
+
+var silent = log.New(io.Discard, "", 0)
+
+// answered is a node's answer as the front read it: to its end, or to an error.
+type answered struct {
+	io.ReadCloser
+	bytes int
+	whole bool
+	err   error
+}
+
+func (a *answered) Read(b []byte) (int, error) {
+	n, err := a.ReadCloser.Read(b)
+	a.bytes += n
+	if err == io.EOF {
+		a.whole = true
+	} else if err != nil {
+		a.err = err
+	}
+	return n, err
 }
 
 // connect seats a CONNECT: on a node that may take a new connection, again when the node refuses it by its
 // placement or because it is full. The message is small and kept to send again.
-func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
+func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, call *report.Call) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, MaxConnect+1))
 	if err != nil || len(body) > MaxConnect {
+		call.End(ended(r, report.Refused), nil)
 		http.Error(w, "hugr: the CONNECT is not readable", http.StatusBadRequest)
 		return
 	}
 	metrics.Bytes.WithLabelValues("quack", "in").Add(float64(len(body)))
 	view, _ := p.Fleet.View()
 	seat := route.NewSeat(view.DefaultGroups(time.Now()))
-	outcome := "seated"
+	outcome := report.Seated
 	silent := false                               // the last node tried did not answer
 	holdUntil := time.Now().Add(p.Demand.Limit()) // one hold for a starting node, whatever the re-seats
 	for {
 		n := p.choose(r, seat.Groups, seat.Tried, seat.NamedGroups(), holdUntil)
 		if r.Context().Err() != nil {
+			call.End(report.ClientGone, nil)
 			return // the client went: no node is tried for it
 		}
 		if n == nil && silent {
+			call.End(report.UpstreamError, nil)
 			p.unanswered(w)
 			return
 		}
 		if n == nil {
+			call.Wanted(seat.NamedGroups())
+			call.End(report.NoNode, nil)
 			p.refuseNoNode(w, seat.NamedGroups())
 			return
 		}
@@ -233,10 +309,11 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 			// only a CONNECT that never reached the node is sent again: one it received may have opened a session
 			silent = true
 			if !wrote && seat.Next(n.Label, route.Unreachable, nil) {
-				metrics.Reseats.WithLabelValues("unreachable").Inc()
-				outcome = "re-seated"
+				call.Reseated(n, "unreachable")
+				outcome = report.Reseated
 				continue
 			}
+			call.End(ended(r, report.UpstreamError), n)
 			p.unanswered(w)
 			return
 		}
@@ -248,12 +325,13 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 			if kind == route.Busy {
 				reason = "at_capacity"
 			}
-			metrics.Reseats.WithLabelValues(reason).Inc()
-			outcome = "re-seated"
+			call.Reseated(n, reason)
+			outcome = report.Reseated
 			continue
 		}
 		p.reply(w, resp, answer)
-		p.done(quackwire.Connect, n, outcome)
+		call.Sent(len(answer))
+		call.End(outcome, n)
 		return
 	}
 }
@@ -291,6 +369,7 @@ func (p *Proxy) send(r *http.Request, n *fleet.Node, body []byte) (*http.Respons
 // discovery: what every node answers alike - the policy's discovery document, a CORS preflight. Any node that answers
 // at all (of the default group first), another when one does not answer or says it is draining (503).
 func (p *Proxy) discovery(w http.ResponseWriter, r *http.Request) {
+	call := p.Report.Begin(r.Context(), report.Quack, report.Other, "discovery")
 	view, _ := p.Fleet.View()
 	seat := route.NewSeat(view.DefaultGroups(time.Now()))
 	silent := false
@@ -302,13 +381,16 @@ func (p *Proxy) discovery(w http.ResponseWriter, r *http.Request) {
 			return v.ChooseAnswering(fleet.Quack, nil, seat.Tried, time.Now(), p.random())
 		})
 		if r.Context().Err() != nil {
+			call.End(report.ClientGone, nil)
 			return
 		}
 		if n == nil && silent {
+			call.End(report.UpstreamError, nil)
 			p.unanswered(w)
 			return
 		}
 		if n == nil {
+			call.End(report.NoNode, nil)
 			p.refuseNoNode(w, nil)
 			return
 		}
@@ -318,6 +400,7 @@ func (p *Proxy) discovery(w http.ResponseWriter, r *http.Request) {
 			if seat.Next(n.Label, route.Unreachable, nil) {
 				continue
 			}
+			call.End(ended(r, report.UpstreamError), n)
 			p.unanswered(w)
 			return
 		}
@@ -325,9 +408,8 @@ func (p *Proxy) discovery(w http.ResponseWriter, r *http.Request) {
 			continue // a node draining before its Lease says so
 		}
 		p.reply(w, resp, answer)
-		if p.Log != nil {
-			p.Log.Info("call", "protocol", "quack", "method", "discovery", "node", n.Label)
-		}
+		call.Sent(len(answer))
+		call.End(report.Routed, n)
 		return
 	}
 }
@@ -343,13 +425,6 @@ func (p *Proxy) reply(w http.ResponseWriter, resp *http.Response, answer []byte)
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(answer)
 	metrics.Bytes.WithLabelValues("quack", "out").Add(float64(len(answer)))
-}
-
-func (p *Proxy) done(t quackwire.Type, n *fleet.Node, outcome string) {
-	metrics.Calls.WithLabelValues("quack", outcome).Inc()
-	if p.Log != nil {
-		p.Log.Info("call", "protocol", "quack", "message", int(t), "node", n.Label, "outcome", outcome)
-	}
 }
 
 // hop-by-hop headers are the connection's, never forwarded (RFC 9110 7.6.1)

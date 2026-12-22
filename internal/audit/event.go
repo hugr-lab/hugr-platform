@@ -27,6 +27,7 @@ const (
 	Kubernetes   Actor = "kubernetes"
 	Orchestrator Actor = "orchestrator"
 	Node         Actor = "node"
+	Front        Actor = "front"
 )
 
 // The ways an event arrives.

@@ -1,6 +1,7 @@
 package build
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
+	"github.com/hugr-lab/hugr-platform/internal/front/report"
 )
 
 // The front's objects (spec 002) share one name.
@@ -21,11 +23,14 @@ const (
 	FrontCADir      = "/etc/hugr-front/ca"
 	FrontCAFileName = "ca.crt"
 	FrontInternal   = 8081
-	FrontDrain      = 30 // the streams in flight after SIGTERM
-	FrontUnready    = 5  // not ready before it stops accepting
-	FrontUID        = 65532
-	FrontComponent  = "front"
-	FrontBinary     = "/front"
+	// spec 035: the platform's CA bundle when the front verifies the nodes by another, and its token for tresor
+	FrontPlatformCADir = "/etc/hugr-front/platform-ca"
+	FrontTresorDir     = "/var/run/secrets/hugr-front/tresor"
+	FrontDrain         = 30 // the streams in flight after SIGTERM
+	FrontUnready       = 5  // not ready before it stops accepting
+	FrontUID           = 65532
+	FrontComponent     = "front"
+	FrontBinary        = "/front"
 )
 
 // FrontSelectorLabels select the front's pods.
@@ -124,6 +129,14 @@ func FrontDeployment(platform *v1alpha1.HugrPlatform, settings Settings) (*appsv
 			Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 		},
 	}
+	volumes := []corev1.Volume{
+		{Name: "tls", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName: front.EffectiveSecret()}}},
+		caVolume("ca", ca),
+	}
+	if err := frontTelemetry(platform, settings, ca, &container, &volumes); err != nil {
+		return nil, err
+	}
 	replicas := front.EffectiveReplicas()
 	meta := frontMeta(platform)
 	return &appsv1.Deployment{ObjectMeta: meta, Spec: appsv1.DeploymentSpec{
@@ -137,16 +150,60 @@ func FrontDeployment(platform *v1alpha1.HugrPlatform, settings Settings) (*appsv
 				SecurityContext: &corev1.PodSecurityContext{RunAsUser: ptr(int64(FrontUID)), RunAsNonRoot: ptr(true),
 					SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 				Containers: []corev1.Container{container},
-				Volumes: []corev1.Volume{
-					{Name: "tls", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-						SecretName: front.EffectiveSecret()}}},
-					{Name: "ca", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
-						LocalObjectReference: corev1.LocalObjectReference{Name: ca.ConfigMapRef.Name},
-						Items:                []corev1.KeyToPath{{Key: ca.ConfigMapRef.Key, Path: FrontCAFileName}}}}},
-				},
+				Volumes:    volumes,
 			},
 		},
 	}}, nil
+}
+
+func caVolume(name string, ca *v1alpha1.CABundleSpec) corev1.Volume {
+	return corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+		LocalObjectReference: corev1.LocalObjectReference{Name: ca.ConfigMapRef.Name},
+		Items:                []corev1.KeyToPath{{Key: ca.ConfigMapRef.Key, Path: FrontCAFileName}}}}}
+}
+
+// frontTelemetry gives the front the platform's telemetry destination (spec 035): its address and the name of its
+// credential, a token of the front's own to read that credential from tresor, and the CA bundle both are verified by.
+func frontTelemetry(platform *v1alpha1.HugrPlatform, settings Settings, nodesCA *v1alpha1.CABundleSpec,
+	container *corev1.Container, volumes *[]corev1.Volume) error {
+	t := platform.Spec.Telemetry
+	if t == nil || t.Endpoint == "" {
+		return nil
+	}
+	resource := map[string]string{}
+	for k, v := range t.ResourceAttributes {
+		resource[k] = v
+	}
+	resource["k8s.namespace.name"], resource["hugr.platform"] = platform.Namespace, platform.Name
+	d := report.Destination{Endpoint: t.Endpoint, Protocol: t.Protocol, Auth: t.Auth, Resource: resource}
+	mount := func(name, dir string) {
+		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{Name: name, MountPath: dir,
+			ReadOnly: true})
+	}
+	switch bundle := platform.Spec.CABundle; {
+	case bundle == nil:
+	case *bundle == *nodesCA:
+		d.CAFile = FrontCADir + "/" + FrontCAFileName
+	default:
+		d.CAFile = FrontPlatformCADir + "/" + FrontCAFileName
+		*volumes = append(*volumes, caVolume("platform-ca", bundle))
+		mount("platform-ca", FrontPlatformCADir)
+	}
+	// with no audience the front has no token and says so in its log: telemetry never keeps the front from being applied
+	if t.Auth != "" && settings.TresorAudience != "" {
+		d.Tresor, d.TokenFile = platform.Spec.Tresor.Host, FrontTresorDir+"/token"
+		*volumes = append(*volumes, corev1.Volume{Name: "tresor-token", VolumeSource: corev1.VolumeSource{
+			Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{{
+				ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: settings.TresorAudience,
+					ExpirationSeconds: ptr(int64(3600)), Path: "token"}}}}}})
+		mount("tresor-token", FrontTresorDir)
+	}
+	value, err := json.Marshal(d) // a map's keys are written sorted: the same destination rolls nothing
+	if err != nil {
+		return err
+	}
+	container.Env = append(container.Env, corev1.EnvVar{Name: report.EnvDestination, Value: string(value)})
+	return nil
 }
 
 // FrontService of the clients: the two doors, of the platform's service type. The internal port is not in it.

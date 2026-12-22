@@ -122,7 +122,9 @@ EXCHANGE
       # credential, the audit destination's - grant use to, by each operator's exact subject
       role_rules:
         - {subject: "system:serviceaccount:hugr:hugr-platform", roles: [hugr-orchestrator]}
+        - {subject: "system:serviceaccount:hugr:hugr-front", roles: [hugr-front]}
         - {subject: "system:serviceaccount:hugr-b:hugr-platform", roles: [hugr-orchestrator]}
+        - {subject: "system:serviceaccount:hugr-b:hugr-front", roles: [hugr-front]}
   policy:
     # the platform's hugr-init (it writes the catalog's secret), the seeder (the demo's data) and the console stand's
     # person (spec 003: tresor's console mounted)

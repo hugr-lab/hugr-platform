@@ -148,7 +148,7 @@ func main() {
 		frontImage, frontPull = ownImage(clientset, namespace)
 	}
 	settings := build.Settings{OrchestratorURL: orchestratorURL, FrontImage: frontImage,
-		FrontImagePullPolicy: corev1.PullPolicy(frontPull)}
+		FrontImagePullPolicy: corev1.PullPolicy(frontPull), TresorAudience: os.Getenv("HUGR_TRESOR_AUDIENCE")}
 
 	// spec 022: the orchestrator's audit - every replica numbers and sends its own records, the destination read from
 	// the platform (spec.telemetry), its credential from tresor with the operator's role

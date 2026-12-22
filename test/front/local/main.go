@@ -17,6 +17,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 	"github.com/hugr-lab/hugr-platform/internal/front/flightproxy"
 	"github.com/hugr-lab/hugr-platform/internal/front/quackproxy"
+	"github.com/hugr-lab/hugr-platform/internal/front/report"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
 
@@ -45,11 +46,12 @@ func main() {
 	quackAddr := flag.String("quack", "127.0.0.1:41494", "the quack door")
 	flag.Var(&list, "node", "a node: <label>=<host>:<flight port>:<quack port> (repeated)")
 	flag.Parse()
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	f := fleet.New()
 	f.Set(fleet.NewView(list))
-	flight := &flightproxy.Proxy{Fleet: f, NoNodeWait: time.Second, Log: log, Insecure: true}
-	quack := &quackproxy.Proxy{Fleet: f, NoNodeWait: time.Second, Log: log, Insecure: true}
+	said := &report.Reporter{Log: log}
+	flight := &flightproxy.Proxy{Fleet: f, NoNodeWait: time.Second, Report: said, Insecure: true}
+	quack := &quackproxy.Proxy{Fleet: f, NoNodeWait: time.Second, Report: said, Insecure: true}
 	l, err := net.Listen("tcp", *flightAddr)
 	if err != nil {
 		log.Error("listen", "error", err.Error())

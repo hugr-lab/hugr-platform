@@ -36,3 +36,4 @@ tresor:
         service: {claim: kubernetes.io, client_claim: sub}
         role_rules:
           - {subject: "system:serviceaccount:{{ .Release.Namespace }}:hugr-platform", roles: [hugr-orchestrator]}
+          - {subject: "system:serviceaccount:{{ .Release.Namespace }}:hugr-front", roles: [hugr-front]}

@@ -20,7 +20,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/otel"
 	"golang.org/x/net/netutil"
 	"google.golang.org/grpc/credentials"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -28,12 +30,15 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/front/demand"
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 	"github.com/hugr-lab/hugr-platform/internal/front/flightproxy"
 	"github.com/hugr-lab/hugr-platform/internal/front/metrics"
 	"github.com/hugr-lab/hugr-platform/internal/front/quackproxy"
+	"github.com/hugr-lab/hugr-platform/internal/front/report"
 	"github.com/hugr-lab/hugr-platform/internal/front/watch"
 )
 
@@ -42,6 +47,9 @@ const Drain = 30 * time.Second
 
 // Unready is how long the front stays up, not ready, before it stops accepting: the Service's endpoints move first.
 const Unready = 5 * time.Second
+
+// FlushWait is how long the last telemetry may take once the calls have ended: inside the pod's grace.
+const FlushWait = 3 * time.Second
 
 func main() {
 	var (
@@ -112,11 +120,39 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 	if holder == "" {
 		holder, _ = os.Hostname()
 	}
+	// the telemetry goes last: what the front says while it stops is sent too (spec 035)
+	telemetry, silence := context.WithCancel(context.Background())
+	said := &report.Reporter{Log: log}
+	exported := make(<-chan struct{})
+	destination, err := report.ParseDestination(os.Getenv(report.EnvDestination))
+	if err != nil {
+		silence()
+		return err
+	}
+	registry := metrics.Registry()
+	if destination != nil {
+		otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+			// the SDK's own errors name the endpoint and may quote its answer: only the fixed sentence is logged
+			log.Debug("telemetry", "reason", audit.Sanitize(err))
+		}))
+		said.Audit, exported = destination.Start(telemetry, holder, report.Bridge{Gatherer: registry, Started: time.Now()},
+			log)
+	}
+	defer func() {
+		silence()
+		if destination != nil {
+			select {
+			case <-exported:
+			case <-time.After(FlushWait):
+			}
+		}
+	}()
+	ctrllog.SetLogger(logr.FromSlogHandler(log.Handler())) // the certificate watcher's lines, as the front's own
 	wake := &demand.Demand{Client: client, Namespace: namespace, Holder: holder, Max: demandHold}
 	flight := &flightproxy.Proxy{Fleet: nodes, Namespace: namespace, Roots: roots, NoNodeWait: noNodeWait,
-		Demand: wake, Log: log}
+		Demand: wake, Report: said}
 	quack := &quackproxy.Proxy{Fleet: nodes, Namespace: namespace, Roots: roots, NoNodeWait: noNodeWait,
-		Demand: wake, Log: log}
+		Demand: wake, Report: said}
 	go follow(run, nodes, flight)
 
 	public := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
@@ -133,11 +169,11 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 	}
 	quackListener = netutil.LimitListener(quackListener, maxConns)
 	quackServer := &http.Server{Addr: quackAddr, Handler: quack.Handler(), TLSConfig: public.Clone(),
-		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+		ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: report.ServerLog(log)}
 
 	var stopping atomic.Bool
 	internal := http.NewServeMux()
-	internal.Handle("/metrics", promhttp.HandlerFor(metrics.Registry(), promhttp.HandlerOpts{}))
+	internal.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	internal.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	internal.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		if stopping.Load() {
@@ -165,6 +201,7 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 	}
 	// not ready at once; the endpoints move; then GOAWAY to every client and up to Drain for streams in flight
 	stopping.Store(true)
+	said.Audit.Emit(run, audit.Event{Kind: "front.drain", Actor: audit.Front})
 	time.Sleep(Unready)
 	drained := make(chan struct{})
 	go func() {
@@ -173,12 +210,18 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 	}()
 	shutdown, done := context.WithTimeout(context.Background(), Drain)
 	defer done()
-	_ = quackServer.Shutdown(shutdown)
+	if quackServer.Shutdown(shutdown) != nil {
+		said.Cut()
+		_ = quackServer.Close() // the reads that did not end in time
+	}
 	select {
 	case <-drained:
 	case <-shutdown.Done():
+		said.Cut()
 		grpcServer.Stop()
 	}
+	said.Ended(500 * time.Millisecond)
+	said.Audit.Emit(run, audit.Event{Kind: "front.stop", Actor: audit.Front})
 	_ = internalServer.Close()
 	return nil
 }

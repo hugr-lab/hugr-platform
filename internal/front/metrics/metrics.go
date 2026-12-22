@@ -6,9 +6,14 @@ package metrics
 import "github.com/prometheus/client_golang/prometheus"
 
 var (
-	// Calls by protocol and outcome: routed, seated, re-seated, no_node, upstream_error.
+	// Calls by protocol and outcome: routed, seated, re-seated, unknown_label, no_node, holder_gone, upstream_error,
+	// refused (the front's own), answer_cut (the node's answer broke off), client_gone (the client left before its end).
 	Calls = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hugr_front_calls",
 		Help: "Calls by protocol and outcome."}, []string{"protocol", "outcome"})
+	// Seconds a call took, to its answer's end, by protocol and kind: connect, statement, fetch, other.
+	Seconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "hugr_front_call_duration_seconds",
+		Help: "How long a call took, by protocol and kind.", Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5,
+			5, 10, 30, 60, 300}}, []string{"protocol", "kind"})
 	// Reseats by the node's reason: wrong_resource_group, draining (or at capacity), unreachable.
 	Reseats = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hugr_front_reseats",
 		Help: "Connections seated again, by the node's reason."}, []string{"reason"})
@@ -26,6 +31,6 @@ var (
 // Registry of the front's metrics.
 func Registry() *prometheus.Registry {
 	r := prometheus.NewRegistry()
-	r.MustRegister(Calls, Reseats, StreamsOpen, Bytes, Nodes)
+	r.MustRegister(Calls, Seconds, Reseats, StreamsOpen, Bytes, Nodes)
 	return r
 }
