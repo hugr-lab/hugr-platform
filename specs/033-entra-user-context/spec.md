@@ -73,13 +73,21 @@ secret for the sessions' audience (its spec 052): with 0.11.2 the platform does 
 One `sessions` audience per issuer: two platforms on one tresor-server and one tenant cannot both use this, unless they
 share the nodes' API.
 
+### A session longer than its first token (found live, 2026-12-22)
+
+A node asks tresor for the user's access once, when the session opens, for the life of the token it was opened with. The
+client's renewed tokens never reach tresor. After 95 minutes a session still ran `SELECT 1`, and its read of the storage
+was refused, `NoAuthenticationInformation`: with no access left tresor finds no secret, and the azure reader asks
+without one. Nothing is read that the user may not read; the message does not say why. The fix is not here: the session
+contract (duckdb-ext-common), duckdb-acl and tresor. Until then the page tells people to connect again.
+
 ## Testing
 
 - Render: with and without `sessionsAudience`; the refusal of `azp` without `equals`; the Keycloak values unchanged.
 - The Keycloak demo stays green: its path does not change.
 - Live, a person's `hugr_door`: the token is the person's, for the nodes, and the console's node takes it.
 - Live, the demo on AKS with Entra: two people, one file each may read; each reads their own by path and by mask, and is
-  refused the other's, the second after the first has read it; a session longer than an hour reads again; a pool acting
+  refused the other's, the second after the first has read it; a session longer than an hour does not (above); a pool acting
   for a user; everything made is deleted after. **First of all**, a real token of
   each kind carries `idtyp: app`: a node's for tresor, and an application's for the nodes' API.
 

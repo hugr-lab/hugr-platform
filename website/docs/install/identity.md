@@ -319,8 +319,11 @@ What does not work:
 - a native user or a service's own session: there is no Entra user to exchange for. A service's pool acting for a user
   works, by the user's token;
 - a storage behind a policy that asks for more than the person's sign-in had, MFA for one: Entra refuses the exchange;
-- one statement longer than the storage token's life, about an hour. A session may be longer: the token is renewed
-  between statements.
+- one statement longer than the storage token's life, about an hour;
+- a session longer than the token it was opened with, an hour to an hour and a half: the user's own secrets are served
+  until that token ends, and a renewed token of the client does not prolong it. The storage then refuses the read
+  (`NoAuthenticationInformation`), and the rest of the session works. Connect again. A pool acting for a user is not
+  affected: it gets access anew with each new token of the user.
 
 **Turning it on and off.** Set the audience at the nodes after every tresor-server replica runs a version that knows
 `sessions`. Before a rollback, take it away and revoke the nodes' grants: a person's own
