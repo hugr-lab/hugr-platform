@@ -30,7 +30,7 @@ lasts longer than a token. It is started by hand and deletes everything it made.
 | --- | --- | --- |
 | platform | 1 | the operator, the fronts, tresor-server, the policy catalog's PostgreSQL |
 | nodes | 4 | the hugr-node pods: `users` 1..3, `etl` 0..1 |
-| load | 2 | the sources, the clients, the collector and its store |
+| load | 2 | the sources, the clients, the collector |
 
 That is 28 vCPU, 32 with one VM of surge: the subscription's quota in the region is 10 and has to be raised first. A
 smaller run (`LOAD_SIZE=small`: 8 vCPU, a tenth of the data) checks behaviour, and its numbers are not kept.
@@ -83,8 +83,10 @@ changes' price. At the end `acl_check_catalog` finds nothing.
 
 ### Watching it: OpenTelemetry
 
-The demo's collector (spec 018) receives everything, and passes it on to a store with a page to look at it - Grafana
-with Loki, Tempo and Prometheus in the namespace `observability`, reached by a port-forward:
+The demo's collector (spec 018) receives everything, keeps its files, and on Azure sends it on to Application Insights by
+OTLP: logs and traces land in a Log Analytics workspace, metrics in an Azure Monitor workspace. The collector signs in
+with a workload identity (Monitoring Metrics Publisher on the ingestion rule): no connection string, no key. On minikube
+the files are all there is.
 
 - **logs**: acl's decisions, tresor's and tresor-server's audit, the orchestrator's; the pods' own logs;
 - **metrics**: acl's, tresor's, tresor-server's and the orchestrator's counters; the pods' CPU and memory, the VMs';
@@ -92,7 +94,7 @@ with Loki, Tempo and Prometheus in the namespace `observability`, reached by a p
 - **traces**: the clients send a `traceparent`, so one slow or refused statement is followed from the client through
   the front and the node to tresor-server; statements' profiles are sampled.
 
-One dashboard comes with the test: the clients' latencies and errors over the nodes' memory, the sessions, the grants
+One workbook comes with the test: the clients' latencies and errors over the nodes' memory, the sessions, the grants
 renewed, the policy's version and the stages' marks. The refusals expected and the others are separate panels.
 
 A node takes the collector's address at its start only, so the groups are restarted after the profile names it, and
@@ -100,9 +102,14 @@ the load does not start until every node has reported (on 2026-12-22's stand non
 lost). Audit runs at `decisions` in the steps; the long stage runs ten minutes at `all` and ten at `off`, for the
 audit's price.
 
-Before the deletion the collector's files, the metrics' snapshot and the report are copied to the run's results
-outside its state (`~/.cache/hugr-platform-load/<run>`): `down` deletes the state. The same page opens them
-afterwards, locally.
+The telemetry's resources are in a group of their own, `hugr-platform-load-telemetry`, so that a run can be looked into
+after its stand is gone; a daily cap bounds what is ingested, and `run.sh aks telemetry-down` deletes the group. `leftovers`
+names it as long as it is there. The collector's files and the report are also copied to
+`~/.cache/hugr-platform-load/<run>` before the stand's deletion.
+
+To be proven on the small run, before the full one: the region takes OTLP (the documentation lists none); acl's
+cumulative counters and histograms arrive right (Application Insights expects delta temporality); how late a record is.
+The verdicts are never taken from there, but from the collector's files: ingestion may be delayed or capped.
 
 ### The big data
 
@@ -157,7 +164,7 @@ is checked here by name, each a line of the report:
 - tresor-server's audit pairs up: a grant obtained for a renewal, the older revoked, none live after the clients
   leave;
 - `check_no_secrets` finds nothing, the people's tokens included - in the collector's files and the results as well;
-- `leftovers` is empty.
+- `leftovers` names nothing but the telemetry's group.
 
 Latencies, throughput, the time to list the big catalog and to write it have no threshold in the first run: they
 become the baseline, in this spec.
@@ -186,3 +193,5 @@ become the baseline, in this spec.
 - **Azure Database for PostgreSQL** for the policy catalog: closer to an installation, and another source of noise in
   the first baseline. Later.
 - **All 20,000 objects as views over one table**: cheap to make, and it would not test the sources' own catalogs.
+- **Grafana, Loki, Tempo and Prometheus in the cluster**: the same on every cloud, but one more thing to run on the
+  stand, taking its memory, and gone with it.
