@@ -116,9 +116,9 @@ client is always one of its clients, and its resource groups are the namespace's
 
 | field | type | meaning |
 | --- | --- | --- |
-| `telemetry.endpoint` | string (https), required with `telemetry` | The orchestrator's OTLP destination ([Observability](../operations/observability.md#the-orchestrators-audit)). For `http/protobuf`, the base the signals' paths are added to; for `grpc`, the host and port. |
+| `telemetry.endpoint` | string (https), required with `telemetry` | The OTLP destination of the orchestrator ([Observability](../operations/observability.md#the-orchestrators-audit)) and the front ([its telemetry](../operations/observability.md#the-fronts-telemetry)). For `http/protobuf`, the base the signals' paths are added to; for `grpc`, the host and port. |
 | `telemetry.protocol` | `http/protobuf` or `grpc` | Default `http/protobuf`. |
-| `telemetry.auth` | string | A tresor secret of type `http` the operator reads with its tresor role. Its name only. |
+| `telemetry.auth` | string | A tresor secret of type `http` the operator reads with its tresor role and the front with its own, `hugr-front`. Its name only. |
 | `telemetry.resourceAttributes` | map (at most 32) | Added to every record's and metric's resource. |
 
 **Sizes and the plan**

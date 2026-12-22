@@ -76,11 +76,12 @@ platform:
 ```
 
 - **`endpoint`** is https. For `http/protobuf` (the default) it is the base the signals' paths (`/v1/logs`,
-  `/v1/metrics`) are added to; for `grpc`, the host and port. TLS is verified by the platform's CA bundle.
+  `/v1/metrics`, and the front's `/v1/traces`) are added to; for `grpc`, the host and port. TLS is verified by the platform's CA bundle.
 - **`auth`** is optional: the name of a tresor secret of type `http`, with `bearer_token`, or `extra_http_headers`
   for a key in a header. The operator reads it with its projected ServiceAccount token, as the role
   `hugr-orchestrator` (`spec.operator.tresorRole`). tresor gives it that role by the cluster issuer's `role_rules`;
-  the umbrella writes the rule for its own tresor. Grant the secret's `use` to `role:hugr-orchestrator`. The
+  the umbrella writes the rule for its own tresor. Grant the secret's `use` to `role:hugr-orchestrator`
+  (and to [the front's role](#the-fronts-telemetry)). The
   credential is read when the exporter connects, and again after a 401, so a rotation in tresor is picked up.
 - **`resourceAttributes`** are added to every record's and metric's resource.
 - **Empty**, nothing leaves the operator. Its records are counted as dropped, cause `no exporter`.
@@ -173,6 +174,51 @@ fixed sentence and a status code), and `dropped`. The console shows it too.
 ```sh
 kubectl -n hugr get hugrplatform hugr -o jsonpath='{.status.telemetry}'
 ```
+
+## The front's telemetry
+
+The front sends its metrics, records and spans to the same destination, `spec.telemetry`: every client call goes through
+it, so this is where a call that failed between a client and a node shows. A change of `spec.telemetry` rolls the front.
+
+**Its credential.** With `auth`, the front reads the secret from tresor for itself, by its own ServiceAccount token, as
+the role `hugr-front`. The umbrella writes that role's rule for its own tresor; another tresor needs
+`{subject: "system:serviceaccount:<namespace>:hugr-front", roles: [hugr-front]}` in the cluster issuer's `role_rules`.
+Grant the secret's `use` to `role:hugr-front` beside `role:hugr-orchestrator`, and nothing else to that role.
+
+**Resource:** `service.name = hugr-front`, `service.instance.id` (the front's pod), `k8s.namespace.name`,
+`hugr.platform`, and `resourceAttributes`.
+
+| metric | what | attributes |
+| --- | --- | --- |
+| `hugr.front.calls` | calls by how they ended | `protocol`, `outcome` |
+| `hugr.front.call.duration` | seconds to the answer's end (a histogram) | `protocol`, `kind`: `connect`, `statement`, `fetch`, `other` |
+| `hugr.front.reseats` | calls placed on another node after a refusal | `reason` |
+| `hugr.front.streams.open` | calls open now | `protocol` |
+| `hugr.front.bytes` | bytes forwarded | `protocol`, `direction` |
+| `hugr.front.nodes` | the nodes as the front sees them | `group`, `state` |
+| `hugr.front.telemetry.records`, `.dropped`, `.healthy` | the export's own counters, as the orchestrator's | |
+
+The outcomes of a call:
+
+| outcome | what happened | record |
+| --- | --- | --- |
+| `routed`, `seated`, `re-seated`, `unknown_label` | a node answered, whatever it answered | |
+| `client_gone` | the client left before its answer ended | |
+| `answer_cut` | the node's answer broke off after it began | ERROR |
+| `upstream_error` | the node did not answer | ERROR |
+| `no_node` | no node of the group could take a new session | WARN |
+| `holder_gone` | the node holding the call's ticket or prepared statement has left | WARN |
+| `refused` | not a message the front takes | WARN |
+
+**Records:** `front.call` for each outcome above that has one, `front.reseat`, and `front.start`, `front.drain`,
+`front.stop`. A `front.call` has `hugr.protocol`, `hugr.call` (the kind), `hugr.method`, `hugr.group`, `hugr.node`,
+`hugr.bytes` (sent to the client) and `hugr.duration_ms`. No signal of the front's holds a token, a cookie, a
+connection id, statement text or a client's address.
+
+**Traces.** A Flight call whose client sends a sampled `traceparent` gets a span, `hugr.front flight <method>`, as the
+child of the client's. The node is sent the front's `traceparent`, so the client, the front and the node share one
+trace. Without a `traceparent` the front starts none. quack's client sends no trace, so its calls have metrics and
+records alone.
 
 ## Links from the console
 

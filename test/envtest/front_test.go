@@ -26,6 +26,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/controller"
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
+	"github.com/hugr-lab/hugr-platform/internal/front/report"
 	"github.com/hugr-lab/hugr-platform/internal/front/watch"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
@@ -100,6 +101,39 @@ func TestFrontObjects(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// TestFrontTelemetry: the platform's telemetry destination reaches the front's Deployment, and its change rolls it.
+func TestFrontTelemetry(t *testing.T) {
+	c := start(t)
+	ctx := context.Background()
+	var p v1alpha1.HugrPlatform
+	must(t, c.client.Get(ctx, key("hugr"), &p))
+	p.Spec.Front = &v1alpha1.FrontSpec{CABundle: &v1alpha1.CABundleSpec{
+		ConfigMapRef: v1alpha1.ConfigMapKeyRef{Name: "hugr-ca", Key: "bundle.pem"}}}
+	must(t, c.client.Update(ctx, &p))
+	destination := func() string {
+		var d appsv1.Deployment
+		if c.client.Get(ctx, key(build.FrontName), &d) != nil {
+			return "no Deployment"
+		}
+		for _, e := range d.Spec.Template.Spec.Containers[0].Env {
+			if e.Name == report.EnvDestination {
+				return e.Value
+			}
+		}
+		return ""
+	}
+	eventually(t, 15*time.Second, "a front with no destination", func() bool { return destination() == "" })
+	for _, endpoint := range []string{"https://otel-one:4318", "https://otel-two:4318"} {
+		must(t, c.client.Get(ctx, key("hugr"), &p))
+		p.Spec.Telemetry = &v1alpha1.TelemetrySpec{Endpoint: endpoint}
+		must(t, c.client.Update(ctx, &p))
+		eventually(t, 15*time.Second, "the front's destination "+endpoint, func() bool {
+			d, err := report.ParseDestination(destination())
+			return err == nil && d != nil && d.Endpoint == endpoint
+		})
+	}
 }
 
 func TestFrontWatch(t *testing.T) {

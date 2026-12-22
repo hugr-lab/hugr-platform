@@ -86,6 +86,8 @@ type Settings struct {
 	// FrontImage is the image the front runs (HUGR_FRONT_IMAGE): the operator's own, whose `front` binary it starts.
 	FrontImage           string
 	FrontImagePullPolicy corev1.PullPolicy
+	// TresorAudience is the cluster issuer's audience at tresor, of the front's own token (spec 035).
+	TresorAudience string
 }
 
 // NodeImage of a pod (or a pod template): its node container's ("" when it has none).

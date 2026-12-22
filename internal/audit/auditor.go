@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 // The causes a record is dropped for.
@@ -25,6 +27,7 @@ const (
 	queueSize   = 4096
 	batchSize   = 256
 	batchPeriod = time.Second
+	renewEvery  = 10 * time.Second
 )
 
 type queued struct {
@@ -58,8 +61,14 @@ type Auditor struct {
 	healthy   atomic.Bool
 	lastError atomic.Pointer[string]
 
-	gaugeMu sync.Mutex
-	gauges  []Gauge
+	gaugeMu   sync.Mutex
+	gauges    []Gauge
+	producers []sdkmetric.Producer
+
+	// prefix of the auditor's own metrics, and whose records they count in their descriptions
+	prefix, whose string
+	// refusedAt asks the worker to read the credential again (a metric or span export was refused)
+	refusedAt chan struct{}
 
 	tapMu sync.Mutex
 	taps  []func(Event, uint64)
@@ -73,9 +82,45 @@ func New(log logr.Logger, cred Credentials) *Auditor {
 	return newAuditor(log, cred, queueSize)
 }
 
+// NewFor is an auditor of another process (the front, spec 035): its own metrics are named by prefix.
+func NewFor(log logr.Logger, cred Credentials, prefix, whose string) *Auditor {
+	a := newAuditor(log, cred, queueSize)
+	a.prefix, a.whose = prefix, whose
+	return a
+}
+
+// Produce adds metrics kept elsewhere (a Prometheus registry), exported from the next destination set up on. Before
+// the first Configure.
+func (a *Auditor) Produce(p sdkmetric.Producer) {
+	a.gaugeMu.Lock()
+	a.producers = append(a.producers, p)
+	a.gaugeMu.Unlock()
+}
+
+// Tracer of the destination now: one that records nothing with none, or with one that takes no traces.
+func (a *Auditor) Tracer() trace.Tracer {
+	if a != nil {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		if a.sink != nil && a.sink.traces != nil {
+			return a.sink.traces.Tracer("github.com/hugr-lab/hugr-platform/audit")
+		}
+	}
+	return noop.NewTracerProvider().Tracer("")
+}
+
+// refused asks for the credential to be read again, once however many exports were refused.
+func (a *Auditor) refused() {
+	select {
+	case a.refusedAt <- struct{}{}:
+	default:
+	}
+}
+
 func newAuditor(log logr.Logger, cred Credentials, size int) *Auditor {
 	a := &Auditor{log: log, now: time.Now, cred: cred, queue: make(chan queued, size),
-		records: map[[2]string]int64{}, dropped: map[string]*atomic.Int64{}}
+		records: map[[2]string]int64{}, dropped: map[string]*atomic.Int64{}, prefix: "hugr.audit",
+		whose: "the orchestrator's audit", refusedAt: make(chan struct{}, 1)}
 	for _, c := range dropCauses {
 		a.dropped[c] = &atomic.Int64{}
 	}
@@ -207,7 +252,7 @@ func (a *Auditor) Observe(g Gauge) {
 
 func (a *Auditor) metrics() []Gauge {
 	own := []Gauge{
-		{Name: "hugr.audit.records", Description: "the orchestrator's audit records, by kind and outcome", Counter: true,
+		{Name: a.prefix + ".records", Description: a.whose + " records, by kind and outcome", Counter: true,
 			Read: func(context.Context) []Point {
 				counts := a.recordCounts()
 				points := make([]Point, 0, len(counts))
@@ -220,7 +265,7 @@ func (a *Auditor) metrics() []Gauge {
 				})
 				return points
 			}},
-		{Name: "hugr.audit.dropped", Description: "the orchestrator's audit records dropped, by cause", Counter: true,
+		{Name: a.prefix + ".dropped", Description: a.whose + " records dropped, by cause", Counter: true,
 			Read: func(context.Context) []Point {
 				points := make([]Point, 0, len(dropCauses))
 				for _, c := range dropCauses {
@@ -228,7 +273,7 @@ func (a *Auditor) metrics() []Gauge {
 				}
 				return points
 			}},
-		{Name: "hugr.audit.healthy", Description: "1 while the last export succeeded",
+		{Name: a.prefix + ".healthy", Description: "1 while the last export succeeded",
 			Read: func(context.Context) []Point {
 				if a.healthy.Load() {
 					return []Point{{Value: 1}}
@@ -271,7 +316,10 @@ func (a *Auditor) Configure(ctx context.Context, cfg *Config) error {
 }
 
 func (a *Auditor) build(ctx context.Context, cfg *Config, key string) error {
-	s, err := newSink(ctx, cfg, a.cred, a.metrics())
+	a.gaugeMu.Lock()
+	producers := append([]sdkmetric.Producer(nil), a.producers...)
+	a.gaugeMu.Unlock()
+	s, err := newSink(ctx, cfg, a.cred, a.metrics(), producers, a.refused)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.applied != key {
@@ -331,6 +379,7 @@ func (a *Auditor) Start(ctx context.Context) error {
 	ticker := time.NewTicker(batchPeriod)
 	defer ticker.Stop()
 	var batch []queued
+	var renewed time.Time
 	flush := func(ctx context.Context) {
 		if len(batch) > 0 {
 			a.export(ctx, batch)
@@ -366,6 +415,13 @@ func (a *Auditor) Start(ctx context.Context) error {
 			}
 		case <-ticker.C:
 			flush(ctx)
+		case <-a.refusedAt:
+			flush(ctx)
+			if time.Since(renewed) >= renewEvery { // a destination that refuses every credential is not asked at each export
+				renewed = time.Now()
+				a.setError(errUnauthorized)
+				a.reauthenticate(ctx)
+			}
 		}
 	}
 }

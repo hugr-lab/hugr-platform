@@ -1790,19 +1790,19 @@ spec:
                 type: object
               telemetry:
                 description: |-
-                  Telemetry is where the orchestrator sends its audit records and counters over OTLP (spec 022). Empty: nothing
-                  leaves the process.
+                  Telemetry is where the orchestrator (spec 022) and the front (spec 035) send their records and metrics over
+                  OTLP, the front its spans too. Empty: nothing leaves either process.
                 properties:
                   auth:
                     description: |-
                       Auth is a tresor secret of type http (bearer_token, or extra_http_headers for a key in a header) that the
-                      operator reads with its tresor role. Its name only: the credential stays in tresor.
+                      operator reads with its tresor role and the front with its own, hugr-front: grant use to both. Its name only: the credential stays in tresor.
                     pattern: ^[A-Za-z0-9_.-]{1,200}$
                     type: string
                   endpoint:
                     description: |-
-                      Endpoint is the OTLP endpoint, https: for http/protobuf the base the signals' paths (/v1/logs, /v1/metrics)
-                      are added to, for grpc the host and port.
+                      Endpoint is the OTLP endpoint, https: for http/protobuf the base the signals' paths (/v1/logs, /v1/metrics,
+                      /v1/traces) are added to, for grpc the host and port.
                     pattern: ^https://[^@?#\s]+$
                     type: string
                   protocol:

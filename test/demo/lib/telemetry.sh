@@ -279,6 +279,40 @@ check_orchestrator_audit() {
 	ok "the autoscaler's decisions are records; the orchestrator's counters say healthy, no export failed, as status.telemetry does"
 }
 
+# check_front_telemetry (spec 035): the front's metrics and records reach the collector, and a statement a client traced
+# has the front's spans, the client's children, and the node's record in the one trace
+check_front_telemetry() {
+	step "the front's telemetry (spec 035): its metrics, records and spans on the collector"
+	local trace front='r["resource"].get("service.name") == "hugr-front"'
+	otel_has_log "$front"' and r["attrs"].get("hugr.kind") == "front.start"' || fail "no front told its start"
+	# check 4b's statement refused with no node of group b
+	otel_has_log "$front"' and r["attrs"].get("hugr.kind") == "front.call" and r["attrs"].get("hugr.reason_code") == "no_node" and r["severity"] == "WARN"' ||
+		fail "no record of the call no node could take"
+	trace="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+	via_front analyst-a "SELECT count(*) FROM orders" "-traceparent=00-$trace-00f067aa0ba902b7-01" >/dev/null ||
+		fail "analyst_a's traced read through the front"
+	eventually 60 "the front's spans in the client's trace" front_spans "$trace" 00f067aa0ba902b7
+	eventually 90 "the node's record in the client's trace" otel_has_log \
+		'"acl.kind" in r["attrs"] and r["attrs"]["acl.kind"] == "statement" and r["trace"] == "'"$trace"'"'
+	eventually 90 "the fronts' export healthy" otel_metric_ok hugr.front.telemetry.healthy 'v == 1'
+	otel_metric_from hugr.front.calls 2 || fail "the calls of both fronts are not counted at the collector"
+	ok "the front's calls are counted at the collector, a refused one is a record, and a traced statement has the front and the node in the client's trace"
+}
+
+# front_spans <trace> <the client's span>: the front's spans of the trace, each the client's child
+front_spans() {
+	otel_file traces.jsonl | python3 -c '
+import json, sys
+names = set()
+for line in filter(str.strip, sys.stdin):
+    for rs in json.loads(line).get("resourceSpans", []):
+        for ss in rs.get("scopeSpans", []):
+            for s in ss.get("spans", []):
+                if s["traceId"] == sys.argv[1] and s.get("parentSpanId") == sys.argv[2]:
+                    names.add(s["name"])
+sys.exit(0 if {"hugr.front flight GetFlightInfo", "hugr.front flight DoGet"} <= names else 1)' "$1" "$2"
+}
+
 # orchestrator_lost: no orchestrator replica counted a record dropped for a failed export or a full queue (the last
 # value of each)
 orchestrator_lost() {

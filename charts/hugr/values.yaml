@@ -230,6 +230,8 @@ tresor:
         # platform.spec.operator.tresorRole's default
         role_rules:
           - {subject: "system:serviceaccount:{{ .Release.Namespace }}:hugr-platform", roles: [hugr-orchestrator]}
+          # the front's (spec 035): the telemetry destination's credential, and nothing else
+          - {subject: "system:serviceaccount:{{ .Release.Namespace }}:hugr-front", roles: [hugr-front]}
     policy:
       # hugr-init, by its subject (beside another issuer, a client: name could be that issuer's client of the name);
       # a list of your own keeps this entry (checked)

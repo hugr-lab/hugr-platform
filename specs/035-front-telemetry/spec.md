@@ -1,6 +1,6 @@
 # Spec 035: the front's telemetry
 
-- **Status**: draft
+- **Status**: accepted (2026-12-22)
 - **Date**: 2026-12-22
 
 ## Summary
@@ -89,8 +89,8 @@ A saved query set beside spec 034's: cut answers by node, calls by outcome, the 
 
 ## Testing
 
-- **Unit**: a node that breaks off mid-answer counts `answer_cut`, a client that leaves `client_gone`, on both doors,
-  with one record each; no secret on any signal (a captured exporter); a client's `traceparent` reaches the node as the
+- **Unit**: a node that breaks off mid-answer counts `answer_cut` with one record, a client that leaves `client_gone`
+  with none (it is no fault of the platform's), on both doors; no secret on any signal (a captured exporter); a client's `traceparent` reaches the node as the
   child's; a malformed one is dropped; a full queue does not delay a call.
 - **envtest**: `spec.telemetry` reaches the front's Deployment, and its change rolls the front.
 - **The demo**: the front's metrics arrive in the collector; one traced Flight statement has the front's and the node's

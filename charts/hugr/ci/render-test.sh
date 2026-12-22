@@ -141,10 +141,12 @@ python3 - "$OUT" <<'PY022' || fail "its own tresor's role for the operator"
 import sys
 out = open(sys.argv[1]).read()
 rule = ("      role_rules:\n      - roles:\n        - hugr-orchestrator\n"
-        "        subject: system:serviceaccount:hugr:hugr-platform\n")
-assert out.count(rule) == 1, "the operator's role rule"
+        "        subject: system:serviceaccount:hugr:hugr-platform\n"
+        "      - roles:\n        - hugr-front\n        subject: system:serviceaccount:hugr:hugr-front\n")
+assert out.count(rule) == 1, "the operator's and the front's role rules"
+assert "name: HUGR_TRESOR_AUDIENCE" in out, "the audience of the front's token (spec 035)"
 PY022
-echo "ok: its own tresor gives the operator its role"
+echo "ok: its own tresor gives the operator and the front their roles"
 # spec 021: its own tresor makes the store's signing secret at the first deploy - the key generated inside it - and
 # grants its use to the operator's role alone
 python3 - "$OUT" <<'PY021' || fail "its own tresor's signing secret"
