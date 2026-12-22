@@ -38,7 +38,7 @@ TXT
 # client_job <name> <image> <users> <principal> <door>: a JDBC or quack worker as a Job of the namespace load
 client_job() {
 	k -n "$LOAD_NS" delete job "$1" --ignore-not-found --wait >/dev/null
-	k apply -f - >/dev/null <<YAML
+	placed <<YAML | k apply -f - >/dev/null
 apiVersion: batch/v1
 kind: Job
 metadata: {name: $1, namespace: $LOAD_NS}
@@ -292,7 +292,7 @@ run_load() {
 	[ "$LOAD_QUACK" = 0 ] || client_job quack load-quack "$LOAD_QUACK" load-eu "hugr-front.hugr.svc:9494"
 	# the ETL: dbt runners of load-etl, whose quack ATTACH through the front starts etl from zero
 	[ "$LOAD_DBT" = 0 ] || client_job dbt load-dbt "$LOAD_DBT" load-etl "hugr-front.hugr.svc:9494"
-	k apply -f - >/dev/null <<YAML
+	placed <<YAML | k apply -f - >/dev/null
 apiVersion: batch/v1
 kind: Job
 metadata: {name: gen, namespace: $LOAD_NS}

@@ -10,6 +10,9 @@
 #     groups    the node groups users (auto 1..3) and etl (auto 0..2) (lib/groups.sh)
 #     load      the clients (lib/clients.sh) and their report, in the run's state (load/)
 #     all       every step in this order (the default)
+#   on aks also (lib/aks.sh: LOAD_SIZE=small | full):
+#     leftovers       what the runs left in Azure, the telemetry included
+#     telemetry-down  the group of the runs' telemetry deleted, once they were looked into
 #
 # The run's state is the demo's: ~/.cache/hugr-platform-demo/<provider> (its CA, its secrets, the logs, the report).
 #   LOAD_MSSQL=0         no SQL Server (its image is amd64 only: emulated on an arm64 machine)
@@ -50,6 +53,7 @@ trap 'stop_forwards' EXIT
 . "$HERE/lib/seed.sh"
 . "$HERE/lib/platform.sh"
 . "$HERE/lib/checks.sh"
+. "$LOAD/lib/aks.sh"
 . "$HERE/lib/provider-$PROVIDER.sh"
 if [ "$PROVIDER" = aks ]; then . "$HERE/lib/idp-entra.sh"; else . "$HERE/lib/idp-keycloak.sh"; fi
 . "$LOAD/lib/idp.sh"
@@ -62,10 +66,18 @@ provider_need
 # a step after the up: the cluster's context (the node's image is the demo's, $(img hugr-node))
 context() { provider_context; }
 
-up() { HUGR_DEMO_ONLY=seed "$HERE/run.sh" "$PROVIDER" up; }
+up() {
+	HUGR_DEMO_ONLY=seed "$HERE/run.sh" "$PROVIDER" up
+	provider_need # the run the up made
+	context
+	install_pools
+	install_telemetry
+}
 
 case "$COMMAND" in
 up) up ;;
+telemetry-down) telemetry_down ;;
+leftovers) load_leftovers ;;
 sources)
 	context
 	install_sources

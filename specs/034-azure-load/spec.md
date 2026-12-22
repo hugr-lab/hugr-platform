@@ -101,9 +101,11 @@ changes' price. At the end `acl_check_catalog` finds nothing.
 
 ### Watching it: OpenTelemetry
 
-The demo's collector (spec 018) receives everything, keeps its files, and sends it on to Application Insights by
-OTLP: logs and traces land in a Log Analytics workspace, metrics in an Azure Monitor workspace. The collector signs in
-with a workload identity (Monitoring Metrics Publisher on the ingestion rule): no connection string, no key.
+The demo's collector (spec 018) receives everything, keeps its files, and sends it on to Application Insights by its own
+exporter: logs, traces and metrics land in a Log Analytics workspace. It writes with the connection string, an ingestion
+key that reads nothing: in the run's state and one Secret of the collector's, ended with the telemetry's group. Azure's
+newer way, OTLP with a workload identity and no key, needs an Azure Monitor workspace, ingestion rules and one more
+provider registered in the subscription: left for later.
 
 - **logs**: acl's decisions, tresor's and tresor-server's audit, the orchestrator's; the pods' own logs;
 - **metrics**: acl's, tresor's, tresor-server's and the orchestrator's counters; the pods' CPU and memory, the VMs';
@@ -125,8 +127,8 @@ It is deleted as the stand is, only later: once the report is written and the ru
 until then. The collector's files and the report are also copied to `~/.cache/hugr-platform-load/<run>` before the
 stand's deletion.
 
-To be proven on the small run, before the full one: the region takes OTLP (the documentation lists none); acl's
-cumulative counters and histograms arrive right (Application Insights expects delta temporality); how late a record is.
+To be proven on the small run, before the full one: acl's cumulative counters and histograms arrive right; how late a
+record is.
 The verdicts are never taken from there, but from the collector's files: ingestion may be delayed or capped.
 
 ### The big data

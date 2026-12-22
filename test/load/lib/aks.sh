@@ -1,0 +1,136 @@
+# shellcheck shell=bash
+# The load's stand on AKS (spec 034): its size, its pools of VMs and where its telemetry can be looked at.
+#   LOAD_SIZE=small   two VMs for everything (8 vCPU): where the run itself is worked out; its numbers are not kept
+#   LOAD_SIZE=full    a VM for the platform (the demo's own pool), a pool for the sources and the clients, a pool for the
+#                     nodes that grows under the load (pool_grow)
+LOAD_SIZE="${LOAD_SIZE:-small}"
+export HUGR_AKS_LOCATION="${HUGR_AKS_LOCATION:-germanywestcentral}" # where the subscription has its quota
+LOAD_POOL_VMS="${LOAD_POOL_VMS:-2}"   # the sources, the clients, the collector
+NODES_POOL_VMS="${NODES_POOL_VMS:-2}" # the hugr-node pods, one a VM
+TELEMETRY_RG=hugr-platform-load-telemetry
+TELEMETRY_CAP_GB="${TELEMETRY_CAP_GB:-5}" # a day's ingestion, at most
+# where a pod of the sources or the clients runs: the lines of its spec (empty where everything shares the VMs)
+LOAD_PLACEMENT=""
+case "$PROVIDER/$LOAD_SIZE" in
+aks/small) export HUGR_AKS_NODES="${HUGR_AKS_NODES:-2}" ;;
+aks/full)
+	export HUGR_AKS_NODES="${HUGR_AKS_NODES:-1}"
+	LOAD_PLACEMENT='      nodeSelector: {hugr-load: load}
+      tolerations: [{key: hugr-load, operator: Exists}]
+'
+	;;
+minikube/*) ;;
+*) fail "LOAD_SIZE is small or full, not $LOAD_SIZE" ;;
+esac
+
+# placed: the manifests on stdin, LOAD_PLACEMENT's lines in each pod template's spec
+placed() {
+	python3 -c 'import re, sys
+sys.stdout.write(re.sub(r"(?m)^    spec:\n", lambda m: m.group(0) + sys.argv[1], sys.stdin.read()))' "$LOAD_PLACEMENT"
+}
+
+pool_add() { # <name> <count>: a pool of VMs only the pods that name it run on
+	[ -z "$(azs aks nodepool show -g "$AKS_RG" --cluster-name "$AKS_CLUSTER" -n "$1" --query name -o tsv 2>/dev/null)" ] || return 0
+	azs aks nodepool add -g "$AKS_RG" --cluster-name "$AKS_CLUSTER" -n "$1" --node-count "$2" --mode User \
+		--node-vm-size "${HUGR_AKS_VM:-Standard_D4s_v6}" --labels hugr-load="$1" --node-taints "hugr-load=$1:NoSchedule" \
+		-o none || fail "the pool $1 of $2 VMs"
+}
+install_pools() {
+	[ "$PROVIDER/$LOAD_SIZE" = aks/full ] || return 0
+	step "the pools of VMs: load ($LOAD_POOL_VMS), nodes ($NODES_POOL_VMS)"
+	# one at a time: AKS takes one operation on a cluster
+	pool_add load "$LOAD_POOL_VMS"
+	pool_add nodes "$NODES_POOL_VMS"
+	ok "the pools load and nodes"
+}
+# pool_grow <max>: Azure may add VMs to the nodes' pool up to max, and takes the empty ones away
+pool_grow() {
+	azs aks nodepool update -g "$AKS_RG" --cluster-name "$AKS_CLUSTER" -n nodes --enable-cluster-autoscaler \
+		--min-count "$NODES_POOL_VMS" --max-count "$1" -o none || fail "the pool nodes up to $1 VMs"
+}
+
+# install_size: the size `load` of a node on the full stand - a VM of its own (4 vCPU, 16 GiB less what AKS keeps)
+load_node_size() { if [ "$PROVIDER/$LOAD_SIZE" = aks/full ]; then echo load; else echo small; fi; }
+install_size() {
+	[ "$(load_node_size)" = load ] || return 0
+	k -n hugr get hugrplatform hugr -o json | python3 -c '
+import json, sys
+spec = json.load(sys.stdin)["spec"]
+sizes, plan = spec["sizes"], spec["plan"]
+sizes["load"] = {"resources": {"requests": {"cpu": "3", "memory": "11Gi"}, "limits": {"memory": "11Gi"}}, "threads": 4,
+                 "temp": {"medium": "local", "size": "40Gi"},
+                 "scheduling": {"nodeSelector": {"hugr-load": "nodes"},
+                                "tolerations": [{"key": "hugr-load", "operator": "Exists"}]}}
+plan["sizes"] = sorted(set(plan.get("sizes", [])) | {"load"})
+print(json.dumps({"spec": {"sizes": sizes, "plan": plan}}))' >"$WORK/load-size.json" &&
+		k -n hugr patch hugrplatform hugr --type merge --patch-file "$WORK/load-size.json" >/dev/null ||
+		fail "the size load"
+}
+
+# install_telemetry: Application Insights over a Log Analytics workspace, in a group of its own - it outlives the stand until
+# telemetry_down - and the run's collector sending there too, beside its files. The connection string is an ingestion
+# key: it writes telemetry and reads nothing; it lives in the run's state and one Secret, and ends with the group.
+install_telemetry() {
+	[ "$PROVIDER" = aks ] || return 0
+	step "Application Insights in $TELEMETRY_RG (at most $TELEMETRY_CAP_GB GB a day), the collector sending there"
+	local tags ws
+	tags="purpose=hugr-platform-load"
+	if [ "$(azs group exists -n "$TELEMETRY_RG")" = true ]; then
+		[ "$(azs group show -n "$TELEMETRY_RG" --query tags.purpose -o tsv)" = hugr-platform-load ] ||
+			fail "the group $TELEMETRY_RG is not the load's (its purpose tag): nothing is done to it"
+	else
+		azs group create -n "$TELEMETRY_RG" -l "$AKS_LOCATION" --tags "$tags" -o none || fail "the group $TELEMETRY_RG"
+	fi
+	ws="$(azs monitor log-analytics workspace create -g "$TELEMETRY_RG" -n hugr-load --quota "$TELEMETRY_CAP_GB" \
+		--retention-time 30 --query id -o tsv)" && [ -n "$ws" ] || fail "the workspace hugr-load"
+	azs monitor app-insights component show -g "$TELEMETRY_RG" --app hugr-load -o none 2>/dev/null ||
+		azs monitor app-insights component create -g "$TELEMETRY_RG" --app hugr-load -l "$AKS_LOCATION" --workspace "$ws" \
+			-o none || fail "Application Insights hugr-load"
+	(umask 077 && azs monitor app-insights component show -g "$TELEMETRY_RG" --app hugr-load \
+		--query connectionString -o tsv | tr -d '\n' >"$WORK/secrets/insights")
+	[ -s "$WORK/secrets/insights" ] || fail "Application Insights' connection string"
+	mask "$WORK/secrets/insights"
+	k -n "$OTEL_NS" delete secret insights --ignore-not-found >/dev/null
+	k -n "$OTEL_NS" create secret generic insights --from-file=connection="$WORK/secrets/insights" >/dev/null ||
+		fail "the collector's Secret"
+	k -n "$OTEL_NS" get configmap otel-collector -o json | insights_config >"$WORK/otel-collector.json" &&
+		k -n "$OTEL_NS" patch configmap otel-collector --type merge --patch-file "$WORK/otel-collector.json" >/dev/null ||
+		fail "the collector's configuration"
+	k -n "$OTEL_NS" patch deploy otel-collector -p '{"spec": {"template": {"spec": {"containers": [{"name": "collector",
+		"env": [{"name": "INSIGHTS", "valueFrom": {"secretKeyRef": {"name": "insights", "key": "connection"}}}]}]}}}}' \
+		>/dev/null || fail "the collector's environment"
+	k -n "$OTEL_NS" rollout restart deploy/otel-collector >/dev/null
+	rollout "$OTEL_NS" otel-collector
+	ok "the collector sends to Application Insights hugr-load"
+}
+# insights_config: the collector's ConfigMap on stdin (JSON), the patch that adds Application Insights to every pipeline
+insights_config() {
+	python3 -c '
+import json, sys
+text = json.load(sys.stdin)["data"]["config.yaml"]
+if "azuremonitor:" not in text:
+    a, b = "exporters:\n", "[file/"
+    assert text.count(a) == 1 and text.count(b) == 3, "the collector configuration is not the one this edits"
+    text = text.replace(a, a + "  azuremonitor:\n    connection_string: ${env:INSIGHTS}\n"
+                        "    sending_queue: {enabled: true, queue_size: 5000}\n", 1)
+    text = text.replace(b, "[azuremonitor, file/")
+print(json.dumps({"data": {"config.yaml": text}}))'
+}
+# telemetry_down: the group with everything the runs sent, deleted (when they were looked into)
+telemetry_down() {
+	step "Azure: deleting $TELEMETRY_RG - every run's telemetry"
+	SUBSCRIPTION="${SUBSCRIPTION:-$(az account show --query id -o tsv)}" # the stand is gone, and its state with it
+	[ "$(azs group exists -n "$TELEMETRY_RG")" = true ] || {
+		ok "no $TELEMETRY_RG"
+		return 0
+	}
+	[ "$(azs group show -n "$TELEMETRY_RG" --query tags.purpose -o tsv)" = hugr-platform-load ] ||
+		fail "the group $TELEMETRY_RG is not the load's (its purpose tag): left alone"
+	azs group delete -n "$TELEMETRY_RG" --yes -o none || fail "deleting $TELEMETRY_RG"
+	ok "deleted"
+}
+load_leftovers() {
+	provider_leftovers
+	echo "the load's telemetry (test/load/run.sh aks telemetry-down):"
+	az group list --tag purpose=hugr-platform-load --query '[].name' -o tsv
+}
