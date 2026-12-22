@@ -191,6 +191,9 @@ SELECT acl_cluster_sources('set', 'etl', '["taxi", "northwind", "etl_pg"]', 'tru
     WHERE NOT EXISTS (SELECT 1 FROM acl_cluster_items('etl') WHERE kind = 'sources'
                       AND contains(spec::VARCHAR, 'etl_pg')
                       AND json_extract_string(spec::VARCHAR, '$.lazy') = 'true');
+-- a span for each decision whose client asked to be followed, and what such a statement did (spec 034)
+ACL ADMIN CLUSTER SET acl_otel_traces = 'linked';
+ACL ADMIN CLUSTER SET acl_profile_level = 'sampled';
 -- users' nodes take 60 sessions each: the group grows on its sessions (lib/groups.sh), a laptop's load reaches it
 SELECT acl_cluster_setting('set', 'users', 'acl_max_sessions', '60')
     WHERE NOT EXISTS (SELECT 1 FROM acl_cluster_items('users') WHERE kind = 'setting' AND name = 'acl_max_sessions');

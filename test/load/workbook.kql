@@ -1,0 +1,50 @@
+// Statements a minute, by node and verdict | timechart
+traces
+| where cloud_RoleName == "duckdb-acl" and customDimensions["acl.kind"] == "statement"
+| extend node = tostring(split(customDimensions["acl.node"], ":")[0]), verdict = iff(message startswith "statement denied", "denied", "allowed")
+| summarize count() by bin(timestamp, 1m), strcat(node, " ", verdict)
+// Refusals by their code | timechart
+traces
+| where cloud_RoleName == "duckdb-acl" and message has " denied"
+| summarize count() by bin(timestamp, 1m), strcat(tostring(customDimensions["acl.kind"]), " ", tostring(customDimensions["acl.reason_code"]))
+// The refusals' words | table
+traces
+| where cloud_RoleName == "duckdb-acl" and message has " denied"
+| extend reason = replace_regex(tostring(customDimensions["acl.reason"]), @"[0-9]+", "N")
+| summarize n = count(), since = min(timestamp), until = max(timestamp) by reason
+| top 50 by n
+// Live sessions of each node | timechart
+customMetrics
+| where name == "acl.sessions.live"
+| summarize max(value) by bin(timestamp, 1m), cloud_RoleInstance
+// The rewrite, mean microseconds | timechart
+customMetrics
+| where name == "acl.rewrite.duration"
+| summarize sum(valueSum) / sum(valueCount) by bin(timestamp, 1m), cloud_RoleInstance
+// The policy's version on each node | timechart
+customMetrics
+| where name == "acl.policy.version"
+| summarize max(value) by bin(timestamp, 1m), cloud_RoleInstance
+// Statements followed: their spans, p95 ms | timechart
+union requests, dependencies
+| summarize percentile(duration, 95) by bin(timestamp, 1m), name
+// The slowest statements followed | table
+union requests, dependencies
+| top 50 by duration
+| project timestamp, cloud_RoleInstance, name, duration, operation_Id, customDimensions
+// tresor's events, by outcome | timechart
+traces
+| where message startswith "tresor "
+| summarize count() by bin(timestamp, 1m), tostring(split(message, ":")[0])
+// tresor-server's requests, by kind and outcome | timechart
+traces
+| where cloud_RoleName == "tresor"
+| summarize count() by bin(timestamp, 1m), strcat(tostring(customDimensions["tresor.kind"]), " ", tostring(customDimensions["tresor.outcome"]))
+// Nodes of the platform | timechart
+customMetrics
+| where name == "hugr.nodes"
+| summarize max(value) by bin(timestamp, 1m), tostring(customDimensions)
+// Telemetry lost | timechart
+customMetrics
+| where name in ("acl_otel.dropped", "acl_otel.tresor.dropped", "hugr.audit.dropped")
+| summarize max(value) by bin(timestamp, 1m), strcat(cloud_RoleInstance, " ", name)

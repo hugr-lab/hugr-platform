@@ -101,7 +101,34 @@ install_telemetry() {
 		>/dev/null || fail "the collector's environment"
 	k -n "$OTEL_NS" rollout restart deploy/otel-collector >/dev/null
 	rollout "$OTEL_NS" otel-collector
-	ok "the collector sends to Application Insights hugr-load"
+	workbook
+	ok "the collector sends to Application Insights hugr-load, whose workbook is \"hugr-platform load\""
+}
+# workbook: the run at a glance, over the workspace's tables - its queries are test/load/workbook.kql
+workbook() {
+	local app
+	app="$(azs monitor app-insights component show -g "$TELEMETRY_RG" --app hugr-load --query id -o tsv)"
+	python3 - "$LOAD/workbook.kql" "$app" "$AKS_LOCATION" >"$WORK/workbook.json" <<'PY' || fail "the workbook"
+import json, re, sys
+text, app, location = open(sys.argv[1]).read(), sys.argv[2], sys.argv[3]
+items = [{"type": 9, "name": "time", "content": {"version": "KqlParameterItem/1.0", "style": "pills", "parameters": [
+    {"version": "KqlParameterItem/1.0", "name": "range", "label": "Time", "type": 4, "isRequired": True,
+     "value": {"durationMs": 14400000}, "typeSettings": {"allowCustom": True, "selectableValues": [
+         {"durationMs": h * 3600000} for h in (1, 4, 12, 24, 72)]}}]}}]
+# "// title | visualization" and the query under it, up to the next title
+for title, kind, query in re.findall(r"(?m)^// (.+?) \| (\w+)\n((?:(?!//).*\n?)+)", text):
+    items.append({"type": 3, "name": title, "customWidth": "50", "content": {
+        "version": "KqlItem/1.0", "query": query.strip(), "size": 0, "title": title, "queryType": 0,
+        "timeContextFromParameter": "range", "resourceType": "microsoft.insights/components", "visualization": kind}})
+assert len(items) > 5
+print(json.dumps({"location": location, "kind": "shared", "properties": {
+    "displayName": "hugr-platform load", "category": "workbook", "sourceId": app, "version": "Notebook/1.0",
+    "serializedData": json.dumps({"version": "Notebook/1.0", "items": items, "fallbackResourceIds": [app]})}}))
+PY
+	# one workbook however often the step runs: its name is made of the component's
+	azs rest --method PUT --headers Content-Type=application/json --body "@$WORK/workbook.json" -o none --url \
+		"https://management.azure.com/subscriptions/$SUBSCRIPTION/resourceGroups/$TELEMETRY_RG/providers/Microsoft.Insights/workbooks/$(python3 -c 'import sys, uuid; print(uuid.uuid5(uuid.NAMESPACE_URL, sys.argv[1]))' "$app")?api-version=2022-04-01" ||
+		fail "the workbook"
 }
 # insights_config: the collector's ConfigMap on stdin (JSON), the patch that adds Application Insights to every pipeline
 insights_config() {
