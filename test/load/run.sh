@@ -46,13 +46,16 @@ export HUGR_DEMO_NODE_THREADS="${HUGR_DEMO_NODE_THREADS:-4}"
 CACHE="${HUGR_DEMO_CACHE:-$HOME/.cache/hugr-platform-demo}"
 WORK="$CACHE/$PROVIDER"
 mkdir -p "$WORK" && chmod 700 "$WORK"
-trap 'stop_forwards' EXIT
+# macOS's bash 3.2 ends with 0 on an unset variable when an EXIT trap is set: only a run that got to its end is good
+FINISHED=
+trap 'code=$?; stop_forwards; [ -n "$FINISHED" ] || [ "$code" != 0 ] || code=1; exit "$code"' EXIT
 . "$HERE/lib/common.sh"
 . "$HERE/lib/images.sh"
 . "$HERE/lib/stack.sh"
 . "$HERE/lib/services.sh"
 . "$HERE/lib/seed.sh"
 . "$HERE/lib/platform.sh"
+. "$HERE/lib/telemetry.sh"
 . "$HERE/lib/checks.sh"
 . "$LOAD/lib/aks.sh"
 . "$HERE/lib/provider-$PROVIDER.sh"
@@ -78,6 +81,10 @@ up() {
 
 case "$COMMAND" in
 up) up ;;
+telemetry)
+	context
+	install_telemetry
+	;;
 telemetry-down) telemetry_down ;;
 leftovers) load_leftovers ;;
 sources)
@@ -116,3 +123,4 @@ all)
 	exit 2
 	;;
 esac
+FINISHED=1
