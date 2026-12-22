@@ -47,6 +47,11 @@ STORE_CLASS=hugr-demo-store
 STORE_PATH=/tmp/hugr-extension-store
 # install_store_volume [<pv name> <path>]: platform A's by default
 install_store_volume() {
+	# a cloud's cluster has machines in the plural: its own shared storage, as an installation has (provider_store)
+	if declare -F provider_store >/dev/null; then
+		provider_store
+		return
+	fi
 	local pv="${1:-hugr-extension-store}" path="${2:-$STORE_PATH}"
 	k delete pv "$pv" --ignore-not-found --wait >/dev/null
 	k -n default delete pod hugr-store-prep --ignore-not-found --wait >/dev/null

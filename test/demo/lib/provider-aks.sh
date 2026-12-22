@@ -111,6 +111,22 @@ provider_import() { azs acr import -n "$ACR" --source "$1" -t "$2:demo" --force 
 # provider_retag <image> <another name>: the same image under another name, in the cluster (spec 008's rollout check)
 provider_retag() { azs acr import -n "$ACR" --source "$1" -t "${2#*/}" --force -o none || fail "tagging $1 as $2 in $ACR"; }
 provider_load() { :; }
+# provider_store: the class of the extension store's volume (spec 021) on Azure Files, ReadWriteMany over the cluster's VMs:
+# its storage account is made by the driver in the cluster's own group and goes with it. SMB keeps no owners: every file is
+# the operator's (65532), readable and loadable by the nodes, whose mount is read-only
+provider_store() {
+	k apply -f - >/dev/null <<YAML
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata: {name: $STORE_CLASS}
+provisioner: file.csi.azure.com
+parameters: {skuName: Standard_LRS}
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+mountOptions: [dir_mode=0755, file_mode=0755, uid=65532, gid=65532, mfsymlinks, nosharesock, actimeo=30]
+YAML
+	ok "the extension store on Azure Files (the class $STORE_CLASS), ReadWriteMany"
+}
 
 provider_down() {
 	step "Azure: deleting the run $RUN_ID - its Entra apps, the group $AKS_RG (the cluster, the registry, the identities)"

@@ -2,11 +2,12 @@
 # The load test (spec 020): many clients at once over real sources, the resource groups users and etl - etl scaling
 # from zero - on the demo's cluster (test/demo/run.sh), whose libraries it reuses.
 #
-#   test/load/run.sh <minikube | aks> [up | sources | policy | groups | load | all]
+#   test/load/run.sh <minikube | aks> [up | sources | policy | big | groups | load | all]
 #     up        the demo's up, with the load's principals and groups' identities at its IdP (no platform B, no checks);
 #               on aks its deletion is the demo's: test/demo/run.sh aks down, then leftovers
 #     sources   the sources in the namespace sources, and their data (lib/sources.sh)
 #     policy    the sources' secrets, the profile, the roles, groups and catalogs (lib/policy.sh)
+#     big       the big catalog and its roles (lib/big.sh: LOAD_OBJECTS, LOAD_ROLES)
 #     groups    the node groups users (auto 1..3) and etl (auto 0..2) (lib/groups.sh)
 #     load      the clients (lib/clients.sh) and their report, in the run's state (load/)
 #     all       every step in this order (the default)
@@ -57,6 +58,7 @@ trap 'stop_forwards' EXIT
 . "$HERE/lib/provider-$PROVIDER.sh"
 if [ "$PROVIDER" = aks ]; then . "$HERE/lib/idp-entra.sh"; else . "$HERE/lib/idp-keycloak.sh"; fi
 . "$LOAD/lib/idp.sh"
+. "$LOAD/lib/big.sh"
 . "$LOAD/lib/sources.sh"
 . "$LOAD/lib/groups.sh"
 . "$LOAD/lib/clients.sh"
@@ -87,6 +89,10 @@ policy)
 	context
 	install_policy
 	;;
+big)
+	context
+	install_big
+	;;
 groups)
 	context
 	install_groups
@@ -101,6 +107,7 @@ all)
 	install_sources
 	load_sources
 	install_policy
+	install_big
 	install_groups
 	run_load
 	;;
