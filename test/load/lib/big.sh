@@ -119,10 +119,6 @@ SET GLOBAL acl_allow_anonymous_admin = true;
 $(once_source big_pg '' postgres load_pg_big '{}')
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_person;
 ACL ADMIN GRANT RESOURCE GROUP users TO ROLE load_person;
--- hugr-node v0.6.10 computes every role's rights on every object for the note after a grant, once a group's sources are a
--- list (etl's are): 10 s a grant at 2,000 objects and 200 roles (hugr-node spec 068). No list from here on, so etl
--- attaches every source, lazily or not; the line goes with the release that has 068
-SELECT acl_cluster_sources('reset', 'etl', '');
 .shell mkdir -p $dir
 SQL
 		big_policy_sql big_pg "$dir"

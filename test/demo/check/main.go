@@ -68,8 +68,10 @@ func main() {
 	)
 	flag.Var(users, "act", "with -steps: a user the pool acts for, `name=client:secret-file`, or name=:token-file with "+
 		"the user's own token (repeated)")
+	user := flag.String("user", "", "with -sql: a native user, signed in with -password-file by the door itself")
+	passwordFile := flag.String("password-file", "", "the native user's password")
 	flag.Parse()
-	idp := tokenRequest{url: *tokenURL, host: *tokenHost, client: *client, secretFile: *secretFile, tokenFile: *tokenFile,
+	idp := tokenRequest{user: *user, passwordFile: *passwordFile, url: *tokenURL, host: *tokenHost, client: *client, secretFile: *secretFile, tokenFile: *tokenFile,
 		scope: *scope}
 	var err error
 	switch {
@@ -97,6 +99,7 @@ func redact(text string) string { return jwt.ReplaceAllString(text, "<token>") }
 type tokenRequest struct {
 	url, host, client, secretFile, scope string
 	tokenFile                            string // the token itself, nothing is asked for
+	user, passwordFile                   string // a native user: the door gives the token, for its password
 }
 
 func run(idp tokenRequest, node, serverName, caFile, sql string, hold bool, timezone, traceparent string,
@@ -111,9 +114,11 @@ func run(idp tokenRequest, node, serverName, caFile, sql string, hold bool, time
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	token, err := clientCredentials(ctx, idp, pool)
-	if err != nil {
-		return fmt.Errorf("the principal's token: %w", err)
+	var token string
+	if idp.user == "" {
+		if token, err = clientCredentials(ctx, idp, pool); err != nil {
+			return fmt.Errorf("the principal's token: %w", err)
+		}
 	}
 	creds := credentials.NewTLS(&tls.Config{RootCAs: pool, ServerName: serverName, MinVersion: tls.VersionTLS12})
 	// without the cookie each call is a session of its own, closed after it (duckdb-acl spec 050); with it the DoGet
@@ -128,7 +133,20 @@ func run(idp tokenRequest, node, serverName, caFile, sql string, hold bool, time
 		return err
 	}
 	defer conn.Close()
-	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	if idp.user != "" {
+		password, err := os.ReadFile(idp.passwordFile)
+		if err != nil {
+			return err
+		}
+		// judged by the node alone: this password never goes to an IdP (duckdb-acl spec 206)
+		ctx, err = conn.Client.AuthenticateBasicToken(metadata.AppendToOutgoingContext(ctx, "x-acl-sign-in", "native"),
+			idp.user, strings.TrimSpace(string(password)))
+		if err != nil {
+			return fmt.Errorf("the native user's sign-in: %w", err)
+		}
+	} else {
+		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	}
 	if traceparent != "" {
 		ctx = metadata.AppendToOutgoingContext(ctx, "traceparent", traceparent)
 	}

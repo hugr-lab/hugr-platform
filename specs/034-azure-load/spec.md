@@ -57,6 +57,15 @@ Measured: from the raised `max` to the first statement on a new node, split into
 node's; the sessions a node, before and after; the throughput against the nodes' number. No session is lost by growing
 or by shrinking, no statement fails, and the old nodes' answers do not slow while the new ones read the big catalog.
 
+### A person's own tools
+
+The owner, 2026-12-22: DBeaver at the cluster, signed in both ways. `run.sh aks desk` makes a public client in Entra for the
+browser's sign-in and a native user (`CREATE USER`, its password in the run's secrets), checks the native one through the
+front - and that a wrong password is refused - and forwards the front to this machine. By hand, in DBeaver, each way: the
+sign-in, the tree over the big catalog and its time, a query, an edit, an export; as the administrator the Access control
+folder. The front has no public address: a port-forward reaches one of its pods, so Azure's load balancer is not in this
+check.
+
 ### Who the clients are
 
 | Client | Principal | New |
