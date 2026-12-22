@@ -66,6 +66,7 @@ if [ "$PROVIDER" = aks ]; then . "$HERE/lib/idp-entra.sh"; else . "$HERE/lib/idp
 . "$LOAD/lib/sources.sh"
 . "$LOAD/lib/groups.sh"
 . "$LOAD/lib/pools.sh"
+. "$LOAD/lib/events.sh"
 . "$LOAD/lib/clients.sh"
 need docker kubectl helm go curl shasum openssl python3 git
 provider_need

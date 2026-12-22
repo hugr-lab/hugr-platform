@@ -416,10 +416,12 @@ YAML
 		done
 	) >"$WORK/load/groups-$stamp.log" 2>&1 &
 	local watcher=$!
+	events_start "$WORK/load/events-$stamp.log"
 	local deadline=$((SECONDS + $(python3 -c "import re,sys; v=sys.argv[1]; n=int(re.match(r'\d+',v).group()); print(n*{'s':1,'m':60,'h':3600}[v[-1]])" "$LOAD_DURATION") + 600))
 	until [ -n "$(k -n "$LOAD_NS" get job gen -o jsonpath='{.status.completionTime}{.status.failed}' 2>/dev/null)" ]; do
 		[ "$SECONDS" -lt "$deadline" ] || {
 			kill "$watcher" 2>/dev/null || true
+			events_stop
 			fail "the load's Job did not end"
 		}
 		sleep 10
@@ -429,6 +431,7 @@ YAML
 		[ -z "$(k -n "$LOAD_NS" get job "$c" -o name 2>/dev/null)" ] || eventually 900 "the $c clients end" job_done "$c"
 	done
 	kill "$watcher" 2>/dev/null || true
+	events_stop
 	local ended=$SECONDS
 	k -n "$LOAD_NS" logs job/gen >"$WORK/load/gen-$stamp.log" 2>&1 || true
 	for c in ${jobs#gen }; do
@@ -493,6 +496,9 @@ for n in nodes:
                        for (i, mm, at), v in sorted(grew.items()) if i == n and mm == "acl.source.cache_resets")
     print(f"{n:34} {get('acl.policy.reloads'):8.0f} {get('acl.policy.cache_loads'):11.0f} {mean:10.2f}  {resets or '-'}")
 print("```" if nodes else "(no counters: the collector was not read)\n```")
+happened = open(f"{work}/events-{stamp}.log").read().strip()
+if happened:
+    print("\nWhat happened while it ran:\n\n```\n" + happened + "\n```")
 errors = open(node_errors).read().strip() if os.path.exists(node_errors) else ""
 print("\nThe nodes' logs: " + ("an internal error or an abort while the load ran:\n\n```\n" + errors + "\n```"
                                if errors else "no internal error, no abort"))
