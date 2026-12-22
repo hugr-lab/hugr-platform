@@ -283,11 +283,14 @@ check_orchestrator_audit() {
 # has the front's spans, the client's children, and the node's record in the one trace
 check_front_telemetry() {
 	step "the front's telemetry (spec 035): its metrics, records and spans on the collector"
-	local trace front='r["resource"].get("service.name") == "hugr-front"'
+	local trace port code front='r["resource"].get("service.name") == "hugr-front"'
 	otel_has_log "$front"' and r["attrs"].get("hugr.kind") == "front.start"' || fail "no front told its start"
-	# check 4b's statement refused with no node of group b
-	otel_has_log "$front"' and r["attrs"].get("hugr.kind") == "front.call" and r["attrs"].get("hugr.reason_code") == "no_node" and r["severity"] == "WARN"' ||
-		fail "no record of the call no node could take"
+	port="$(forward hugr "pod/$(front_pod)" 9494)" || fail "the front's quack port"
+	code="$(curl -sS -m 20 --cacert "$WORK/ca.crt" --connect-to "hugr-front.hugr.svc:9494:127.0.0.1:$port" -o /dev/null \
+		-w '%{http_code}' --data-binary 'not a quack message' https://hugr-front.hugr.svc:9494/quack)" || true
+	[ "$code" = 400 ] || fail "a body that is no quack message got $code"
+	eventually 60 "the refused message as a record" otel_has_log \
+		"$front"' and r["attrs"].get("hugr.kind") == "front.call" and r["attrs"].get("hugr.reason_code") == "refused" and r["severity"] == "WARN"'
 	trace="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
 	via_front analyst-a "SELECT count(*) FROM orders" "-traceparent=00-$trace-00f067aa0ba902b7-01" >/dev/null ||
 		fail "analyst_a's traced read through the front"

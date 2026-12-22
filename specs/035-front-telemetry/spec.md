@@ -1,6 +1,6 @@
 # Spec 035: the front's telemetry
 
-- **Status**: accepted (2026-12-22)
+- **Status**: implemented (2026-12-22)
 - **Date**: 2026-12-22
 
 ## Summary
@@ -95,7 +95,8 @@ A saved query set beside spec 034's: cut answers by node, calls by outcome, the 
 - **envtest**: `spec.telemetry` reaches the front's Deployment, and its change rolls the front.
 - **The demo**: the front's metrics arrive in the collector; one traced Flight statement has the front's and the node's
   spans in one trace; the secrets' scan covers the front's records.
-- **On AKS (spec 034)**: the front shows in Application Insights beside the nodes and tresor.
+- **On AKS (spec 034)**: the front shows in Application Insights beside the nodes and tresor. Run on 2026-12-22: its
+  metrics, records and spans arrived, and a traced statement had the client's trace on the front and on the node.
 
 ## Alternatives considered
 

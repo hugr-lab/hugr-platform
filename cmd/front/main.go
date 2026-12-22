@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel"
 	"golang.org/x/net/netutil"
@@ -29,6 +30,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/hugr-lab/hugr-platform/internal/audit"
 	"github.com/hugr-lab/hugr-platform/internal/front/demand"
@@ -145,6 +147,7 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 			}
 		}
 	}()
+	ctrllog.SetLogger(logr.FromSlogHandler(log.Handler())) // the certificate watcher's lines, as the front's own
 	wake := &demand.Demand{Client: client, Namespace: namespace, Holder: holder, Max: demandHold}
 	flight := &flightproxy.Proxy{Fleet: nodes, Namespace: namespace, Roots: roots, NoNodeWait: noNodeWait,
 		Demand: wake, Report: said}
