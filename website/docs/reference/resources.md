@@ -129,7 +129,7 @@ client is always one of its clients, and its resource groups are the namespace's
 | `sizes.<name>.resources` | resource requirements, required | The node's container. The node sizes its engine from `limits.memory` and `requests.cpu`; a size sets no CPU limit, which would only throttle. A size must set a memory limit and a CPU request. |
 | `sizes.<name>.threads` | integer, 1 to 1024 | The nodes' DuckDB thread count, apart from their cores (`HUGR_POD_THREADS`). Unset: the CPU request in whole cores. |
 | `sizes.<name>.scheduling` | `nodeSelector`, `tolerations`, `affinity` | Where the pods run. |
-| `sizes.<name>.temp.medium` | `local` | The spill volume: an emptyDir on the VM's own disk. |
+| `sizes.<name>.temp.medium` | `local` | The spill volume: an emptyDir on the VM's own disk ([which has to be a fast one](../install/requirements.md#the-disk-for-the-spill)). |
 | `sizes.<name>.temp.size` | quantity, required | The spill volume's size limit. The node keeps its spill under 90% of it. |
 | `plan.maxNodes` | integer, required | The most nodes over every group of the namespace. |
 | `plan.sizes` | list of string, required | The sizes the plan allows. |

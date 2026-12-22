@@ -136,10 +136,8 @@ kista, the extension repository, is optional. `hugr_node` comes from hugr-node's
   - **threads:** the CPU request in whole cores, or the size's `threads` (1 to 1024). A node waits on its sources more
     than it computes, so a size may give it more threads than cores;
   - **no CPU limit:** a size sets none, since a limit would only throttle;
-  - **the spill volume, `temp`:** an emptyDir on the VM's own disk (`medium: local`) of `size`. The node keeps its
-    spill under 90% of it. Make it fast and big enough for the group's work: large for an ETL group, small for a BI
-    group. On AKS an emptyDir sits on the kubelet's disk, by default the network OS disk. It is fast only on a pool
-    with an ephemeral OS disk and `kubeletDiskType: Temporary`, on a VM size with a local disk;
+  - **the spill volume, `temp`:** where a node writes what does not fit its memory; see
+    [the disk for the spill](#the-disk-for-the-spill);
   - **placement:** `scheduling` (`nodeSelector`, `tolerations`, `affinity`).
 - **The plan.** `platform.spec.plan` is what the operator will run: `maxNodes` over every group of the namespace, and
   the sizes allowed.
@@ -175,3 +173,46 @@ Its numbers are a laptop's, not a benchmark. A run on AKS for a baseline is stil
   class expects, with a p95 latency of 0.4 to 1.9 s.
 - A group scaled to zero (`etl`) had a ready node about 30 s after its first statement, and was back at zero about 3
   minutes after the load ended.
+
+### The disk for the spill
+
+A statement that needs more memory than the node has - a large sort, join or aggregation - writes the rest to disk and
+goes on. DuckDB calls this place `temp_directory`. In the platform it is the size's `temp`:
+
+```yaml
+temp: {medium: local, size: 200Gi}
+```
+
+- **What it is:** an `emptyDir` on the disk that holds the kubelet's directory, up to `size`. It is empty at a pod's start
+  and goes with the pod.
+- **What the node does with it:** the platform sets `temp_directory` to the volume, and `max_temp_directory_size` to 90% of
+  `size` unless the policy's profile sets a smaller one. `temp_directory` itself is not a profile's to change.
+- **How much:** several times the node's memory for a group that transforms data (ETL, dbt), about its memory for a BI group.
+  A statement that fills it fails; the node goes on.
+- **How fast:** give the nodes a pool of VMs with a **local NVMe disk**. On a network disk a spilling statement waits for the
+  disk, and slows whatever else on the VM uses it.
+
+The local disk alone is not enough: the kubelet's directory has to be on it.
+
+| Cluster | VMs | The pool |
+| --- | --- | --- |
+| AKS | a size with a local NVMe disk, such as `Standard_D4ds_v6` (220 GiB); a size without the `d` has none | an ephemeral OS disk: `--node-osdisk-type Ephemeral --node-osdisk-size 200`. The OS disk is then on the NVMe disk, and the kubelet's directory with it |
+| GKE | a machine type with Local SSD | `--ephemeral-storage-local-ssd` |
+| EKS | an instance type with an instance store, such as `m6id` | the nodes' `NodeConfig`: `spec.instance.localStorage.strategy: RAID0` |
+
+Keep `size` under what the pool's VM leaves free: images and logs share that disk. Then check where the volume is, with a
+pod of the same `nodeSelector` that mounts an `emptyDir` at `/spill`:
+
+```sh
+# the disk under the volume
+d=$(readlink -f /sys/dev/block/$(awk '$5 == "/spill" {print $3}' /proc/self/mountinfo))
+while [ "$d" != / ] && [ ! -f "$d/device/model" ]; do d=$(dirname "$d"); done; cat "$d/device/model"
+# its speed, past the page cache
+dd if=/dev/zero of=/spill/f bs=1M count=4096 oflag=direct
+```
+
+The device's name is no proof: Azure's v6 sizes attach network disks as `/dev/nvme...` too. There the model of a local disk
+is `Microsoft NVMe Direct Disk`, and of a network one `MSFT NVMe Accelerator`.
+
+The console's fleet page shows each node's spill, and a group can grow by it
+(`scaling.scaleUp.tempUsed`, [Scaling](../operations/scaling.md)).
