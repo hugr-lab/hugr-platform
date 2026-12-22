@@ -251,22 +251,39 @@ A session reads a file in Azure storage as the person, not as the node: `read_pa
 `AS USER`. The storage decides by the person's own roles and ACLs, and no key is stored anywhere.
 
 The node hands the session's token to tresor-server as it is. tresor-server exchanges it On-Behalf-Of, as the nodes'
-API, for a token of the storage, and proves that application by its own managed identity.
+API, for a token of the storage, and proves that application by its own ServiceAccount token.
 
 What an administrator sets up once:
 
 1. **The nodes' API**: the delegated permission *Azure Storage* `user_impersonation`, with admin consent; and a
-   federated credential for tresor-server's managed identity (the issuer
-   `https://login.microsoftonline.com/<tenant>/v2.0`, the subject the identity's object id, the audience
-   `api://AzureADTokenExchange`).
+   federated credential for tresor-server's ServiceAccount (the issuer is the cluster's OIDC issuer, the subject
+   `system:serviceaccount:<namespace>:<tresor-server's ServiceAccount>`, the audience `api://AzureADTokenExchange`).
+   A new credential takes some minutes to reach all of Entra: until then exchanges fail now and then with
+   AADSTS700211.
 2. **Both APIs**: the optional claim `idtyp`, as above.
-3. **tresor-server's issuer entry**, beside its `audience`:
+3. **tresor-server**: its projected token, in its chart's values,
+
+   ```yaml
+   exchangeToken: {enabled: true, audience: "api://AzureADTokenExchange"}
+   ```
+
+   and its issuer's entry, beside its `audience`:
 
    ```yaml
    sessions:
      audience: <the nodes' API's client id>
-     exchange: {client_id: <the nodes' API's client id>, client_auth: azure, grant: on_behalf_of}
+     exchange:
+       client_id: <the nodes' API's client id>
+       client_auth: file
+       assertion_file: /var/run/tresor/idp-token/token
+       grant: on_behalf_of
    ```
+
+   `client_auth: azure` does not work with AKS workload identity: Entra takes no token that was itself got by a
+   federated credential (AADSTS700231).
+
+   An issuer's entry has one `sessions` audience. Of two platforms that share a tresor-server and an Entra tenant, only
+   one can use this, unless they share the nodes' API.
 
 4. **The platform**: `global.idp.sessionsAudience` (or `platform.spec.tresor.sessionAudience`), the same client id.
    Running nodes read it at their next start.

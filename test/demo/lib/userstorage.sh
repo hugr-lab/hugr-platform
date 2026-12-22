@@ -76,7 +76,7 @@ check_user_storage() {
 	local g pod out="$WORK/lake.out" n last
 	eventually 300 "the person's token for the nodes carries analyst_a and no idtyp" person_token
 	user_storage_up
-	profile_set '{"action": "install", "extension": "azure", "repository": "core"}' || fail "the item azure from core"
+	azure_loaded || profile_set '{"action": "install", "extension": "azure", "repository": "core"}' || fail "the item azure from core"
 	eventually 180 "azure loaded on every node" azure_loaded
 	cat >"$WORK/lake.in.sql" <<SQL
 INSTALL postgres_scanner FROM platform;

@@ -18,7 +18,8 @@
 
 The user's token for the nodes → the node hands it to tresor as it is → tresor-server exchanges it On-Behalf-Of, as the
 nodes' API application, for the storage's token → the call reads the file with it. The storage decides by the user's
-own roles and ACLs. No secret anywhere: tresor-server proves the application by its managed identity.
+own roles and ACLs. No secret anywhere: tresor-server proves the application by its projected ServiceAccount token, which
+the application trusts by a federated credential.
 
 ## Design
 
@@ -36,7 +37,7 @@ own roles and ACLs. No secret anywhere: tresor-server proves the application by 
 ### What the administrator does once (identity.md, *Microsoft Entra ID*)
 
 1. The nodes' API: the delegated permission Azure Storage `user_impersonation`, with admin consent; a federated
-   credential for tresor-server's managed identity.
+   credential for tresor-server's ServiceAccount (the cluster's OIDC issuer).
 2. tresor's API **and the nodes' API**: the optional access token claim `idtyp`. The claim is set per registration, and
    tresor's `service` rule reads the tokens of both: an application's token for the nodes' API with no marker is taken
    for a person's (seen on tresor-server's test IdP), and the secrets granted to its roles are served to it.
@@ -54,6 +55,16 @@ own roles and ACLs. No secret anywhere: tresor-server proves the application by 
 The page says what does not work, and why: a native user and a service's own token have no Entra user to exchange for;
 a storage that asks for MFA the user's login did not have; a statement longer than the token's hour. And that secrets
 are granted to roles and groups: a person's `sub` differs between the two applications.
+
+### Not by a managed identity (found live, 2026-12-22)
+
+The design had `client_auth: azure`: the application trusts tresor-server's managed identity. On AKS that identity's token
+is itself got by a federated credential, and Entra refuses it as another's assertion (AADSTS700231). The application
+trusts the cluster's issuer directly instead: `client_auth: file` with the chart's `exchangeToken`. One identity fewer, and
+the cluster needs no workload-identity webhook.
+
+One `sessions` audience per issuer: two platforms on one tresor-server and one tenant cannot both use this, unless they
+share the nodes' API.
 
 ## Testing
 

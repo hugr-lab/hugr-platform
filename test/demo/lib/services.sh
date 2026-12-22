@@ -37,7 +37,7 @@ service_cas() {
 	local idp=()
 	[ "$IDP_NAME" != Keycloak ] || idp=(--from-file=idp.crt="$WORK/ca.crt")
 	k -n "$1" create secret generic hugr-cas --from-file=database.crt="$WORK/ca.crt" \
-		--from-file=vault.crt="$WORK/ca.crt" "${idp[@]}" >/dev/null || fail "$1's CAs"
+		--from-file=vault.crt="$WORK/ca.crt" ${idp[@]+"${idp[@]}"} >/dev/null || fail "$1's CAs"
 }
 
 tresor_values() {
@@ -51,11 +51,10 @@ tlsSecret: tresor-tls
 service: {port: 443}
 clusterIssuer: {enabled: $private}
 vaultToken: {enabled: true, audience: vault}
-$([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
-exchangeToken: {enabled: true, audience: "$IDP_FEDERATION_AUDIENCE"}
+$([ -z "$TRESOR_EXCHANGE_CLIENT$SESSIONS_AUDIENCE" ] || cat <<EXCHANGE
+exchangeToken: {enabled: true, audience: "${IDP_FEDERATION_AUDIENCE:-api://AzureADTokenExchange}"}
 EXCHANGE
 )
-$([ -z "$TRESOR_AZURE_CLIENT" ] || printf 'workloadIdentity: {enabled: true, clientId: "%s"}' "$TRESOR_AZURE_CLIENT")
 env:
   # the exchange posts to the IdP's token endpoint, and the audit goes to the collector, by the system's roots: the
   # run's CA beside them
@@ -80,7 +79,6 @@ config:
     auth: password
     password_file: /var/run/tresor/db/password
   keys: {kind: vault, mount: transit, key: hugr-tresor}
-$([ -z "$TRESOR_AZURE_CLIENT" ] || echo "  azure: {identity: workload}")
   vault:
     address: "$VAULT_ADDRESS"
     ca_file: /var/run/tresor/cas/vault.crt
@@ -95,10 +93,14 @@ $([ -z "$TRESOR_AZURE_CLIENT" ] || echo "  azure: {identity: workload}")
       service_flows: [client_credentials, private_key_jwt, federated]
 $([ -z "$SESSIONS_AUDIENCE" ] || cat <<SESSIONS
       # spec 033: a session's token, as the nodes hand it over, exchanged On-Behalf-Of as the nodes' API - proven by
-      # tresor-server's managed identity, no secret
+      # tresor-server's projected ServiceAccount token, no secret
       sessions:
         audience: "$SESSIONS_AUDIENCE"
-        exchange: {client_id: "$SESSIONS_AUDIENCE", client_auth: azure, grant: on_behalf_of}
+        exchange:
+          client_id: "$SESSIONS_AUDIENCE"
+          client_auth: file
+          assertion_file: /var/run/tresor/idp-token/token
+          grant: on_behalf_of
 SESSIONS
 )
 $([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE

@@ -24,13 +24,15 @@ CSI_DRIVER_VERSION="${CSI_DRIVER_VERSION:-v0.16.0}"
 
 install_cert_manager() {
 	step "cert-manager and its csi-driver: the platform's certificates (spec 005)"
-	local chart args
+	local chart args force=()
+	# AKS rewrites cert-manager's webhooks, and an up over an up conflicts with that (Helm 4's server-side apply)
+	[ "$PROVIDER" != aks ] || [[ "$(helm version --short)" != v4* ]] || force=(--force-conflicts)
 	for chart in "cert-manager $CERT_MANAGER_VERSION --set crds.enabled=true" "cert-manager-csi-driver $CSI_DRIVER_VERSION"; do
 		# shellcheck disable=SC2086 # the chart, its version and its flags are words
 		set -- $chart
 		args=("${@:3}")
 		if ! helm_ upgrade --install "$1" "oci://quay.io/jetstack/charts/$1" --version "$2" -n cert-manager \
-			--create-namespace ${args[@]+"${args[@]}"} --wait --timeout 300s >"$WORK/$1-helm.log" 2>&1; then
+			--create-namespace ${args[@]+"${args[@]}"} ${force[@]+"${force[@]}"} --wait --timeout 300s >"$WORK/$1-helm.log" 2>&1; then
 			cat "$WORK/$1-helm.log" >&2
 			fail "$1 did not install"
 		fi

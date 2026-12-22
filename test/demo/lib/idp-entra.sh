@@ -27,7 +27,6 @@ entra_vars() {
 	TRESOR_SCOPE="api://$TRESOR_AUDIENCE/.default"
 	HUGR_AUDIENCE="$(entra_get app-hugr)"
 	SESSIONS_AUDIENCE="$HUGR_AUDIENCE" # spec 033: people's tokens for the nodes go to tresor as they are
-	TRESOR_AZURE_CLIENT="$(entra_get identity-tresor)"
 }
 entra_vars
 
@@ -103,25 +102,19 @@ entra_assign() {
 	eventually 180 "the role $3 of $2 assigned" assign
 }
 # entra_sessions <the cluster's issuer>: a session's token exchanged for Azure storage's (spec 033). The nodes' app is
-# proven by tresor-server's managed identity (federated from its ServiceAccount) and may act on the storage for one
+# proven by tresor-server's ServiceAccount token (the app trusts the cluster's issuer; a managed identity between them is
+# refused, AADSTS700231: its token was got by a federated credential itself) and may act on the storage for one
 # person: whoever runs the demo, signed in with az, an analyst_a - the consent is theirs alone, not the tenant's.
 ENTRA_STORAGE=e406a681-f3d4-42a8-90b6-c2b029497af1 # Azure Storage, Microsoft's own application
 ENTRA_AZ_CLI=04b07795-8ddb-461a-bbee-02f9e1bf7b46  # the Azure CLI's, which asks for the person's token
 entra_sessions() {
-	local tenant app object scope person storage
-	tenant="$(entra_get tenant)" app="$(entra_get app-hugr)" object="$(entra_get object-hugr)"
-	azs identity show -g "$AKS_RG" -n hugr-tresor -o none 2>/dev/null ||
-		azs identity create -g "$AKS_RG" -n hugr-tresor -o none || fail "tresor-server's managed identity"
-	entra_put identity-tresor "$(azs identity show -g "$AKS_RG" -n hugr-tresor --query clientId -o tsv)"
-	azs identity federated-credential show -g "$AKS_RG" --identity-name hugr-tresor -n sa -o none 2>/dev/null ||
-		azs identity federated-credential create -g "$AKS_RG" --identity-name hugr-tresor -n sa -o none --issuer "$1" \
-			--subject "system:serviceaccount:$TRESOR_NS:tresor" --audiences api://AzureADTokenExchange ||
-		fail "the federated credential of tresor-server's identity"
+	local app object scope person storage
+	app="$(entra_get app-hugr)" object="$(entra_get object-hugr)"
 	[ -n "$(az ad app federated-credential list --id "$app" --query "[?name=='tresor'].name" -o tsv)" ] ||
 		az ad app federated-credential create --id "$app" -o none --parameters "{\"name\": \"tresor\",
-			\"issuer\": \"https://login.microsoftonline.com/$tenant/v2.0\", \"audiences\": [\"api://AzureADTokenExchange\"],
-			\"subject\": \"$(azs identity show -g "$AKS_RG" -n hugr-tresor --query principalId -o tsv)\"}" ||
-		fail "the nodes' app trusts tresor-server's identity"
+			\"issuer\": \"$1\", \"audiences\": [\"api://AzureADTokenExchange\"],
+			\"subject\": \"system:serviceaccount:$TRESOR_NS:tresor\"}" ||
+		fail "the nodes' app trusts tresor-server's ServiceAccount"
 	scope="$(az ad app show --id "$app" --query "api.oauth2PermissionScopes[?value=='access'].id | [0]" -o tsv)"
 	if [ -z "$scope" ]; then
 		scope="$(python3 -c 'import uuid; print(uuid.uuid4())')"
@@ -149,11 +142,12 @@ entra_sessions() {
 person_token() {
 	local file="$WORK/secrets/person-token"
 	(umask 077 && az account get-access-token --tenant "$(entra_get tenant)" --scope "api://$HUGR_AUDIENCE/access" \
-		--query accessToken -o tsv 2>/dev/null | tr -d '\n' >"$file")
+		--query accessToken -o tsv 2>/dev/null | tr -d '\n' >"$file.new")
 	python3 -c 'import base64, json, sys
 part = open(sys.argv[1]).read().split(".")[1]
 claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-sys.exit(0 if "analyst_a" in claims.get("roles", []) and "idtyp" not in claims else 1)' "$file" 2>/dev/null
+sys.exit(0 if "analyst_a" in claims.get("roles", []) and "idtyp" not in claims else 1)' "$file.new" 2>/dev/null &&
+		mv "$file.new" "$file"
 }
 identity_principal() { azs identity show -g "$AKS_RG" -n "hugr-node-$1" --query principalId -o tsv; }
 principal_sp() { entra_get "sp-$1"; }
@@ -204,8 +198,8 @@ install_idp() {
 				fail "the managed identity hugr-node-$g"
 		fi
 		entra_put "identity-$g" "$(azs identity show -g "$AKS_RG" -n "hugr-node-$g" --query clientId -o tsv)"
-		azs identity federated-credential show -g "$AKS_RG" --identity-name "hugr-node-$g" -n sa -o none 2>/dev/null ||
-			azs identity federated-credential create -g "$AKS_RG" --identity-name "hugr-node-$g" -n sa -o none \
+		azs identity federated-credential show -g "$AKS_RG" --identity-name "hugr-node-$g" -n serviceaccount -o none 2>/dev/null ||
+			azs identity federated-credential create -g "$AKS_RG" --identity-name "hugr-node-$g" -n serviceaccount -o none \
 				--issuer "$oidc" --subject "system:serviceaccount:hugr:hugr-node-$g" \
 				--audiences api://AzureADTokenExchange || fail "the federated credential of hugr-node-$g"
 		entra_assign "identity_principal $g" tresor hugr_node

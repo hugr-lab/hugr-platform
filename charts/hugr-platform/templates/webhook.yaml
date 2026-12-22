@@ -8,6 +8,9 @@ metadata:
   name: {{ include "hugr.clusterName" . }}
   labels:
     {{- include "hugr.labels" . | nindent 4 }}
+    # AKS rewrites a webhook's namespaceSelector (its admissions enforcer), and Helm 4's next upgrade then conflicts with
+    # it. These webhooks watch this namespace alone, so there is nothing for it to keep them out of
+    admissions.enforcer/disabled: "true"
   annotations:
     cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/hugr-platform
 webhooks:

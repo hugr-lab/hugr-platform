@@ -4,6 +4,7 @@ global:
   idp:
     sessionsAudience: 00000000-0000-0000-0000-00000000a001 # the nodes' API's client id
 tresor:
+  exchangeToken: {enabled: true, audience: "api://AzureADTokenExchange"}
   config:
     issuers:
       - issuer: "{{ .Values.global.idp.issuer }}"
@@ -16,10 +17,11 @@ tresor:
         service_flows: [client_credentials, private_key_jwt, federated]
         sessions:
           audience: "{{ .Values.global.idp.sessionsAudience }}"
-          # as the nodes' API, proven by tresor-server's Azure identity
+          # as the nodes' API, proven by tresor-server's projected ServiceAccount token
           exchange:
             client_id: "{{ .Values.global.idp.sessionsAudience }}"
-            client_auth: azure
+            client_auth: file
+            assertion_file: /var/run/tresor/idp-token/token
             grant: on_behalf_of
       - issuer: "{{ .Values.global.clusterIssuer.url }}"
         audience: duckdb-secrets
