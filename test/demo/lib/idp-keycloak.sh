@@ -88,8 +88,12 @@ def caller(cid, secret, *audiences, nodes=()):
     return {"clientId": cid, "secret": secret, "publicClient": False, "standardFlowEnabled": False,
             "serviceAccountsEnabled": True,
             "protocolMappers": [aud(a) for a in audiences] + [node_aud(n) for n in nodes] + [client_id]}
+# multivalued: Keycloak 26.6.4 writes it into the mapper's cached config at every token, with no lock. Two pods of a group
+# signing in at once then got "groups": "hugr-nodes" (no list) or none, and the group's nodes were refused the catalog's
+# secret. Written here, it is no longer added at run time
 groups_claim = {"name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
-                "config": {"claim.name": "groups", "full.path": "false", "access.token.claim": "true"}}
+                "config": {"claim.name": "groups", "full.path": "false", "access.token.claim": "true",
+                           "multivalued": "true"}}
 nodes, node_users, node_subjects = [], [], {}
 for entry in groups:
     # a group of platform A's (namespace hugr), or <namespace>/<group> of platform B's (spec 014): B's nodes are a

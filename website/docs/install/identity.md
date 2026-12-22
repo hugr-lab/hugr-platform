@@ -59,7 +59,9 @@ For each group, a client whose id is the group's ServiceAccount subject:
   ([Sessions](#sessions-the-nodes-act-for-people));
 - mappers: an audience mapper for tresor's audience (`duckdb-secrets` in the demo), a group membership mapper (claim
   `groups`, not the full path), and a claim naming the client (`client_id` in the demo, which tresor reads as the
-  service's identity);
+  service's identity). Write `multivalued: "true"` into the group membership mapper's config, in the realm's JSON or
+  with `kcadm`: without it Keycloak (seen on 26.6.4) can issue simultaneous first tokens with `groups` as a string or
+  absent, and the group's nodes stop with `the secret "hugr_policy_catalog" is not one the node may use`;
 - its service-account user in the nodes' group (`hugr-nodes`: the nodes' principal `group:hugr-nodes`) and holding
   the nodes' realm role (`hugr_node`: the role tresor's actor rule names).
 
