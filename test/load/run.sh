@@ -12,7 +12,7 @@
 #     tpch      TPC-H on Azure storage and in PostgreSQL, with its answers (lib/tpch.sh: LOAD_SF, LOAD_PG_SF)
 #     disk      (aks, LOAD_SIZE=full) the nodes' spill volume is on the VM's own NVMe disk, and its speed (lib/aks.sh)
 #     groups    the node groups users (auto 1..3) and etl (auto 0..2) (lib/groups.sh)
-#     desk      DBeaver at the front: a browser's sign-in and a native user, then the front on this machine (lib/desk.sh)
+#     desk      DBeaver at the front: a browser's sign-in and a native user, then their addresses (lib/desk.sh); desk-close takes them away
 #     load      the clients (lib/clients.sh) and their report, in the run's state (load/)
 #     all       every step in this order (the default)
 #   on aks also (lib/aks.sh: LOAD_SIZE=small | full):
@@ -138,6 +138,10 @@ groups)
 desk)
 	context
 	desk_stand
+	;;
+desk-close)
+	context
+	desk_close
 	;;
 load)
 	context

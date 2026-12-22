@@ -65,8 +65,9 @@ front - and that a wrong password is refused - and forwards the front to this ma
 sign-in, the tree over the big catalog and its time, a query, an edit, an export; as the administrator the Access control
 folder. The web console is looked over the same way, signed in at Entra as the administrator: the fleet while the load runs
 and the group grows, the policy with 2,000 roles, the big catalog, the audit, tresor's pages, the SQL page. What is slow,
-wrong or unclear goes into the report. The front has no public address: a port-forward reaches one of its pods, so Azure's load balancer is not in this
-check.
+wrong or unclear goes into the report. Both are reached at Azure's load
+balancers, as people reach a real platform, open to one address alone (`loadBalancerSourceRanges`): services of the
+stand's own, since `platform.spec.front.serviceType: LoadBalancer` opens the front to every address - a finding.
 
 ### Who the clients are
 

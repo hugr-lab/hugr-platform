@@ -118,10 +118,10 @@ hugr-platform:
     replicas: 1
   internalCA: {existingSecret: hugr-internal-ca}
   # the checks and the console stand reach the console through a port-forward, at 127.0.0.1
-  console: {dnsNames: [localhost], ipAddresses: [127.0.0.1]}
+  console: {dnsNames: [localhost${CONSOLE_HOST:+, $CONSOLE_HOST}], ipAddresses: [127.0.0.1]}
   # spec 030: the address the console's Connect page shows - the stand's port-forward (a loopback host, which
   # hugrInit.door.allowLoopback lets through)
-  front: {dnsNames: [localhost], ipAddresses: [127.0.0.1], address: {host: localhost}}
+  front: {dnsNames: [localhost${FRONT_HOST:+, $FRONT_HOST}], ipAddresses: [127.0.0.1], address: {host: ${FRONT_HOST:-localhost}}}
   admissionPolicies: {enabled: true}
   platform:
     spec:
@@ -170,7 +170,7 @@ $(node_sources "          ")
     # the nodes' as tokens carry it (Entra: the API's client id, never its api:// URI)
     door:
       audience: "$HUGR_AUDIENCE"
-      scopes: ["quack:hugr-platform-console.hugr.svc:443", "quack:127.0.0.1:$STAND_CONSOLE_PORT"]
+      scopes: ["quack:hugr-platform-console.hugr.svc:443", "quack:127.0.0.1:$STAND_CONSOLE_PORT"${CONSOLE_HOST:+, "quack:$CONSOLE_HOST:443", "quack:$FRONT_HOST:9494"}]
       grants: [role:platform_admin${DOORS_ROLE:+, "role:$DOORS_ROLE"}]
       allowLoopback: true
   # the run's CA lives 30 days: the doors' certificates are a day's

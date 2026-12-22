@@ -357,7 +357,7 @@ check_console() {
 		fail "the console's config: $out"
 	# spec 030, Connect from DBeaver: the front's address and its certificate's CA - the internal one, its certificate
 	# alone - and the client the door advertises, read through the console's own origin
-	json_true "$out" "r['front'] == {'host': 'localhost', 'flightPort': 32010, 'quackPort': 9494, 'internalCA': True}" ||
+	json_true "$out" "r['front'] == {'host': '${FRONT_HOST:-localhost}', 'flightPort': 32010, 'quackPort': 9494, 'internalCA': True}" ||
 		fail "the console's config has no front address: $out"
 	out="$(console_get /api/v1/console/ca.pem)" || fail "the internal CA from the console"
 	[ "$(grep -c 'BEGIN CERTIFICATE' <<<"$out")" -ge 1 ] && ! grep -q 'PRIVATE KEY' <<<"$out" ||

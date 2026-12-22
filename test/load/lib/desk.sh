@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # A person's own tools against the stand (spec 034): the web console, and DBeaver through the front, signed in at the IdP in
-# a browser and as a native user with a password. All by port-forwards: nothing of the stand is opened to the internet.
-#   desk        what both sign-ins need, checked, then the console and the front on this machine until Ctrl-C
+# a browser and as a native user with a password. On AKS at Azure's load balancers, open to one address alone (the owner,
+# 2026-12-22: the cluster itself, not a tunnel to it); elsewhere by port-forwards.
+#   desk        what both sign-ins need, checked, then the addresses to use
 DESK_USER=load_native
 DESK_FLIGHT_PORT="${DESK_FLIGHT_PORT:-32010}"
 DESK_QUACK_PORT="${DESK_QUACK_PORT:-9494}"
@@ -52,8 +53,60 @@ install_desk() {
 	ok "the native user $DESK_USER signs in through the front, and not with a wrong password"
 }
 
+# desk_door <name> <DNS label> <selector> <ports>: a public address of the stand's for this machine alone
+desk_door() {
+	k apply -f - >/dev/null <<YAML || fail "the address $1"
+apiVersion: v1
+kind: Service
+metadata:
+  name: $1
+  namespace: hugr
+  annotations: {service.beta.kubernetes.io/azure-dns-label-name: "$2"}
+spec:
+  type: LoadBalancer
+  loadBalancerSourceRanges: ["$DESK_FROM/32"]
+  selector: $3
+  ports: $4
+YAML
+}
+
+# desk_open: the front and the console at Azure's own addresses, for this machine's address alone (DESK_FROM: another one)
+desk_open() {
+	step "the console and the front at public addresses, for one address alone"
+	DESK_FROM="${DESK_FROM:-$(curl -fsS4 https://api.ipify.org)}"
+	[[ "$DESK_FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "this machine's public address: give it as DESK_FROM"
+	desk_door desk-front "${FRONT_HOST%%.*}" "$(k -n hugr get svc hugr-front -o json | selector_of)" \
+		"[{name: flight, port: 32010, targetPort: 32010}, {name: quack, port: 9494, targetPort: 9494}]"
+	desk_door desk-console "${CONSOLE_HOST%%.*}" "$(k -n hugr get svc hugr-platform-console -o json | selector_of)" \
+		"[{name: https, port: 443, targetPort: console}]"
+	eventually 300 "the console answers at $CONSOLE_HOST" curl -fsS -m 10 -o /dev/null --cacert "$WORK/ca.crt" \
+		"https://$CONSOLE_HOST/api/v1/console/config"
+	front_open() { (echo | openssl s_client -connect "$FRONT_HOST:$1" -servername "$FRONT_HOST" -verify_hostname "$FRONT_HOST" \
+		-CAfile "$WORK/ca.crt" -verify_return_error) >/dev/null 2>&1; }
+	eventually 300 "the front answers at $FRONT_HOST:32010" front_open 32010
+	eventually 60 "the front answers at $FRONT_HOST:9494" front_open 9494
+	ok "open for $DESK_FROM: a machine whose address changed runs desk again; desk-close, or the stand's end, takes them away"
+	desk_text "https://$CONSOLE_HOST" "$FRONT_HOST" 32010
+}
+selector_of() { python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["spec"]["selector"]))'; }
+desk_close() { k -n hugr delete svc desk-front desk-console --ignore-not-found; }
+
+desk_text() { # <the console> <the front's host> <its Flight port>
+	cat <<TEXT
+  the console: $1 (accept the browser's warning: its certificate is the run's own CA's)
+  DBeaver: New Database Connection -> Hugr Platform, host $2, port $3
+    driver property tlsRootCerts = $WORK/ca.crt
+  1. at the IdP: user and password empty$([ "$IDP_NAME" = Keycloak ] || printf ', driver property scope =\n       api://%s/access openid offline_access' "$(entra_get app-hugr)")
+  2. native: user $DESK_USER, the password in $WORK/secrets/person-native
+TEXT
+}
+
 desk_stand() {
 	install_desk
+	if [ "$PROVIDER" = aks ]; then
+		desk_open
+		return
+	fi
 	step "the console and the front on this machine"
 	stop_stand
 	trap 'stop_stand; stop_forwards' EXIT
@@ -69,14 +122,8 @@ desk_stand() {
 	port_open() { (echo >"/dev/tcp/127.0.0.1/$DESK_FLIGHT_PORT") 2>/dev/null; }
 	eventually 30 "the front answers on this machine" port_open
 	ok "the front: localhost:$DESK_FLIGHT_PORT (Flight SQL), localhost:$DESK_QUACK_PORT (quack)"
-	cat <<TEXT
-  the console: https://127.0.0.1:$STAND_CONSOLE_PORT (accept the browser's warning: its certificate is the run's own CA's)
-  DBeaver: New Database Connection -> Hugr Platform, host localhost, port $DESK_FLIGHT_PORT
-    driver property tlsRootCerts = $WORK/ca.crt
-  1. at the IdP: user and password empty$([ "$IDP_NAME" = Keycloak ] || printf ', driver property scope =\n       api://%s/access openid offline_access' "$(entra_get app-hugr)")
-  2. native: user $DESK_USER, the password in $WORK/secrets/person-native
-  Ctrl-C ends the forwards.
-TEXT
+	desk_text "https://127.0.0.1:$STAND_CONSOLE_PORT" localhost "$DESK_FLIGHT_PORT"
+	echo "  Ctrl-C ends the forwards"
 	while true; do
 		while read -r p; do
 			kill -0 "$p" 2>/dev/null || fail "a forward ended (its front's pod rolled?): run desk again"

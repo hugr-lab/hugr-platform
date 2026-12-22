@@ -41,6 +41,10 @@ provider_need() {
 		AKS_RG="hugr-platform-demo-$RUN_ID"
 		ACR="hugrdemo$RUN_ID"
 		REGISTRY="$ACR.azurecr.io/"
+		# the names a person's tools reach the stand by, once the load's step desk opens it to their address alone; the
+		# certificates and the console's client carry them from the install on
+		FRONT_HOST="hugr-$RUN_ID-front.$AKS_LOCATION.cloudapp.azure.com"
+		CONSOLE_HOST="hugr-$RUN_ID-console.$AKS_LOCATION.cloudapp.azure.com"
 	fi
 }
 

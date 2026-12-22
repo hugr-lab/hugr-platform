@@ -140,7 +140,7 @@ entra_console() {
 	[ -n "$hugr" ] && [ -n "$tresor" ] || fail "the APIs' scopes for the console"
 	console_client() {
 		graph PATCH "applications/$(entra_get object-console)" --headers Content-Type=application/json -o none --body "{
-			\"spa\": {\"redirectUris\": [\"https://127.0.0.1:$STAND_CONSOLE_PORT/callback\"]},
+			\"spa\": {\"redirectUris\": [\"https://127.0.0.1:$STAND_CONSOLE_PORT/callback\", \"https://$CONSOLE_HOST/callback\"]},
 			\"requiredResourceAccess\": [
 				{\"resourceAppId\": \"$(entra_get app-hugr)\", \"resourceAccess\": [{\"id\": \"$hugr\", \"type\": \"Scope\"}]},
 				{\"resourceAppId\": \"$(entra_get app-tresor)\", \"resourceAccess\": [{\"id\": \"$tresor\", \"type\": \"Scope\"}]}]}"
