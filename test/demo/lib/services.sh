@@ -110,7 +110,7 @@ $([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
         client_id: "$TRESOR_EXCHANGE_CLIENT"
         client_auth: file
         assertion_file: /var/run/tresor/idp-token/token
-        omit_client_id: true
+$(if [ "$IDP_NAME" = Keycloak ]; then echo "        omit_client_id: true"; else echo "        grant: on_behalf_of"; fi)
 EXCHANGE
 )
     - issuer: "$CLUSTER_ISSUER"

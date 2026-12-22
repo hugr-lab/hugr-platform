@@ -63,6 +63,13 @@ is itself got by a federated credential, and Entra refuses it as another's asser
 trusts the cluster's issuer directly instead: `client_auth: file` with the chart's `exchangeToken`. One identity fewer, and
 the cluster needs no workload-identity webhook.
 
+### The doors' secret needs tresor's own exchange
+
+`hugr_door` (spec 009) is read by a person directly, and minted by the issuer's `exchange`, never by `sessions.exchange`:
+tresor's own application, a federated credential for tresor-server's ServiceAccount, the nodes' API's delegated
+permission. Without it the secret is written and nobody can use it. tresor-server 0.11.3 is the first that takes a
+secret for the sessions' audience (its spec 052): with 0.11.2 the platform does not install.
+
 One `sessions` audience per issuer: two platforms on one tresor-server and one tenant cannot both use this, unless they
 share the nodes' API.
 
@@ -70,6 +77,7 @@ share the nodes' API.
 
 - Render: with and without `sessionsAudience`; the refusal of `azp` without `equals`; the Keycloak values unchanged.
 - The Keycloak demo stays green: its path does not change.
+- Live, a person's `hugr_door`: the token is the person's, for the nodes, and the console's node takes it.
 - Live, the demo on AKS with Entra: two people, one file each may read; each reads their own by path and by mask, and is
   refused the other's, the second after the first has read it; a session longer than an hour reads again; a pool acting
   for a user; everything made is deleted after. **First of all**, a real token of

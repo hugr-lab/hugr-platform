@@ -504,13 +504,13 @@ check_console() {
 	out="$(console_get /tresor/.well-known/duckdb-secrets)" || fail "tresor's discovery through the console"
 	json_true "$out" "r['api'] == 'https://hugr-platform-console.hugr.svc/tresor' and r['protocol'] == 'duckdb-secrets/1'" ||
 		fail "tresor's discovery through the console: $out"
-	if [ -n "$TRESOR_EXCHANGE_CLIENT" ]; then
+	if [ "$IDP_NAME" = Keycloak ]; then
 		me="$(console_door admin)" || fail "the doors' secret through tresor"
 		json_true "$me" "all(b in r['rights']['bundles'] for b in ('cluster', 'policy', 'passthrough'))" ||
 			fail "the doors' minted token's rights: $me"
 		ok "the doors through tresor: its discovery under the console's /tresor; hugr_door read by the admin there is a token tresor minted for the nodes, and the console's node takes it as the admin's (cluster, policy, passthrough)"
 	else
-		ok "tresor's discovery under the console's /tresor; the doors' token (On-Behalf-Of) is not set up on $IDP_NAME"
+		ok "tresor's discovery under the console's /tresor; the doors' token is a person's on $IDP_NAME (check user_door)"
 	fi
 
 	# the console holds no session on any node: each of its calls was one of its own, ended with it (spec 003) - on the
@@ -1351,6 +1351,7 @@ run_checks() {
 	check_source_cache_resets
 	[ "$IDP_NAME" != Keycloak ] || check_act_as
 	[ "$IDP_NAME" != Keycloak ] || check_service
+	[ "$IDP_NAME" != Entra ] || check_user_door
 	[ "$IDP_NAME" != Entra ] || check_user_storage
 	check_no_secrets
 	echo

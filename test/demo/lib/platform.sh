@@ -166,7 +166,7 @@ $(node_sources "          ")
     door:
       audience: "$HUGR_AUDIENCE"
       scopes: ["quack:hugr-platform-console.hugr.svc:443", "quack:127.0.0.1:$STAND_CONSOLE_PORT"]
-      grants: [role:platform_admin]
+      grants: [role:platform_admin${DOORS_ROLE:+, "role:$DOORS_ROLE"}]
       allowLoopback: true
   # the run's CA lives 30 days: the doors' certificates are a day's
   groupCertificateDuration: 24h

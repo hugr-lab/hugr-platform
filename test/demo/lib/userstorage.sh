@@ -69,6 +69,23 @@ node_reads_closed() {
 	[ "$(as breakglass "$1" "ACL NATIVE SELECT count(*) FROM read_parquet('$LAKE_URL/closed/*.parquet')")" = 7 ]
 }
 
+# check_user_door: the doors' secret (spec 009) read by the person through the console's /tresor is a token tresor minted
+# for them On-Behalf-Of, for the nodes; the console's node takes it as theirs
+check_user_door() {
+	step "the doors' secret on $IDP_NAME: a person's token for tresor, exchanged On-Behalf-Of for the nodes'"
+	local me port
+	eventually 300 "the person's token for tresor carries $DOORS_ROLE" person_token tresor "$DOORS_ROLE"
+	port="$(console_port)" || fail "the console's port"
+	user_door() {
+		me="$(bounded 60 "$CHECKER" -token-file "$WORK/secrets/person-token-tresor" -server-name hugr-platform-console.hugr.svc \
+			-ca "$WORK/ca.crt" -console "https://127.0.0.1:$port" -door hugr_door 2>"$WORK/user-door.err")"
+	}
+	# a new federated credential reaches all of Entra in minutes (AADSTS700211 until then)
+	eventually 300 "the person reads hugr_door" user_door
+	json_true "$me" "'analyst_a' in json.dumps(r) and not r.get('rights', {}).get('bundles')" || fail "the person at the console by hugr_door: $me"
+	ok "hugr_door read by the person: tresor's token for the nodes, in the person's name; the node takes it as analyst_a's"
+}
+
 # check_user_storage: the person reads the open file by its path and by a mask and is refused the closed one - also
 # after the node read it with a secret of its own; a pool acting for the person gets the person's answers
 check_user_storage() {

@@ -237,13 +237,32 @@ The people's tokens for the nodes then carry the nodes' API's client id as their
 
 ### The doors' secret: On-Behalf-Of
 
-On Entra the exchange is On-Behalf-Of: tresor's application is delegated the nodes' API, with admin consent
+On Entra the exchange is On-Behalf-Of, as tresor's own application
 (tresor-server's [Entra: On-Behalf-Of](https://hugr-lab.github.io/tresor-server/token-exchange/#entra-on-behalf-of-a-federated-credential)).
-`hugrInit.door.audience` is that API's client id, a GUID; the chart refuses an `api://` URI.
+Without it `hugr_door` is written and granted, and nobody can read it: tresor answers `422`, no exchange client.
 
-:::note
-The demo's AKS run does not set up On-Behalf-Of for the doors yet.
-:::
+1. **tresor's API**: the delegated permission for the nodes' API, with admin consent, and a federated credential for
+   tresor-server's ServiceAccount (the issuer is the cluster's OIDC issuer, the subject
+   `system:serviceaccount:<namespace>:<tresor-server's ServiceAccount>`, the audience `api://AzureADTokenExchange`).
+2. **tresor-server**: its projected token and its issuer's `exchange`:
+
+   ```yaml
+   exchangeToken: {enabled: true, audience: "api://AzureADTokenExchange"}
+   config:
+     issuers:
+       - issuer: https://login.microsoftonline.com/<tenant>/v2.0
+         # ... audience, claims, service
+         exchange:
+           client_id: <tresor's API's client id>
+           client_auth: file
+           assertion_file: /var/run/tresor/idp-token/token
+           grant: on_behalf_of
+   ```
+
+3. **The platform**: `hugrInit.door.audience` is the nodes' API's client id, a GUID; the chart refuses an `api://` URI.
+   `firstPolicy.clients: [{name: tresor, clientID: <tresor's API's client id>}]`, as on Keycloak.
+
+An application has no user to exchange for: only a person's token for tresor reads `hugr_door`.
 
 ### A user's own access to Azure storage
 
@@ -261,13 +280,8 @@ What an administrator sets up once:
    A new credential takes some minutes to reach all of Entra: until then exchanges fail now and then with
    AADSTS700211.
 2. **Both APIs**: the optional claim `idtyp`, as above.
-3. **tresor-server**: its projected token, in its chart's values,
-
-   ```yaml
-   exchangeToken: {enabled: true, audience: "api://AzureADTokenExchange"}
-   ```
-
-   and its issuer's entry, beside its `audience`:
+3. **tresor-server**: `exchangeToken`, as for the doors' secret above, and in the issuer's entry, beside its `audience`
+   and `exchange` (another client: `exchange` is not used for sessions, nor this one for the doors' secret):
 
    ```yaml
    sessions:
