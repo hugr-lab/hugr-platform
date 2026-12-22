@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The load's stand on AKS (spec 034): its size, its pools of VMs and where its telemetry can be looked at.
-#   LOAD_SIZE=small   two VMs for everything (8 vCPU): where the run itself is worked out; its numbers are not kept
+#   LOAD_SIZE=small   three VMs for everything (12 vCPU): where the run itself is worked out; its numbers are not kept
 #   LOAD_SIZE=full    a VM for the platform (the demo's own pool), a pool for the sources and the clients, a pool for the
 #                     nodes that grows under the load (pool_grow)
 LOAD_SIZE="${LOAD_SIZE:-small}"
@@ -12,7 +12,7 @@ TELEMETRY_CAP_GB="${TELEMETRY_CAP_GB:-5}" # a day's ingestion, at most
 # where a pod of the sources or the clients runs: the lines of its spec (empty where everything shares the VMs)
 LOAD_PLACEMENT=""
 case "$PROVIDER/$LOAD_SIZE" in
-aks/small) export HUGR_AKS_NODES="${HUGR_AKS_NODES:-2}" ;;
+aks/small) export HUGR_AKS_NODES="${HUGR_AKS_NODES:-3}" ;;
 aks/full)
 	export HUGR_AKS_NODES="${HUGR_AKS_NODES:-1}"
 	LOAD_PLACEMENT='      nodeSelector: {hugr-load: load}
@@ -49,20 +49,25 @@ pool_grow() {
 		--min-count "$NODES_POOL_VMS" --max-count "$1" -o none || fail "the pool nodes up to $1 VMs"
 }
 
-# install_size: the size `load` of a node on the full stand - a VM of its own (4 vCPU, 16 GiB less what AKS keeps)
-load_node_size() { if [ "$PROVIDER/$LOAD_SIZE" = aks/full ]; then echo load; else echo small; fi; }
+# install_size: the size `load` of a node - at least 8 GiB: the attached catalogs, the policy and the files' cache are kept
+# in its memory beside the statements. On the full stand a VM of its own (4 vCPU, 16 GiB less what AKS keeps)
+load_node_size() { if [ "$PROVIDER" = aks ]; then echo load; else echo small; fi; }
 install_size() {
 	[ "$(load_node_size)" = load ] || return 0
 	k -n hugr get hugrplatform hugr -o json | python3 -c '
 import json, sys
+full = sys.argv[1] == "full"
 spec = json.load(sys.stdin)["spec"]
 sizes, plan = spec["sizes"], spec["plan"]
 sizes["load"] = {"resources": {"requests": {"cpu": "3", "memory": "11Gi"}, "limits": {"memory": "11Gi"}}, "threads": 4,
                  "temp": {"medium": "local", "size": "40Gi"},
                  "scheduling": {"nodeSelector": {"hugr-load": "nodes"},
                                 "tolerations": [{"key": "hugr-load", "operator": "Exists"}]}}
+if not full:  # beside everything else: it may take 8 GiB, a VM must have 4 of them free
+    sizes["load"] = {"resources": {"requests": {"cpu": "1", "memory": "4Gi"}, "limits": {"memory": "8Gi"}}, "threads": 4,
+                     "temp": {"medium": "local", "size": "20Gi"}}
 plan["sizes"] = sorted(set(plan.get("sizes", [])) | {"load"})
-print(json.dumps({"spec": {"sizes": sizes, "plan": plan}}))' >"$WORK/load-size.json" &&
+print(json.dumps({"spec": {"sizes": sizes, "plan": plan}}))' "$LOAD_SIZE" >"$WORK/load-size.json" &&
 		k -n hugr patch hugrplatform hugr --type merge --patch-file "$WORK/load-size.json" >/dev/null ||
 		fail "the size load"
 }

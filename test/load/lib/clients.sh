@@ -39,6 +39,8 @@ quack_taxi_zones|2|1|-1|SELECT z.Borough, count(*) FROM remote.taxi.main.trips t
 quack_weather_day|2|1|25|SELECT station_id, avg(temperature) FROM remote.weather.main.observations WHERE observed_at::DATE = DATE '2024-01-01' + {rand:0:90} GROUP BY 1
 quack_payments|1|2|2|SELECT nature, sum(amount) FROM remote.files.main.payments WHERE month = {rand:1:12} GROUP BY 1
 TXT
+	# a large return: every row of lineitem comes to the client, which only counts what it got
+	! tpch_ready || echo "quack_big_return|1|1|1|SELECT count(*), max(l_orderkey), max(l_partkey), max(l_extendedprice), max(l_shipdate), max(l_shipinstruct), max(l_comment) FROM remote.tpch.main.lineitem"
 }
 
 # client_job <name> <image> <users> <principal> <door>: a JDBC or quack worker as a Job of the namespace load
@@ -401,7 +403,7 @@ run_load() {
 	k -n "$LOAD_NS" delete configmap load --ignore-not-found >/dev/null
 	workload_json >"$WORK/workload.json"
 	jdbc_classes >"$WORK/jdbc-classes.txt"
-	quack_classes >"$WORK/quack-classes.txt"
+	quack_classes | grep -E "${LOAD_QUACK_ONLY:-.}" >"$WORK/quack-classes.txt"
 	pool_users >"$WORK/pool-users.txt"
 	pool_classes >"$WORK/pool-classes.txt"
 	people_secret || fail "the people's tokens"
