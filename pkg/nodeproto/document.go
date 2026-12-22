@@ -33,6 +33,26 @@ type FirstPolicy struct {
 	Clients        []FirstPolicyClient `json:"clients"`
 	Administrators string              `json:"administrators"`
 	ResourceGroups []FirstPolicyGroup  `json:"resource_groups"`
+	// ClusterIssuer and Services: the services next to the platform (hugr-node spec 065); a node before it ignores both.
+	ClusterIssuer *ClusterIssuer       `json:"cluster_issuer,omitempty"`
+	Services      []FirstPolicyService `json:"services,omitempty"`
+}
+
+// ClusterIssuer is the issuer of the cluster's ServiceAccount tokens.
+type ClusterIssuer struct {
+	Name      string   `json:"name"`
+	URL       string   `json:"url"`
+	Private   bool     `json:"private,omitempty"`
+	Audiences []string `json:"audiences"`
+}
+
+// FirstPolicyService is a service known by its ServiceAccount.
+type FirstPolicyService struct {
+	Name           string   `json:"name"`
+	Namespace      string   `json:"namespace"`
+	ServiceAccount string   `json:"service_account"`
+	ActFor         []string `json:"act_for"`
+	Group          string   `json:"group,omitempty"`
 }
 
 // FirstPolicyIssuer is the IdP the people's tokens come from.
@@ -107,6 +127,16 @@ type Heartbeat struct {
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+// accountName is a ServiceAccount's name: dots too
+var accountName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
+
+// AdminRole is the first policy's role of the platform's administrators, and MaxServices what one may name (hugr-node
+// specs 015, 065).
+const (
+	AdminRole   = "platform_admin"
+	MaxServices = 16
+)
 
 // plainName is what the node takes as a name in the first policy: it goes into a management statement as is
 var plainName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,63}$`)
@@ -223,6 +253,72 @@ func (p *FirstPolicy) problems(nodeGroup string) []string {
 	}
 	if !groups[nodeGroup] {
 		add("no resource group for the node's own group")
+	}
+	for _, problem := range p.serviceProblems(names, groups) {
+		add(problem)
+	}
+	return problems
+}
+
+// serviceProblems are what the node refuses in the cluster's issuer and the services (hugr-node spec 065), beside the
+// clients and the resource groups the first policy names
+func (p *FirstPolicy) serviceProblems(names, groups map[string]bool) []string {
+	var problems []string
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Sprintf(format, args...))
+	}
+	if issuer := p.ClusterIssuer; issuer != nil {
+		if !plainName.MatchString(issuer.Name) {
+			add("the cluster issuer's name is not a plain name")
+		}
+		if !strings.HasPrefix(issuer.URL, "https://") || strings.Contains(issuer.URL, "@") {
+			add("the cluster issuer's url is not an https URL without userinfo")
+		}
+		if strings.EqualFold(issuer.Name, p.Issuer.Name) || issuer.URL == p.Issuer.URL {
+			add("the cluster issuer has the issuer's name or url")
+		}
+		if len(issuer.Audiences) == 0 || slices.Contains(issuer.Audiences, "") {
+			add("the cluster issuer's audiences are not one or more non-empty strings")
+		}
+	} else if len(p.Services) > 0 {
+		add("services without the cluster issuer")
+	}
+	if len(p.Services) > MaxServices {
+		add("more than %d services", MaxServices)
+	}
+	accounts, targets := map[string]bool{}, map[string]bool{}
+	for _, s := range p.Services {
+		if !plainName.MatchString(s.Name) || s.Name == AdminRole || names[s.Name] {
+			add("the service %q is not a plain name of its own, apart from the clients' and %s", s.Name, AdminRole)
+		}
+		names[s.Name] = true
+		if len(s.Namespace) > 63 || !dnsLabel.MatchString(s.Namespace) || len(s.ServiceAccount) > 253 ||
+			!accountName.MatchString(s.ServiceAccount) {
+			add("the service %q has a namespace or a ServiceAccount that is not a Kubernetes name", s.Name)
+		}
+		account := s.Namespace + ":" + s.ServiceAccount
+		if accounts[account] {
+			add("the service %q has another service's ServiceAccount", s.Name)
+		}
+		accounts[account] = true
+		if len(s.ActFor) == 0 {
+			add("the service %q acts for no role", s.Name)
+		}
+		seen := map[string]bool{}
+		for _, role := range s.ActFor {
+			if !plainName.MatchString(role) || role == AdminRole || seen[role] {
+				add("the service %q acts for %q, which is not a plain name, each once, other than %s", s.Name, role, AdminRole)
+			}
+			seen[role], targets[role] = true, true
+		}
+		if s.Group != "" && !groups[s.Group] {
+			add("the service %q's group %q is no group's resource group", s.Name, s.Group)
+		}
+	}
+	for _, s := range p.Services {
+		if targets[s.Name] {
+			add("a service acts for %q, a service's own role", s.Name)
+		}
 	}
 	return problems
 }

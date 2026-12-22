@@ -23,13 +23,15 @@ hugr-platform:
     dnsNames: [hugr.example]
   platform:
     spec:
-      node: {image: ghcr.io/hugr-lab/hugr-node:v0.6.7}
+      node: {image: ghcr.io/hugr-lab/hugr-node:v0.6.9}
       front: {replicas: 2}
       console:
         clientID: hugr-console
         audiences: {nodes: api://hugr, tresor: api://tresor}
       firstPolicy:
         issuer: {name: corp, rolesClaim: roles}
+        services:
+          - {name: mcp, namespace: agents, serviceAccount: mcp-server, actFor: [analysts], group: etl}
         administrators: hugr-admins
       sizes:
         large:

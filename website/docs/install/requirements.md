@@ -145,7 +145,7 @@ kista, the extension repository, is optional. `hugr_node` comes from hugr-node's
   the sizes allowed.
 - **The policy catalog's connections.** Every node keeps a pool of connections to the catalog: 10 to 18 at rest, more
   under load. In the load test six nodes ran out of PostgreSQL's default `max_connections = 100`, and statements whose
-  policy read needed a new connection failed (`authentication failed`). The demo runs its server at 400. Size it at
+  policy read needed a new connection failed (`the node cannot decide now`). The demo runs its server at 400. Size it at
   nodes × pool, plus the connections of tresor-server and kista when they share the server.
 - **The operator.** It holds an extension in memory while it verifies and re-signs it. Its chart's memory limit is
   `1Gi` (`operator.resources`).

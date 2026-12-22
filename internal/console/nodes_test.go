@@ -97,11 +97,11 @@ func (d *fakeDoor) authorize(ctx context.Context, method string) (string, error)
 	d.seen = append(d.seen, method+" "+token+" "+cookie)
 	if token == "refused" || strings.HasSuffix(token, ".forged") {
 		// as duckdb-acl's door: its cookie middleware gives a cookie-less call one, refused or not, and the session
-		// refuses a token it does not verify before the cookie counts - with UNKNOWN, not UNAUTHENTICATED
+		// refuses a token it does not verify before the cookie counts
 		if cookie == "" {
 			_ = grpc.SetHeader(ctx, metadata.Pairs("set-cookie", "acl_flight_session_id=refused; HttpOnly; Path=/"))
 		}
-		return "", status.Error(codes.Unknown, "acl: authentication failed")
+		return "", status.Error(codes.Unauthenticated, "acl: authentication failed")
 	}
 	if token == "elsewhere" {
 		_ = grpc.SetTrailer(ctx, metadata.Pairs("x-acl-resource-groups", "gen%20eral,etl"))

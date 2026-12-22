@@ -97,6 +97,24 @@ spec:
                       the catalog's login. Default hugr_policy_catalog.
                     type: string
                 type: object
+              clusterIssuer:
+                description: |-
+                  ClusterIssuer is the cluster's ServiceAccount issuer (spec 031): the first policy trusts it beside the IdP, for
+                  the services it names.
+                properties:
+                  private:
+                    description: |-
+                      Private: only the API server publishes its keys, to ServiceAccounts (kind, a self-managed cluster). The nodes then
+                      mount a ServiceAccount token for the API server and the cluster's CA, and read the keys with them. False: a
+                      public issuer (AKS, EKS, GKE).
+                    type: boolean
+                  url:
+                    description: URL is the tokens' iss (kubectl get --raw /.well-known/openid-configuration).
+                    pattern: ^https://[^@]+$
+                    type: string
+                required:
+                - url
+                type: object
               console:
                 description: Console is the web console's sign-in (spec 003); without
                   it the operator serves no console.
@@ -343,6 +361,64 @@ spec:
                     - name
                     - rolesClaim
                     type: object
+                  services:
+                    description: |-
+                      Services run next to the platform, each known by its ServiceAccount (spec 031): the first policy gives each a role
+                      without grants, the right to act for the users of the roles it names, its resource group, and a client that takes
+                      that account's tokens for console.audiences.nodes. It needs clusterIssuer.
+                    items:
+                      description: FirstPolicyService is a service next to the platform;
+                        its identity is its ServiceAccount's.
+                      properties:
+                        actFor:
+                          description: |-
+                            ActFor lists the roles whose users it runs statements for (duckdb-acl spec 223). A role the policy lacks is
+                            created without grants; the administrator gives it its own.
+                          items:
+                            maxLength: 63
+                            pattern: ^[A-Za-z0-9_-]{1,63}$
+                            type: string
+                          maxItems: 64
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                        group:
+                          description: 'Group is the resource group its sessions run
+                            in: one of the namespace''s groups'' resource groups.'
+                          type: string
+                        name:
+                          description: Name of its role and its client in the policy.
+                          pattern: ^[A-Za-z0-9_-]{1,63}$
+                          type: string
+                        namespace:
+                          description: Namespace it runs in.
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                          type: string
+                        serviceAccount:
+                          description: ServiceAccount it runs as.
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - actFor
+                      - name
+                      - namespace
+                      - serviceAccount
+                      type: object
+                      x-kubernetes-validations:
+                      - message: console and platform_admin are the first policy's
+                          own names
+                        rule: '!(self.name in [''console'', ''platform_admin''])'
+                      - message: 'a service acts for users'' roles: neither its own
+                          nor platform_admin'
+                        rule: '!(self.name in self.actFor) && !(''platform_admin''
+                          in self.actFor)'
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
                 required:
                 - administrators
                 - issuer
@@ -1783,6 +1859,10 @@ spec:
             - tresor
             type: object
             x-kubernetes-validations:
+            - message: 'firstPolicy.services needs clusterIssuer: it signs the services''
+                ServiceAccount tokens'
+              rule: '!has(self.firstPolicy) || !has(self.firstPolicy.services) ||
+                size(self.firstPolicy.services) == 0 || has(self.clusterIssuer)'
             - message: 'firstPolicy needs console: the console''s client is how the
                 administrator gets in'
               rule: '!has(self.firstPolicy) || has(self.console)'

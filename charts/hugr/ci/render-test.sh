@@ -69,10 +69,16 @@ refuses "a client as the nodes' principal" "is the nodes' role:... or group:..."
 renders "the doors' audience defaults to the nodes' (Keycloak)" '^      audience: "hugr"$' \
 	--set 'hugr-platform.hugrInit.door.audience=' --set 'hugr-platform.platform.spec.console.audiences.nodes=hugr'
 refuses "a tresor neither given nor its own" "global.tresor.host is required" --set global.tresor.host=
+# spec 031: the cluster's issuer reaches the platform, private a boolean
+renders "the platform knows the cluster's own issuer" '^    private: true$'
+renders "...and its url" '^    url: https://kubernetes[.]default[.]svc[.]cluster[.]local$'
+renders "a public cluster issuer is not private" '^    private: false$' \
+	--set global.clusterIssuer.private=false --set tresor.clusterIssuer.enabled=false
+renders "a service next to the platform is the first policy's" 'serviceAccount: mcp-server'
 # spec 024: hugr_node from hugr-node's repository on GitHub Pages, the image's release; kista optional
 renders "hugr_node's source is hugr-node's repository" '^    - name: hugr$'
 renders "the source hugr is hugr-node's GitHub Pages" '^      url: https://hugr-lab[.]github[.]io/hugr-node/repository$'
-renders "hugr_node comes from the source hugr, the image's release" '^      version: v0[.]6[.]7$'
+renders "hugr_node comes from the source hugr, the image's release" '^      version: v0[.]6[.]9$'
 render --set global.repository.prefix= >"$OUT" || fail "no kista: the render failed"
 ! grep -Eq '^    - name: kista$|^  repository:$' "$OUT" || fail "no kista: the platform still lists one"
 grep -Eq '^      url: https://hugr-lab[.]github[.]io/hugr-node/repository$' "$OUT" || fail "no kista: no source hugr"

@@ -78,16 +78,16 @@ platform:
   name: hugr
   spec:
     node:
-      image: ghcr.io/hugr-lab/hugr-node:v0.6.7
+      image: ghcr.io/hugr-lab/hugr-node:v0.6.9
       # what the release says of that image (spec 008): its DuckDB release, and the policy catalog's schema its build
       # reads and writes and the oldest build that reads what it writes. An upgrade checks the repository and orders
       # the catalog's migration by them; change them with the image.
       duckdbVersion: v2.0.1
-      # hugr_node: from a source that signs it - required, e.g. {source: hugr, version: v0.6.7} with a source hugr at
+      # hugr_node: from a source that signs it - required, e.g. {source: hugr, version: v0.6.9} with a source hugr at
       # https://hugr-lab.github.io/hugr-node/repository (spec 024; the umbrella names both); an optional version (none:
       # the source's newest build for duckdbVersion)
       extension: {}
-      catalogSchema: 34
+      catalogSchema: 35
       catalogMinReader: 34
     idp:
       issuer: "" # required
@@ -117,6 +117,10 @@ platform:
     #     clients: [{name: dbeaver, clientID: "...", flows: [authcode, device]}] # optional: tools' applications
     #                                                 # besides the console; flows: a public client people sign in with,
     #                                                 # which the doors advertise to DBeaver and the JDBC driver (spec 030)
+    #     services:                                   # optional (spec 031): services next to the platform, each known
+    #       - {name: mcp, namespace: agents, serviceAccount: mcp-server, actFor: [analysts], group: etl}
+    #                                                 # by its ServiceAccount, acting for those roles' users; it needs
+    #                                                 # clusterIssuer: {url: ..., private: true} beside firstPolicy
     #     administrators: hugr-admins                 # the roles claim's value of the platform's administrators
     #     defaultGroup: etl                           # optional: the resource group of a principal bound to none
     sizes: {}

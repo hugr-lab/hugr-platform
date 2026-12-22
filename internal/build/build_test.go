@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -214,9 +215,12 @@ func TestFirstPolicy(t *testing.T) {
 			RolesClaim: "roles"},
 		Clients: []v1alpha1.FirstPolicyClient{{Name: "dbeaver", ClientID: "dbeaver-app",
 			Flows: []v1alpha1.ClientFlow{"authcode", "device"}}},
+		Services: []v1alpha1.FirstPolicyService{{Name: "mcp", Namespace: "agents", ServiceAccount: "mcp-server",
+			ActFor: []string{"analysts", "engineers"}, Group: "bi-prod"}},
 		Administrators: "hugr-admins",
 		DefaultGroup:   "etl",
 	}
+	platform.Spec.ClusterIssuer = &v1alpha1.ClusterIssuerSpec{URL: "https://kubernetes.default.svc.cluster.local", Private: true}
 	if _, err := FirstPolicy(platform, nil); err == nil {
 		t.Error("a first policy without the console is built")
 	}
@@ -241,6 +245,49 @@ func TestFirstPolicy(t *testing.T) {
 	platform.Spec.FirstPolicy.DefaultGroup = "missing"
 	if _, err := FirstPolicy(platform, []v1alpha1.HugrNodeGroup{*group}); err == nil {
 		t.Error("a default group no group serves is built")
+	}
+}
+
+// TestClusterIssuerMount: only a private cluster issuer puts the API server's token and the cluster's CA into the pods,
+// where acl reads them (spec 031, duckdb-acl spec 225)
+func TestClusterIssuerMount(t *testing.T) {
+	for name, c := range map[string]struct {
+		issuer *v1alpha1.ClusterIssuerSpec
+		want   bool
+	}{
+		"none":    {nil, false},
+		"public":  {&v1alpha1.ClusterIssuerSpec{URL: "https://oidc.example/x"}, false},
+		"private": {&v1alpha1.ClusterIssuerSpec{URL: "https://kubernetes.default.svc", Private: true}, true},
+	} {
+		platform, group := Fixture()
+		platform.Spec.ClusterIssuer = c.issuer
+		deployment, err := Deployment(platform, group, Settings{}, fixtureExt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pod := deployment.Spec.Template.Spec
+		if pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
+			t.Errorf("%s: the pod automounts a token", name)
+		}
+		var volume *corev1.Volume
+		for i := range pod.Volumes {
+			if pod.Volumes[i].Name == "cluster" {
+				volume = &pod.Volumes[i]
+			}
+		}
+		mounted := slices.ContainsFunc(pod.Containers[0].VolumeMounts, func(m corev1.VolumeMount) bool {
+			return m.Name == "cluster" && m.MountPath == ClusterDir && m.ReadOnly
+		})
+		if (volume != nil) != c.want || mounted != c.want {
+			t.Errorf("%s: volume %v, mounted %v, want %v", name, volume != nil, mounted, c.want)
+		}
+		if volume != nil {
+			sources := volume.Projected.Sources
+			if len(sources) != 2 || sources[0].ServiceAccountToken.Audience != "" || sources[0].ServiceAccountToken.Path != "token" ||
+				sources[1].ConfigMap.Name != "kube-root-ca.crt" || sources[1].ConfigMap.Items[0].Path != "ca.crt" {
+				t.Errorf("%s: the projection is %+v", name, sources)
+			}
+		}
 	}
 }
 

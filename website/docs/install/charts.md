@@ -179,7 +179,7 @@ hugr-platform:
     dnsNames: [hugr.example]
   platform:
     spec:
-      node: {image: ghcr.io/hugr-lab/hugr-node:v0.6.7}
+      node: {image: ghcr.io/hugr-lab/hugr-node:v0.6.9}
       front: {replicas: 2}
       console:
         clientID: hugr-console
@@ -261,7 +261,7 @@ that the umbrella fills from `global`:
   platform:
     spec:
       node:
-        image: ghcr.io/hugr-lab/hugr-node:v0.6.7
+        image: ghcr.io/hugr-lab/hugr-node:v0.6.9
         extension: {source: kista}
       extensions:
         sources:
@@ -276,8 +276,8 @@ that the umbrella fills from `global`:
   platform:
     spec:
       node:
-        image: ghcr.io/hugr-lab/hugr-node:v0.6.7
-        extension: {source: hugr, version: v0.6.7}
+        image: ghcr.io/hugr-lab/hugr-node:v0.6.9
+        extension: {source: hugr, version: v0.6.9}
       extensions:
         sources:
           - {name: core}
@@ -412,6 +412,8 @@ platform:
     firstPolicy:
       issuer: {name: corp, rolesClaim: roles}   # url: default idp.issuer; audiences: besides the console's
       clients: [{name: tresor, clientID: <the exchange client>}]   # tools' applications besides the console
+      services:                                 # optional: services next to the platform, by their ServiceAccounts
+        - {name: mcp, namespace: agents, serviceAccount: mcp-server, actFor: [analysts], group: etl}
       administrators: hugr-admins               # the roles claim's value of the platform's administrators
       defaultGroup: etl                         # optional: the resource group of a principal bound to none
 ```
@@ -420,6 +422,8 @@ platform:
   `console.audiences.nodes`) is always one of its clients.
 - **`clients`** lists the other applications whose tokens count: tresor's exchange client (for the doors' secret,
   named `tresor`) and a tool's application, such as DBeaver's.
+- **`services`** lists the services that run beside the platform and act for its users: see
+  [A service next to the platform](./services.md).
 - **What it writes**:
   - the issuer, and a client per application, each accepting only that application's tokens;
   - the role `platform_admin` with the bundles `cluster`, `policy` and `passthrough`, mapped from the `administrators`

@@ -8,6 +8,7 @@ import (
 
 // HugrPlatformSpec is the installation's: the pointers every node needs, the sizes and the plan's bounds. No field
 // holds a credential (spec 001).
+// +kubebuilder:validation:XValidation:rule="!has(self.firstPolicy) || !has(self.firstPolicy.services) || size(self.firstPolicy.services) == 0 || has(self.clusterIssuer)",message="firstPolicy.services needs clusterIssuer: it signs the services' ServiceAccount tokens"
 // +kubebuilder:validation:XValidation:rule="!has(self.firstPolicy) || has(self.console)",message="firstPolicy needs console: the console's client is how the administrator gets in"
 type HugrPlatformSpec struct {
 	// Node is what every node runs.
@@ -17,6 +18,10 @@ type HugrPlatformSpec struct {
 	Upgrade UpgradeSpec `json:"upgrade,omitempty"`
 	// IdP is the organisation's IdP: users, nodes, the operator, tresor and kista trust it.
 	IdP IdPSpec `json:"idp"`
+	// ClusterIssuer is the cluster's ServiceAccount issuer (spec 031): the first policy trusts it beside the IdP, for
+	// the services it names.
+	// +optional
+	ClusterIssuer *ClusterIssuerSpec `json:"clusterIssuer,omitempty"`
 	// Tresor is the secrets service, a product of its own, reached directly.
 	Tresor TresorSpec `json:"tresor"`
 	// Operator is the operator's own identity as a client of the nodes (reads only: the observe bundle).
@@ -59,6 +64,18 @@ type HugrPlatformSpec struct {
 	Sizes map[string]SizeSpec `json:"sizes"`
 	// Plan is what the operator will run: the sizes allowed and the nodes in all.
 	Plan PlanSpec `json:"plan"`
+}
+
+// ClusterIssuerSpec is the issuer of the cluster's ServiceAccount tokens.
+type ClusterIssuerSpec struct {
+	// URL is the tokens' iss (kubectl get --raw /.well-known/openid-configuration).
+	// +kubebuilder:validation:Pattern=`^https://[^@]+$`
+	URL string `json:"url"`
+	// Private: only the API server publishes its keys, to ServiceAccounts (kind, a self-managed cluster). The nodes then
+	// mount a ServiceAccount token for the API server and the cluster's CA, and read the keys with them. False: a
+	// public issuer (AKS, EKS, GKE).
+	// +optional
+	Private bool `json:"private,omitempty"`
 }
 
 // NodeSpec is what every node runs.
@@ -422,6 +439,14 @@ type FirstPolicySpec struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +optional
 	Clients []FirstPolicyClient `json:"clients,omitempty"`
+	// Services run next to the platform, each known by its ServiceAccount (spec 031): the first policy gives each a role
+	// without grants, the right to act for the users of the roles it names, its resource group, and a client that takes
+	// that account's tokens for console.audiences.nodes. It needs clusterIssuer.
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Services []FirstPolicyService `json:"services,omitempty"`
 	// Administrators is the roles claim's value that makes a person the platform's administrator.
 	// +kubebuilder:validation:MinLength=1
 	Administrators string `json:"administrators"`
@@ -467,6 +492,34 @@ type FirstPolicyClient struct {
 	// +listType=set
 	// +optional
 	Flows []ClientFlow `json:"flows,omitempty"`
+}
+
+// FirstPolicyService is a service next to the platform; its identity is its ServiceAccount's.
+// +kubebuilder:validation:XValidation:rule="!(self.name in ['console', 'platform_admin'])",message="console and platform_admin are the first policy's own names"
+// +kubebuilder:validation:XValidation:rule="!(self.name in self.actFor) && !('platform_admin' in self.actFor)",message="a service acts for users' roles: neither its own nor platform_admin"
+type FirstPolicyService struct {
+	// Name of its role and its client in the policy.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_-]{1,63}$`
+	Name string `json:"name"`
+	// Namespace it runs in.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	Namespace string `json:"namespace"`
+	// ServiceAccount it runs as.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=253
+	ServiceAccount string `json:"serviceAccount"`
+	// ActFor lists the roles whose users it runs statements for (duckdb-acl spec 223). A role the policy lacks is
+	// created without grants; the administrator gives it its own.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:Pattern=`^[A-Za-z0-9_-]{1,63}$`
+	// +kubebuilder:validation:items:MaxLength=63
+	// +listType=set
+	ActFor []string `json:"actFor"`
+	// Group is the resource group its sessions run in: one of the namespace's groups' resource groups.
+	// +optional
+	Group string `json:"group,omitempty"`
 }
 
 // ClientFlow is a sign-in flow a door advertises for a client (duckdb-acl spec 064).

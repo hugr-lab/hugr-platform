@@ -46,6 +46,8 @@ func main() {
 		scope      = flag.String("scope", "", "the scope the IdP asks for, if any")
 		client     = flag.String("client", "", "the principal's client id")
 		secretFile = flag.String("secret-file", "", "the file holding the client's secret")
+		tokenFile  = flag.String("token-file", "", "with -steps: the file holding the pool's token, in place of -client's - "+
+			"a ServiceAccount's (spec 031)")
 		node       = flag.String("node", "", "the node's Flight address, reached through a port-forward")
 		serverName = flag.String("server-name", "", "the node's TLS name (its group's certificate)")
 		caFile     = flag.String("ca", "", "the run's CA")
@@ -73,7 +75,7 @@ func main() {
 	case *consoleURL != "":
 		err = console(idp, *consoleURL, *method, *body, *serverName, *caFile, *traceFile)
 	case *stepsFile != "":
-		err = steps(idp, users, *node, *serverName, *caFile, *stepsFile, *wait)
+		err = steps(idp, *tokenFile, users, *node, *serverName, *caFile, *stepsFile, *wait)
 	default:
 		err = run(idp, *node, *serverName, *caFile, *sql, *hold, *timezone, *wait)
 	}
@@ -325,7 +327,7 @@ func (a actors) Set(value string) error {
 // the user's token as x-acl-act-as, as that user. A line per step: `<n> <who>: <rows joined by " | ">` or
 // `<n> <who>: refused: <the refusal's first line>`. The first line is `pool: <sub>`, the pool's subject (a claim, never
 // the token). A token is never printed; a refusal is a step's answer, not the run's failure.
-func steps(idp tokenRequest, users actors, node, serverName, caFile, file string, wait time.Duration) error {
+func steps(idp tokenRequest, tokenFile string, users actors, node, serverName, caFile, file string, wait time.Duration) error {
 	pem, err := os.ReadFile(caFile)
 	if err != nil {
 		return err
@@ -340,8 +342,14 @@ func steps(idp tokenRequest, users actors, node, serverName, caFile, file string
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	token, err := clientCredentials(ctx, idp, pool)
-	if err != nil {
+	var token string
+	if tokenFile != "" {
+		bearer, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return err
+		}
+		token = strings.TrimSpace(string(bearer))
+	} else if token, err = clientCredentials(ctx, idp, pool); err != nil {
 		return fmt.Errorf("the pool's token: %w", err)
 	}
 	tokens := map[string]string{}

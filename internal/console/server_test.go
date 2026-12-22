@@ -587,23 +587,36 @@ func TestTokenPastItsTime(t *testing.T) {
 	}
 }
 
-// duckdb-acl's door answers a session it does not seat with UNKNOWN "acl: authentication failed" - a token it does not
-// verify, a node at its cap, a policy source down - so the console asks the next node, and refuses the token only when
-// every node that answered refused it so.
+// duckdb-acl's door answers a session it does not seat by its cause (its spec 227): UNAUTHENTICATED for a token it does
+// not verify, UNAVAILABLE for a node at its cap or one that cannot read its policy. The console asks the next node, and
+// refuses the token only when every node that answered refused it so; a node before that spec says UNKNOWN for all three.
 func TestNodesRefuseLikeTheDoor(t *testing.T) {
-	failed := &NodeError{Code: codes.Unknown, Message: "acl: authentication failed"}
-	h := newHarness(t, observeInfo, node("hugr-node-etl-a", "etl"), node("hugr-node-etl-b", "etl"))
-	h.nodes.answer = func(fleet.Node, string) (*Result, error) { return nil, failed }
-	if code, _, _ := h.do(t, "GET", APIPrefix+"me", opsToken, ""); code != http.StatusUnauthorized {
-		t.Errorf("every node refused the token: %d", code)
+	for _, code := range []codes.Code{codes.Unauthenticated, codes.Unknown} {
+		failed := &NodeError{Code: code, Message: "acl: authentication failed"}
+		h := newHarness(t, observeInfo, node("hugr-node-etl-a", "etl"), node("hugr-node-etl-b", "etl"))
+		h.nodes.answer = func(fleet.Node, string) (*Result, error) { return nil, failed }
+		if status, _, _ := h.do(t, "GET", APIPrefix+"me", opsToken, ""); status != http.StatusUnauthorized {
+			t.Errorf("every node refused the token (%v): %d", code, status)
+		}
+		if n := h.nodes.statements(stmtInfo); n != 2 {
+			t.Errorf("each node asked once (%v): %d", code, n)
+		}
 	}
-	if n := h.nodes.statements(stmtInfo); n != 2 {
-		t.Errorf("each node asked once: %d", n)
+	capped := &NodeError{Code: codes.Unavailable,
+		Message: "acl: node at capacity - it seats no new session now; try another node"}
+	undecided := &NodeError{Code: codes.Unavailable, Message: "acl: the node cannot decide now - try again"}
+	// no node could judge the token: it is not refused, and the person does not sign in again
+	for _, refused := range []*NodeError{capped, undecided} {
+		h := newHarness(t, observeInfo, node("hugr-node-etl-a", "etl"), node("hugr-node-etl-b", "etl"))
+		h.nodes.answer = func(fleet.Node, string) (*Result, error) { return nil, refused }
+		if status, _, _ := h.do(t, "GET", APIPrefix+"me", opsToken, ""); status != http.StatusServiceUnavailable {
+			t.Errorf("every node said %q: %d", refused.Message, status)
+		}
 	}
 	full := newHarness(t, observeInfo, node("hugr-node-etl-a", "etl"), node("hugr-node-etl-b", "etl"))
 	full.nodes.answer = func(n fleet.Node, statement string) (*Result, error) {
 		if n.Label == "hugr-node-etl-a" {
-			return nil, failed // at its session cap
+			return nil, capped
 		}
 		return observeInfo, nil
 	}
@@ -618,10 +631,10 @@ func TestNodesRefuseLikeTheDoor(t *testing.T) {
 		if statement == stmtInfo {
 			return observeInfo, nil
 		}
-		return nil, failed
+		return nil, capped
 	}
 	if code, out, _ := full.do(t, "GET", APIPrefix+"nodes/hugr-node-etl-a/sessions", opsToken, ""); code !=
-		http.StatusServiceUnavailable || out["message"] != "acl: authentication failed" {
+		http.StatusServiceUnavailable || out["message"] != capped.Message {
 		t.Errorf("a node that seats no session for an action: %d %v", code, out)
 	}
 }

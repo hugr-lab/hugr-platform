@@ -173,9 +173,9 @@ func candidates(view *fleet.View, now time.Time, rnd *rand.Rand) []*fleet.Node {
 
 // askRights asks `platform.console_info()` with the token on an answering node. A node of another resource group
 // refuses the person and names the groups that serve it (duckdb-acl spec 096); the next try goes to one of those. A
-// node that seats no session for the token answers "authentication failed" - for a token it does not verify, but also
-// at its session cap or with its policy source failing (duckdb-acl specs 040, 044) - so the next node is asked too, and
-// the token is refused only when every node that answered refused it so.
+// node that does not verify the token answers "authentication failed", one at its session cap or with its policy source
+// failing UNAVAILABLE (duckdb-acl spec 227; the first answer for all of them before it) - the next node is asked either
+// way, and the token is refused only when every node that answered refused it so.
 func askRights(ctx context.Context, nodes Caller, view *fleet.View, token string, now time.Time,
 	rnd *rand.Rand) (Info, error) {
 	candidates := candidates(view, now, rnd)
@@ -212,7 +212,7 @@ func askRights(ctx context.Context, nodes Caller, view *fleet.View, token string
 		case errors.As(err, &refused) && len(refused.Groups) > 0:
 			groups = refused.Groups
 		case errors.As(err, &refused) && refused.Code == codes.Unavailable:
-			// draining, at capacity: another node
+			// draining, at capacity, a policy it cannot read: another node
 		case errors.As(err, &refused):
 			// the node's own failure (duckdb-acl answers any engine error as INVALID_ARGUMENT): another node
 			failed++
@@ -230,7 +230,8 @@ func askRights(ctx context.Context, nodes Caller, view *fleet.View, token string
 	return Info{}, errNoNode
 }
 
-// authFailed: the node seated no session for the token (duckdb-acl answers UNKNOWN "acl: authentication failed").
+// authFailed: the node seated no session for the token: UNAUTHENTICATED "acl: authentication failed" (UNKNOWN before
+// duckdb-acl's spec 227).
 func authFailed(err error) bool {
 	var refused *NodeError
 	return errors.As(err, &refused) && (refused.Code == codes.Unauthenticated ||

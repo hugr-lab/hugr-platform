@@ -14,6 +14,12 @@ whose prefix renders empty is none - a source known by name (core, community) ha
 {{- end }}
 {{- if hasKey $ext "sources" }}{{- $_ := set $ext "sources" $sources }}{{- end }}
 {{- if and (hasKey $spec "repository") (empty ($spec.repository).prefix) }}{{- $_ := unset $spec "repository" }}{{- end }}
+{{- /* spec 031: an umbrella's cluster issuer - rendered as text, its private a boolean again; none without a url */}}
+{{- with $spec.clusterIssuer }}
+{{- if not .url }}{{- $_ := unset $spec "clusterIssuer" }}
+{{- else if hasKey . "private" }}{{- $_ := set . "private" (eq (toString .private) "true") }}
+{{- end }}
+{{- end }}
 {{- $storage := default (dict) $ext.storage }}
 {{- if not $storage.claim }}
 {{- $_ := set $storage "claim" (include "hugr.extensionsClaim" .) }}
