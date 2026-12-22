@@ -29,10 +29,14 @@ lasts longer than a token. It is started by hand and deletes everything it made.
 | Pool | VMs (4 vCPU, 16 GB) | Holds |
 | --- | --- | --- |
 | platform | 1 | the operator, the fronts, tresor-server, the policy catalog's PostgreSQL |
-| nodes | 2, growing to 5 | the hugr-node pods, one node a VM: `users` 1..2, `etl` 0..1; more after the expansion |
+| nodes | 2, growing to 5 (`D4ds_v6`) | the hugr-node pods, one node a VM: `users` 1..2, `etl` 0..1; more after the expansion |
 | load | 2 | the sources, the clients, the collector |
 
-That is 20 vCPU at the start and 32 at the most, the whole quota of the family (raised from 10 on 2026-12-22). The
+**The nodes' disk** (the owner, 2026-12-22): a node that runs out of memory spills to disk, so its VMs have a local NVMe
+disk, and the pool an ephemeral OS disk on it: the spill volume, an `emptyDir`, is there. The first stand's VMs had none,
+and a node spilled to the network's OS disk. A step measures the volume before the load and fails when it is elsewhere.
+
+That is 12 vCPU of the family Dsv6 (quota 32) and 8 to 20 of Ddsv6, whose quota is 10 until it is raised to 20. The
 small stand (`LOAD_SIZE=small`: 2 VMs, 8 vCPU) checks behaviour, and its numbers are not kept.
 
 ### The cluster is expanded under load

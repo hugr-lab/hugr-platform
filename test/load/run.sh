@@ -10,6 +10,7 @@
 #     big       the big catalog and its roles (lib/big.sh: LOAD_OBJECTS, LOAD_ROLES)
 #     pools     the people signed in by person-login.sh and their files; whom a service's pools act for (lib/pools.sh)
 #     tpch      TPC-H on Azure storage and in PostgreSQL, with its answers (lib/tpch.sh: LOAD_SF, LOAD_PG_SF)
+#     disk      (aks, LOAD_SIZE=full) the nodes' spill volume is on the VM's own NVMe disk, and its speed (lib/aks.sh)
 #     groups    the node groups users (auto 1..3) and etl (auto 0..2) (lib/groups.sh)
 #     load      the clients (lib/clients.sh) and their report, in the run's state (load/)
 #     all       every step in this order (the default)
@@ -123,6 +124,10 @@ tpch)
 	context
 	install_tpch
 	;;
+disk)
+	context
+	check_spill_disk
+	;;
 groups)
 	context
 	install_groups
@@ -141,6 +146,7 @@ all)
 	install_people
 	install_pools_policy
 	[ "$PROVIDER" != aks ] || install_tpch
+	check_spill_disk
 	install_groups
 	run_load
 	;;

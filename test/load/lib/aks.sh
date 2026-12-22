@@ -7,6 +7,7 @@ LOAD_SIZE="${LOAD_SIZE:-small}"
 export HUGR_AKS_LOCATION="${HUGR_AKS_LOCATION:-germanywestcentral}" # where the subscription has its quota
 LOAD_POOL_VMS="${LOAD_POOL_VMS:-2}"   # the sources, the clients, the collector
 NODES_POOL_VMS="${NODES_POOL_VMS:-2}" # the hugr-node pods, one a VM
+NODES_POOL_VM="${NODES_POOL_VM:-Standard_D4ds_v6}" # with a local NVMe disk, for the spill
 TELEMETRY_RG=hugr-platform-load-telemetry
 TELEMETRY_CAP_GB="${TELEMETRY_CAP_GB:-5}" # a day's ingestion, at most
 # where a pod of the sources or the clients runs: the lines of its spec (empty where everything shares the VMs)
@@ -29,18 +30,20 @@ placed() {
 sys.stdout.write(re.sub(r"(?m)^    spec:\n", lambda m: m.group(0) + sys.argv[1], sys.stdin.read()))' "$LOAD_PLACEMENT"
 }
 
-pool_add() { # <name> <count>: a pool of VMs only the pods that name it run on
+pool_add() { # <name> <count> <VM size> [arguments]: a pool of VMs only the pods that name it run on
 	[ -z "$(azs aks nodepool show -g "$AKS_RG" --cluster-name "$AKS_CLUSTER" -n "$1" --query name -o tsv 2>/dev/null)" ] || return 0
 	azs aks nodepool add -g "$AKS_RG" --cluster-name "$AKS_CLUSTER" -n "$1" --node-count "$2" --mode User \
-		--node-vm-size "${HUGR_AKS_VM:-Standard_D4s_v6}" --labels hugr-load="$1" --node-taints "hugr-load=$1:NoSchedule" \
+		--node-vm-size "$3" --labels hugr-load="$1" --node-taints "hugr-load=$1:NoSchedule" "${@:4}" \
 		-o none || fail "the pool $1 of $2 VMs"
 }
 install_pools() {
 	[ "$PROVIDER/$LOAD_SIZE" = aks/full ] || return 0
 	step "the pools of VMs: load ($LOAD_POOL_VMS), nodes ($NODES_POOL_VMS)"
 	# one at a time: AKS takes one operation on a cluster
-	pool_add load "$LOAD_POOL_VMS"
-	pool_add nodes "$NODES_POOL_VMS"
+	pool_add load "$LOAD_POOL_VMS" "${HUGR_AKS_VM:-Standard_D4s_v6}"
+	# the nodes spill to their VM's own NVMe disk (220 GiB on a D4ds_v6): with an ephemeral OS disk the kubelet's
+	# directory, and so a pod's emptyDir, is on it. A size without a `d` has the network's OS disk only
+	pool_add nodes "$NODES_POOL_VMS" "$NODES_POOL_VM" --node-osdisk-type Ephemeral --node-osdisk-size 200
 	ok "the pools load and nodes"
 }
 # pool_grow <max>: Azure may add VMs to the nodes' pool up to max, and takes the empty ones away
@@ -60,7 +63,7 @@ full = sys.argv[1] == "full"
 spec = json.load(sys.stdin)["spec"]
 sizes, plan = spec["sizes"], spec["plan"]
 sizes["load"] = {"resources": {"requests": {"cpu": "3", "memory": "11Gi"}, "limits": {"memory": "11Gi"}}, "threads": 4,
-                 "temp": {"medium": "local", "size": "40Gi"},
+                 "temp": {"medium": "local", "size": "120Gi"},
                  "scheduling": {"nodeSelector": {"hugr-load": "nodes"},
                                 "tolerations": [{"key": "hugr-load", "operator": "Exists"}]}}
 if not full:  # beside everything else: it may take 8 GiB, a VM must have 4 of them free
@@ -71,6 +74,46 @@ print(json.dumps({"spec": {"sizes": sizes, "plan": plan}}))' "$LOAD_SIZE" >"$WOR
 		k -n hugr patch hugrplatform hugr --type merge --patch-file "$WORK/load-size.json" >/dev/null ||
 		fail "the size load"
 }
+
+# check_spill_disk: a pod's emptyDir on the nodes' pool is on the VM's NVMe disk, and how fast it is written and read there
+# past the page cache - what a node spills to
+check_spill_disk() {
+	[ "$PROVIDER/$LOAD_SIZE" = aks/full ] || return 0
+	step "the nodes' spill disk: the VM's own NVMe"
+	namespace load
+	mkdir -p "$WORK/load"
+	k -n load delete pod spill-disk --ignore-not-found >/dev/null
+	k apply -f - >/dev/null <<'YAML' || fail "the pod spill-disk"
+apiVersion: v1
+kind: Pod
+metadata: {name: spill-disk, namespace: load}
+spec:
+  restartPolicy: Never
+  nodeSelector: {hugr-load: nodes}
+  tolerations: [{key: hugr-load, operator: Exists}]
+  containers:
+    - name: disk
+      image: debian:stable-slim
+      resources: {requests: {cpu: 100m, memory: 64Mi}}
+      command: [bash, -c]
+      args:
+        - |
+          # a v6 VM has its network disks on NVMe too: the disk's model says which it is
+          d=$(readlink -f "/sys/dev/block/$(awk '$5 == "/spill" {print $3}' /proc/self/mountinfo)")
+          while [ "$d" != / ] && [ ! -f "$d/device/model" ]; do d=$(dirname "$d"); done
+          echo "model $(cat "$d/device/model")"
+          dd if=/dev/zero of=/spill/f bs=1M count=4096 oflag=direct 2>&1 | tail -1 | sed 's/^/write /'
+          dd if=/spill/f of=/dev/null bs=1M iflag=direct 2>&1 | tail -1 | sed 's/^/read /'
+      volumeMounts: [{name: spill, mountPath: /spill}]
+  volumes: [{name: spill, emptyDir: {sizeLimit: 8Gi}}]
+YAML
+	eventually 180 "the disk's measure" pod_done load spill-disk
+	k -n load logs spill-disk | tee "$WORK/load/spill-disk.log"
+	k -n load delete pod spill-disk --wait=false >/dev/null
+	grep -q '^model Microsoft NVMe Direct Disk' "$WORK/load/spill-disk.log" || fail "a node's spill is not on the VM's own disk"
+	ok "a node spills to the VM's NVMe disk"
+}
+pod_done() { [ "$(k -n "$1" get pod "$2" -o jsonpath='{.status.phase}')" = Succeeded ]; }
 
 # install_telemetry: Application Insights over a Log Analytics workspace, in a group of its own - it outlives the stand until
 # telemetry_down - and the run's collector sending there too, beside its files. The connection string is an ingestion
