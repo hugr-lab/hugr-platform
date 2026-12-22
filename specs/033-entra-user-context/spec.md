@@ -79,7 +79,12 @@ A node asks tresor for the user's access once, when the session opens, for the l
 client's renewed tokens never reach tresor. After 95 minutes a session still ran `SELECT 1`, and its read of the storage
 was refused, `NoAuthenticationInformation`: with no access left tresor finds no secret, and the azure reader asks
 without one. Nothing is read that the user may not read; the message does not say why. The fix is not here: the session
-contract (duckdb-ext-common), duckdb-acl and tresor. Until then the page tells people to connect again.
+contract (duckdb-ext-common), duckdb-acl and tresor.
+
+Fixed in hugr-node v0.6.10 (its spec 067; duckdb-acl 229, tresor 064). Checked live on AKS, 2026-12-22: past the first
+token's end a session that renewed its token reads the open file and is refused the closed one, the access swapped while a
+long read ran and the old one revoked. One that did not renew is refused with `… has expired - connect again`, runs
+everything else, and reads again once it renews. Not tried there: a pool acting for a person across a renewal, quack.
 
 ## Testing
 
@@ -87,7 +92,7 @@ contract (duckdb-ext-common), duckdb-acl and tresor. Until then the page tells p
 - The Keycloak demo stays green: its path does not change.
 - Live, a person's `hugr_door`: the token is the person's, for the nodes, and the console's node takes it.
 - Live, the demo on AKS with Entra: two people, one file each may read; each reads their own by path and by mask, and is
-  refused the other's, the second after the first has read it; a session longer than an hour does not (above); a pool acting
+  refused the other's, the second after the first has read it; a session longer than an hour goes on (above); a pool acting
   for a user; everything made is deleted after. **First of all**, a real token of
   each kind carries `idtyp: app`: a node's for tresor, and an application's for the nodes' API.
 

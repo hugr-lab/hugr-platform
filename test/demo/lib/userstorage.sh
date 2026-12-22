@@ -2,7 +2,7 @@
 # A person's own access to Azure storage (spec 033; AKS and Entra only): whoever runs the demo, signed in with az, reads
 # abfss:// through the front as themselves. The storage decides: the folder open is theirs to read, closed is not.
 #   HUGR_DEMO_LONG_SESSION  minutes one session stays open before it reads again (0: not checked; over 90 to outlive
-#                           the storage's token; it fails until a session's renewed token reaches tresor: spec 033)
+#                           the token it was opened with: the renewed one reaches tresor, hugr-node v0.6.10)
 SEVEN_ROWS=UEFSMRUAFXwVfCwVDhUAFQYVBgAAAgAAAA4BAAAAAAAAAAABAAAAAAAAAAIAAAAAAAAAAwAAAAAAAAAEAAAAAAAAAAUAAAAAAAAABgAAAAAAAAAVAhksNQAYDWR1Y2tkYl9zY2hlbWEVAgAVBCUCGAFpJSQAFg4ZHBkcJgAcFQQZFQAZGAFpFQAWDhaeARaeASYIPBgIBgAAAAAAAAAYCAAAAAAAAAAAFgAoCAYAAAAAAAAAGAgAAAAAAAAAABERABkcFQAVABUCAAAAFp4BFg4mCBaeAQAoMUR1Y2tEQiB2ZXJzaW9uIHYyLjAuMC1kZXY4OTc4MiAoYnVpbGQgOGQ3ODExNGU5MCkZHBwAAAC9AAAAUEFSMQ==
 
 # user_storage_up: the run's storage account (in the run's group, deleted with it), a file in open/ and one in closed/
