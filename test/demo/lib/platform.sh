@@ -141,7 +141,7 @@ $(node_sources "          ")
       # the console (spec 003): the realm's public client hugr-console - a browser signs the person operator in through
       # the console stand (run.sh <provider> console); the checks call the API with a principal's token
       console:
-        clientID: hugr-console
+        clientID: "$CONSOLE_CLIENT_ID"
         audiences: {nodes: "$(console_audience "$HUGR_AUDIENCE")", tresor: "$(console_audience "$TRESOR_AUDIENCE")"}
       # the first policy (spec 005, hugr-node spec 015): the first node writes it into the catalog hugr-init made - the
       # issuer, the console's client, platform_admin for the realm's platform_admin, the groups a and b. The demo's own

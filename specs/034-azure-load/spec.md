@@ -63,7 +63,9 @@ The owner, 2026-12-22: DBeaver at the cluster, signed in both ways. `run.sh aks 
 browser's sign-in and a native user (`CREATE USER`, its password in the run's secrets), checks the native one through the
 front - and that a wrong password is refused - and forwards the front to this machine. By hand, in DBeaver, each way: the
 sign-in, the tree over the big catalog and its time, a query, an edit, an export; as the administrator the Access control
-folder. The front has no public address: a port-forward reaches one of its pods, so Azure's load balancer is not in this
+folder. The web console is looked over the same way, signed in at Entra as the administrator: the fleet while the load runs
+and the group grows, the policy with 2,000 roles, the big catalog, the audit, tresor's pages, the SQL page. What is slow,
+wrong or unclear goes into the report. The front has no public address: a port-forward reaches one of its pods, so Azure's load balancer is not in this
 check.
 
 ### Who the clients are

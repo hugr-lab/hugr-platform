@@ -353,7 +353,7 @@ check_console() {
 	b="$(first_pod b)"
 	# what the browser reads before a sign-in: who signs it in and where the mounts are - nothing secret
 	out="$(console_get /api/v1/console/config)" || fail "the console's config"
-	json_true "$out" "r['issuer'] == a[0] and r['clientID'] == 'hugr-console' and r['mounts']['tresor']['base'] == '/tresor'" "$IDP_ISSUER" ||
+	json_true "$out" "r['issuer'] == a[0] and r['clientID'] == '$CONSOLE_CLIENT_ID' and r['mounts']['tresor']['base'] == '/tresor'" "$IDP_ISSUER" ||
 		fail "the console's config: $out"
 	# spec 030, Connect from DBeaver: the front's address and its certificate's CA - the internal one, its certificate
 	# alone - and the client the door advertises, read through the console's own origin

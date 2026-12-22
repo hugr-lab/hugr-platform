@@ -25,6 +25,7 @@ entra_vars() {
 	TRESOR_AUDIENCE="$(entra_get app-tresor)"
 	TRESOR_SCOPE="api://$TRESOR_AUDIENCE/.default"
 	HUGR_AUDIENCE="$(entra_get app-hugr)"
+	CONSOLE_CLIENT_ID="$(entra_get app-console)"
 	TRESOR_EXCHANGE_CLIENT="$TRESOR_AUDIENCE" # the doors' secret (spec 009): On-Behalf-Of as tresor's own app
 	SESSIONS_AUDIENCE="$HUGR_AUDIENCE" # spec 033: people's tokens for the nodes go to tresor as they are
 }
@@ -117,6 +118,35 @@ entra_assign() {
 # itself). The person is whoever runs the demo, signed in with az - the consent is theirs alone, not the tenant's.
 ENTRA_STORAGE=e406a681-f3d4-42a8-90b6-c2b029497af1 # Azure Storage, Microsoft's own application
 ENTRA_AZ_CLI=04b07795-8ddb-461a-bbee-02f9e1bf7b46  # the Azure CLI's, which asks for the person's token
+# entra_scope <name>: the id of the app's delegated permission `access`
+entra_scope() { az ad app show --id "$(entra_get "app-$1")" --query "api.oauth2PermissionScopes[?value=='access'].id | [0]" -o tsv; }
+# entra_allow <name>: the Azure CLI, the console and a person's desktop tool - those there are - may ask for a person's
+# token for the app; nobody is asked to consent
+entra_allow() {
+	local scope
+	scope="$(entra_scope "$1")" && [ -n "$scope" ] || return 1
+	# shellcheck disable=SC2046 # the ids are words
+	graph PATCH "applications/$(entra_get "object-$1")" --headers Content-Type=application/json -o none --body "$(python3 -c '
+import json, sys
+print(json.dumps({"api": {"preAuthorizedApplications": [
+    {"appId": app, "delegatedPermissionIds": [sys.argv[1]]} for app in sys.argv[2:]]}}))' "$scope" "$ENTRA_AZ_CLI" \
+		$(entra_get app-console) $(entra_get app-desktop))"
+}
+# entra_console: the console's public client - a browser signs a person in on this machine's forwarded port (stand.sh); it
+# asks for both APIs' `/.default`, so their permissions are listed in the app itself
+entra_console() {
+	local hugr tresor
+	hugr="$(entra_scope hugr)" tresor="$(entra_scope tresor)"
+	[ -n "$hugr" ] && [ -n "$tresor" ] || fail "the APIs' scopes for the console"
+	console_client() {
+		graph PATCH "applications/$(entra_get object-console)" --headers Content-Type=application/json -o none --body "{
+			\"spa\": {\"redirectUris\": [\"https://127.0.0.1:$STAND_CONSOLE_PORT/callback\"]},
+			\"requiredResourceAccess\": [
+				{\"resourceAppId\": \"$(entra_get app-hugr)\", \"resourceAccess\": [{\"id\": \"$hugr\", \"type\": \"Scope\"}]},
+				{\"resourceAppId\": \"$(entra_get app-tresor)\", \"resourceAccess\": [{\"id\": \"$tresor\", \"type\": \"Scope\"}]}]}"
+	}
+	eventually 120 "the console's client" console_client
+}
 entra_person_app() {
 	local app object scope
 	app="$(entra_get "app-$1")" object="$(entra_get "object-$1")"
@@ -134,11 +164,7 @@ entra_person_app() {
 			\"adminConsentDescription\": \"access\"}]}}" || fail "the app $1's scope"
 	fi
 	# the scope reaches Graph's own check in a while
-	cli_allowed() {
-		graph PATCH "applications/$object" --headers Content-Type=application/json -o none --body "{\"api\": {
-			\"preAuthorizedApplications\": [{\"appId\": \"$ENTRA_AZ_CLI\", \"delegatedPermissionIds\": [\"$scope\"]}]}}"
-	}
-	eventually 120 "the Azure CLI may ask for a person's token for $1" cli_allowed
+	eventually 120 "the Azure CLI may ask for a person's token for $1" entra_allow "$1"
 	[ -n "$(graph GET "servicePrincipals/$(entra_get "sp-$1")/oauth2PermissionGrants" --query 'value[0].id' -o tsv)" ] ||
 		graph POST oauth2PermissionGrants --headers Content-Type=application/json -o none --body "{
 			\"clientId\": \"$(entra_get "sp-$1")\", \"consentType\": \"Principal\", \"principalId\": \"$(entra_get person)\",
@@ -208,7 +234,8 @@ install_idp() {
 	entra_put tenant "$(az account show --query tenantId -o tsv)"
 	oidc="$(azs aks show -g "$AKS_RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv)"
 	[ -n "$oidc" ] || fail "the cluster has no OIDC issuer"
-	entra_app tresor hugr_node demo_seeder "$DOORS_ROLE"
+	entra_app tresor hugr_node demo_seeder secrets_admin "$DOORS_ROLE"
+	entra_app console
 	# the load's principals (HUGR_DEMO_EXTRA_PRINCIPALS, as idp-keycloak.sh reads it): their roles are the nodes' app's.
 	# A claim=value of theirs is Keycloak's: an application's token takes none here (test/load/lib/idp.sh)
 	local extra roles=()
@@ -251,6 +278,7 @@ install_idp() {
 	done
 	entra_sessions "$oidc"
 	entra_doors "$oidc"
+	entra_console
 	entra_vars
 	# an assignment reaches the tokens in a while: every principal's is waited for
 	eventually 300 "the seeder's token for tresor carries demo_seeder" entra_token_has seeder "$TRESOR_SCOPE" demo_seeder
