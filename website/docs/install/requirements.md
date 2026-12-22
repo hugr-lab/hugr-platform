@@ -88,7 +88,7 @@ store's signing key, a protected source's credential, the native users. A platfo
 
 - **Version: 0.11.0 or later.** The extension store's signing key uses tresor-server's `sign` operation and its seeded
   secrets, both in 0.11.0. Under a node's delegation for a session, tresor-server passes on only the user's own rights
-  from 0.10.1 on. The umbrella chart pins tresor-server's chart 0.11.3 (`charts/hugr/Chart.yaml`).
+  from 0.10.1 on. The umbrella chart pins tresor-server's chart 0.11.4 (`charts/hugr/Chart.yaml`).
 - **The nodes depend on it.** Every node reads its catalog's login from tresor when it starts, and revokes its
   sessions' delegation grants there when it stops. While tresor cannot answer, a node does not start, and the grants
   of a node that stops are left to expire with their ttl (tresor logs `session_grant` errors with the detail

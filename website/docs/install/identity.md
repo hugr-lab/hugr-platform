@@ -179,7 +179,7 @@ hugr-platform:
 ```
 
 A Keycloak with a private CA gives it as `global.idp.caCert` (PEM, `--set-file`). tresor-server's issuer for the realm,
-in the demo: `roles_claim: realm_access.roles`, `groups_claim: groups`, `service: {claim: client_id}`.
+in the demo: `roles_claim: realm_access.roles`, `groups_claim: groups`, `service: {claim: client_id, client_claim: client_id}`.
 
 ## Microsoft Entra ID
 
@@ -316,8 +316,10 @@ Grant the secret to roles or groups, not to a person: Entra gives a person a dif
 
 What does not work:
 
-- a native user or a service's own session: there is no Entra user to exchange for. A service's pool acting for a user
-  works, by the user's token;
+- a native user: Entra does not know it;
+- an application's own session (an ETL job) by this exchange: Entra exchanges a person's token alone. The application
+  reads the storage with a token of its own, see [below](#an-applications-own-access-to-azure-storage). A service's pool
+  acting for a user works, by the user's token;
 - a storage behind a policy that asks for more than the person's sign-in had, MFA for one: Entra refuses the exchange;
 - one statement longer than the storage token's life, about an hour;
 - a session whose client sends no renewed token, once the token it was opened with ends (an hour to an hour and a half):
@@ -328,6 +330,51 @@ What does not work:
 **Turning it on and off.** Set the audience at the nodes after every tresor-server replica runs a version that knows
 `sessions`. Before a rollback, take it away and revoke the nodes' grants: a person's own
 `DELETE /v1/delegations` does not reach the grants made through a node, an administrator's does.
+
+### An application's own access to Azure storage
+
+An ETL job is an application, and reads the storage as itself: the storage's rights are granted to it, and no key and no
+secret of it is stored. tresor-server (0.11.4 or later) gets its token: the application trusts tresor-server's
+ServiceAccount.
+
+1. **The application's registration**: a federated credential, with the issuer, subject and audience of the one above.
+2. **The storage**: a data role or directory ACLs for the application's service principal.
+3. **tresor-server**: the application as an identity it may make tokens for, with the one scope and the one destination
+   ([the identities' reference](https://hugr-lab.github.io/tresor-server/configuration/)):
+
+   ```yaml
+   azure: {identity: workload, client_id: <tresor's API's client id>}
+   dynamic:
+     identities:
+       - name: etl
+         kind: azure
+         client_id: <the ETL application's client id>
+         scopes: [https://storage.azure.com/.default]
+         destinations: [abfss://landing@corplake.dfs.core.windows.net/]
+   ```
+
+   Its pod needs `AZURE_TENANT_ID`, `AZURE_AUTHORITY_HOST` and `AZURE_FEDERATED_TOKEN_FILE`, the projected ServiceAccount
+   token's path.
+4. **The login**, written by tresor's administrator with `PUT /v1/secrets/etl_login`:
+
+   ```json
+   {"type": "tresor_service_login", "provider": "config",
+    "scope": ["abfss://landing@corplake.dfs.core.windows.net/"],
+    "params": {"flow": "rule", "identity": "etl", "scope": "https://storage.azure.com/.default"}}
+   ```
+
+5. **The secret and the grants**, to the ETL's role alone. Whoever may use this secret reads as the application:
+
+   ```sql
+   CREATE PERSISTENT SECRET etl_lake IN hugr_tresor (TYPE azure, PROVIDER access_token, ACCOUNT_NAME 'corplake',
+     SCOPE 'abfss://landing@corplake.dfs.core.windows.net/', ACCESS_TOKEN 'mint+rule://etl_login#access_token');
+   CALL hugr_tresor.grant_secret('etl_login', 'role:etl', ['use']);
+   CALL hugr_tresor.grant_secret('etl_lake', 'role:etl', ['use']);
+   ACL ADMIN GRANT FUNCTION read_parquet TABLE TO ROLE etl AS USER;
+   ```
+
+The job then reads `abfss://landing@…` through a node as in
+[ETL: files read as the user](../etl/layouts.md#files-in-s3-read-as-the-user).
 
 ### The values for Entra
 
