@@ -84,6 +84,8 @@ config:
       # the operator's role: the secrets it reads (the signing key, a source's credential, the audit destination's)
       role_rules:
         - {subject: "system:serviceaccount:<namespace>:hugr-platform", roles: [hugr-orchestrator]}
+        # the front's: the telemetry destination's credential, when spec.telemetry.auth names one
+        - {subject: "system:serviceaccount:<namespace>:hugr-front", roles: [hugr-front]}
   policy:
     admins:
       # hugr-init: it writes the catalog's secret
@@ -110,6 +112,7 @@ seed:
   `system:service-account-issuer-discovery`, which Kubernetes binds to every ServiceAccount by default.
 - **The actor rule** lets a client holding that role act for every user. Give the role to the nodes' accounts only.
 - **The operator's role** is `spec.operator.tresorRole` in the `HugrPlatform`, `hugr-orchestrator` by default.
+- **The front's role** is `hugr-front`. Grant it `use` on the telemetry destination's secret and nothing else.
 - **Without seeding**, an administrator makes the signing secret by hand and grants its `use` to
   `role:hugr-orchestrator`.
 
@@ -243,7 +246,7 @@ hugr-platform:
 - **`platform.spec.firstPolicy`**: [The first policy](#the-first-policy-and-the-first-administrator).
 - **`platform.spec.sizes`, `platform.spec.plan`**: [Sizing](./requirements.md#sizing).
 - **`platform.spec.extensions`**: [The extension store](#the-extension-store).
-- **`platform.spec.telemetry`**: where the orchestrator's audit goes ([Observability](../operations/observability.md)).
+- **`platform.spec.telemetry`**: where the orchestrator's audit and the front's telemetry go ([Observability](../operations/observability.md)).
 - **`hugrInit`**: [hugr-init](#hugr-init) and [the doors' secret](#the-doors-secret).
 - **`groups`**: the first node groups, created once at install as post-install hooks, after the operator - whose
   webhook judges a group - is ready. An upgrade never touches them, so a scale made in the console or with `kubectl`

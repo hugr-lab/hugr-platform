@@ -11,15 +11,17 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
-	"log/slog"
 	"math"
 	"math/rand/v2"
 	"net"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -27,12 +29,14 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
 
 	"github.com/hugr-lab/hugr-platform/internal/front/demand"
 	"github.com/hugr-lab/hugr-platform/internal/front/fleet"
 	"github.com/hugr-lab/hugr-platform/internal/front/flightwire"
 	"github.com/hugr-lab/hugr-platform/internal/front/metrics"
+	"github.com/hugr-lab/hugr-platform/internal/front/report"
 	"github.com/hugr-lab/hugr-platform/internal/front/route"
 )
 
@@ -72,7 +76,8 @@ type Proxy struct {
 	// Demand wakes a group with no node (spec 011 stage 2); nil: none, a group with no node is refused after
 	// NoNodeWait.
 	Demand *demand.Demand
-	Log    *slog.Logger
+	// Report is what the front says of its calls; nil: the metrics alone
+	Report *report.Reporter
 	// Insecure dials the nodes in the clear - a test's only.
 	Insecure bool
 
@@ -130,7 +135,7 @@ func (p *Proxy) conn(n *fleet.Node) (*grpc.ClientConn, error) {
 		creds = insecure.NewCredentials()
 	}
 	conn, err := grpc.NewClient("passthrough:///"+net.JoinHostPort(n.Address, strconv.Itoa(int(n.FlightPort))),
-		grpc.WithTransportCredentials(creds),
+		grpc.WithTransportCredentials(creds), grpc.WithStatsHandler(endings{}),
 		grpc.WithDefaultCallOptions(grpc.ForceCodecV2(codec{direction: "out"}), grpc.MaxCallRecvMsgSize(math.MaxInt32),
 			grpc.MaxCallSendMsgSize(math.MaxInt32)))
 	if err != nil {
@@ -146,16 +151,71 @@ func (p *Proxy) random() *rand.Rand {
 }
 
 func (p *Proxy) handle(_ any, client grpc.ServerStream) error {
-	metrics.StreamsOpen.WithLabelValues("flight").Inc()
-	defer metrics.StreamsOpen.WithLabelValues("flight").Dec()
 	method, ok := grpc.MethodFromServerStream(client)
 	if !ok || !strings.HasPrefix(method, service) {
 		return status.Error(codes.Unimplemented, "hugr: not a Flight call")
 	}
 	name := strings.TrimPrefix(method, service)
 	md, _ := metadata.FromIncomingContext(client.Context())
+	kind, known := kindOf(name)
+	call := p.Report.Begin(client.Context(), report.Flight, kind, known)
+	defer call.End(report.Refused, nil) // whatever ended the call without saying how: the front's own refusal
+	md = traced(md, call)
 	view, _ := p.Fleet.View()
-	return p.seat(client, name, md, view.Routable(route.CookieLabel(md.Get("cookie")), fleet.Flight))
+	err := p.seat(client, name, md, view.Routable(route.CookieLabel(md.Get("cookie")), fleet.Flight), call)
+	if err != nil && client.Context().Err() != nil {
+		call.End(report.ClientGone, nil)
+	}
+	return err
+}
+
+// kindOf a method, for the metrics and records, and its name there: "other" for one that is not Flight's.
+func kindOf(name string) (kind, known string) {
+	if !methods[name] {
+		return report.Other, "other"
+	}
+	switch name {
+	case "Handshake":
+		return report.Connect, name
+	case "DoGet":
+		return report.Fetch, name
+	case "GetFlightInfo", "PollFlightInfo", "DoPut", "DoAction", "DoExchange":
+		return report.Statement, name
+	}
+	return report.Other, name
+}
+
+// traced is the metadata with the trace the node is to be sent: the front's own span when it has one, the client's as it
+// came otherwise, and none in place of one that is not a trace.
+func traced(md metadata.MD, call *report.Call) metadata.MD {
+	if len(md.Get("traceparent")) == 0 {
+		return md
+	}
+	parent := traceOf(md)
+	sent := call.Trace(parent)
+	if parent.IsValid() && sent == nil {
+		return md
+	}
+	md = md.Copy()
+	md.Delete("traceparent")
+	md.Delete("tracestate")
+	for k, v := range sent {
+		md.Set(k, v)
+	}
+	return md
+}
+
+// traceOf the client's metadata: its W3C trace, none when it is not one.
+func traceOf(md metadata.MD) trace.SpanContext {
+	one := func(key string) string {
+		if v := md.Get(key); len(v) == 1 {
+			return v[0]
+		}
+		return ""
+	}
+	ctx := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{
+		"traceparent": one("traceparent"), "tracestate": one("tracestate")})
+	return trace.SpanContextFromContext(ctx)
 }
 
 // seat a call on a node: the one its cookie names, else one that may take a new connection (the cookie names no node
@@ -164,7 +224,8 @@ func (p *Proxy) handle(_ any, client grpc.ServerStream) error {
 // when the node refuses it before doing any work: another resource group, a drain, no answer at all. That holds for
 // a call the cookie routed too - a driver's first call (JDBC's Handshake, ADBC's GetSqlInfo) is answered with the
 // node's cookie before any session is seated, so the node's placement is first judged on a routed call.
-func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, routed *fleet.Node) error {
+func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, routed *fleet.Node,
+	call *report.Call) error {
 	replay := oneRequest[name] || name == "Handshake"
 	// a call without the cookie may name its node in its first message - a ticket, a prepared statement's handle
 	// (duckdb-acl spec 134's addendum) - which a DoPut sends before its batches: read it, send it first. (A
@@ -192,7 +253,7 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 		// the node holding it, cookie or not, and is never seated elsewhere: another node does not have it, and would
 		// take it for a stolen ticket (spec 047)
 		if held := flightwire.Label(name, prefix(open.first, flightwire.Prefix)); held != "" {
-			return p.toHolder(client, view.Node(held), name, md, replay, open)
+			return p.toHolder(client, view.Node(held), name, md, replay, open, call)
 		}
 	}
 	if !replay && open.sent {
@@ -200,10 +261,10 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 		replay = open.readSecond(client)
 	}
 	seat := route.NewSeat(view.DefaultGroups(time.Now()))
-	outcome := "seated"
+	outcome := report.Seated
 	next := routed
 	if routed != nil {
-		outcome = "routed"
+		outcome = report.Routed
 		if g := routed.Group(); g != "" {
 			seat.Groups = []string{g} // another node of the group the connection was on
 		}
@@ -222,14 +283,15 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 			return status.FromContextError(err).Err() // the client went: no node is tried for it
 		}
 		if n == nil && silent != nil {
-			metrics.Calls.WithLabelValues("flight", "upstream_error").Inc()
+			call.End(report.UpstreamError, nil)
 			return silent
 		}
 		if n == nil {
-			metrics.Calls.WithLabelValues("flight", "no_node").Inc()
+			call.Wanted(seat.NamedGroups())
+			call.End(report.NoNode, nil)
 			return status.Error(codes.Unavailable, NoNodeText(seat.NamedGroups()))
 		}
-		err := p.forward(client, n, name, md, replay, open)
+		err := p.forward(client, n, name, md, replay, open, call)
 		var refused *refusal
 		silent = nil
 		if errors.As(err, &refused) {
@@ -237,13 +299,13 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 				silent = refused.err
 			}
 			if seat.Next(n.Label, refused.kind, refused.groups) {
-				metrics.Reseats.WithLabelValues(refused.reason()).Inc()
-				outcome = "re-seated"
+				call.Reseated(n, refused.reason())
+				outcome = report.Reseated
 				continue
 			}
 			err = refused.answer(client)
 		}
-		p.done(name, n, outcome, err)
+		p.done(client, call, n, outcome, err)
 		return err
 	}
 }
@@ -251,19 +313,19 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 // toHolder sends a call that names a handle to the node that holds it, once: its refusal, whatever it is, goes to the
 // client as the node said it. A holder the front no longer sees is gone with the handle.
 func (p *Proxy) toHolder(client grpc.ServerStream, n *fleet.Node, name string, md metadata.MD, replay bool,
-	open *opening) error {
+	open *opening, call *report.Call) error {
 	if n == nil || n.Port(fleet.Flight) == 0 {
 		// the holder is not in the fleet the front sees (gone, or not yet seen): another node could only refuse it
-		metrics.Calls.WithLabelValues("flight", "holder_gone").Inc()
+		call.End(report.HolderGone, nil)
 		return status.Error(codes.Unavailable, "hugr: the node that holds this call's ticket or prepared statement is "+
 			"not in the fleet")
 	}
-	err := p.forward(client, n, name, md, replay, open)
+	err := p.forward(client, n, name, md, replay, open, call)
 	var refused *refusal
 	if errors.As(err, &refused) {
 		err = refused.answer(client)
 	}
-	p.done(name, n, "routed", err)
+	p.done(client, call, n, report.Routed, err)
 	return err
 }
 
@@ -346,19 +408,28 @@ func NoNodeText(groups []string) string {
 	return "hugr: no node of group " + strings.Join(groups, ", ") + " can take a new session - retry"
 }
 
-func (p *Proxy) done(name string, n *fleet.Node, outcome string, err error) {
-	if _, ok := err.(upstreamError); ok {
-		outcome = "upstream_error"
+// done says how a call that was sent to a node ended: with `outcome`, whatever the node answered, unless it did not
+// answer, its answer broke off, or the client left first.
+func (p *Proxy) done(client grpc.ServerStream, call *report.Call, n *fleet.Node, outcome string, err error) {
+	var silent upstreamError
+	var cut cutError
+	switch {
+	case err != nil && client.Context().Err() != nil:
+		outcome = report.ClientGone
+	case errors.As(err, &silent):
+		outcome = report.UpstreamError
+	case errors.As(err, &cut):
+		outcome = report.AnswerCut
 	}
-	metrics.Calls.WithLabelValues("flight", outcome).Inc()
-	if !methods[name] {
-		name = "other"
-	}
-	if p.Log != nil {
-		p.Log.Info("call", "protocol", "flight", "method", name, "node", n.Label, "outcome", outcome,
-			"code", status.Code(err).String())
-	}
+	call.End(outcome, n)
 }
+
+// cutError: the node's answer broke off after it began. The client gets the status as gRPC made it.
+type cutError struct{ cause error }
+
+func (e cutError) Error() string { return e.cause.Error() }
+
+func (e cutError) GRPCStatus() *status.Status { return status.Convert(e.cause) }
 
 // refusal is a node's answer to a seated call that the front may act on, before anything reached the client.
 type refusal struct {
@@ -404,14 +475,16 @@ func (e upstreamError) GRPCStatus() *status.Status { return status.New(codes.Una
 // the rest of the client's messages only after the node's first answer; `seating` makes a refusal of the node's that came before anything
 // else a *refusal.
 func (p *Proxy) forward(client grpc.ServerStream, n *fleet.Node, name string, md metadata.MD, replay bool,
-	open *opening) error {
+	open *opening, call *report.Call) error {
+	call.Node("node chosen", n)
 	conn, err := p.conn(n)
 	if err != nil {
 		return &refusal{kind: route.Unreachable, err: upstreamError{err}}
 	}
 	ctx, cancel := context.WithCancel(client.Context())
 	defer cancel()
-	ctx = metadata.NewOutgoingContext(ctx, forwarded(md))
+	end := &ending{}
+	ctx = metadata.NewOutgoingContext(context.WithValue(ctx, endingKey{}, end), forwarded(md))
 	up, err := conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, service+name)
 	if err != nil {
 		// nothing reached the node: another node may take the call, whatever it is
@@ -449,6 +522,9 @@ func (p *Proxy) forward(client grpc.ServerStream, n *fleet.Node, name string, md
 	var f frame
 	err = up.RecvMsg(&f)
 	if err != nil && err != io.EOF {
+		if !end.whole.Load() {
+			return upstreamError{err} // the node went before it answered: Header does not say so, the stream does
+		}
 		trailer := up.Trailer()
 		if replay {
 			st := status.Convert(err)
@@ -465,8 +541,10 @@ func (p *Proxy) forward(client grpc.ServerStream, n *fleet.Node, name string, md
 		client.SetTrailer(forwarded(trailer))
 		return err
 	}
+	call.Node("first answer", n)
 	if sendErr := client.SendHeader(forwarded(header)); sendErr != nil {
 		f.free()
+		call.End(report.ClientGone, n)
 		return sendErr
 	}
 	if replay && open.sent && !open.closed && !oneRequest[name] {
@@ -474,9 +552,12 @@ func (p *Proxy) forward(client grpc.ServerStream, n *fleet.Node, name string, md
 	}
 	// the node's messages to the client until its status
 	for err == nil {
+		size := f.data.Len()
 		if sendErr := client.SendMsg(&f); sendErr != nil {
+			call.End(report.ClientGone, n)
 			return sendErr // the client went: cancel() ends the node's side, whose trailer is not read while it is open
 		}
+		call.Sent(size)
 		f = frame{}
 		err = up.RecvMsg(&f)
 	}
@@ -484,8 +565,30 @@ func (p *Proxy) forward(client grpc.ServerStream, n *fleet.Node, name string, md
 	if err == io.EOF {
 		return nil
 	}
+	if !end.whole.Load() {
+		return cutError{err}
+	}
 	return err
 }
+
+// ending notes whether a call's node ended its answer itself: a stream whose connection went, or that was reset, gets
+// its status from gRPC, and no trailers ever come.
+type ending struct{ whole atomic.Bool }
+
+type endingKey struct{}
+
+type endings struct{}
+
+func (endings) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context { return ctx }
+func (endings) HandleRPC(ctx context.Context, s stats.RPCStats) {
+	if _, ok := s.(*stats.InTrailer); ok {
+		if e, ok := ctx.Value(endingKey{}).(*ending); ok {
+			e.whole.Store(true)
+		}
+	}
+}
+func (endings) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context { return ctx }
+func (endings) HandleConn(context.Context, stats.ConnStats)                       {}
 
 // prefix of a message, at most n bytes, copied (the message is not).
 func prefix(b mem.BufferSlice, n int) []byte {

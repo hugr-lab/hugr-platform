@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMount(t *testing.T) {
@@ -90,6 +91,55 @@ func TestMount(t *testing.T) {
 	untrusted.Handler().ServeHTTP(rec, r)
 	if rec.Code != http.StatusBadGateway {
 		t.Errorf("a service whose certificate the bundle does not sign: %d", rec.Code)
+	}
+}
+
+// lateEnd is a request's body whose read past the last byte comes late, as under load.
+type lateEnd struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *lateEnd) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		time.Sleep(100 * time.Millisecond)
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.left -= int64(n)
+	if err == io.EOF && n > 0 {
+		err = nil // the end is told by the next read
+	}
+	return n, err
+}
+
+// TestMountAnswerWhole: a service that answers before the request's end is looked for is not cut.
+func TestMountAnswerWhole(t *testing.T) {
+	const size = 32 << 20
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = w.Write(make([]byte, size))
+	}))
+	defer upstream.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(upstream.Certificate())
+	target, _ := url.Parse(upstream.URL)
+	m := &Mount{Prefix: "/tresor", Paths: tresorPaths,
+		Upstream: func(context.Context) (*url.URL, error) { return target, nil },
+		Roots:    func(context.Context) (*x509.CertPool, error) { return roots, nil }}
+	h := m.Handler()
+	console := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &lateEnd{r.Body, r.ContentLength}
+		h.ServeHTTP(w, r)
+	}))
+	defer console.Close()
+	resp, err := http.Post(console.URL+"/tresor/v1/whoami", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	time.Sleep(300 * time.Millisecond)
+	if got, err := io.Copy(io.Discard, resp.Body); err != nil || got != size {
+		t.Fatalf("%d bytes of %d: %v", got, size, err)
 	}
 }
 

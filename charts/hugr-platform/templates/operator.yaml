@@ -50,6 +50,8 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.name
+        - name: HUGR_TRESOR_AUDIENCE # of the front's own token for tresor (spec 035)
+          value: {{ .Values.operator.tresor.audience | quote }}
         # the Go runtime collects before the container's limit, not after it (an extension is held in memory)
         - name: GOMEMLIMIT
           valueFrom:

@@ -41,6 +41,7 @@ as() {
 # via_front <principal> <sql>: as `as`, through the front (spec 002) - one front pod, so its metrics are the calls' own
 via_front() {
 	local principal="$1" sql="$2"
+	shift 2
 	if [ ! -s "$WORK/ports/front" ]; then
 		forward hugr "pod/$(front_pod)" 32010 >"$WORK/ports/front.new" && mv "$WORK/ports/front.new" "$WORK/ports/front" ||
 			return 1
@@ -49,7 +50,7 @@ via_front() {
 	# VIA_WAIT: a statement held while a node starts for it (spec 011 stage 2) waits longer
 	bounded "$((${VIA_WAIT:-60} + 60))" "$CHECKER" $(token_flags) -client "$(principal_id "$principal")" \
 		-secret-file "$WORK/secrets/principal-$principal" -node "127.0.0.1:$(cat "$WORK/ports/front")" \
-		-server-name hugr-front.hugr.svc -ca "$WORK/ca.crt" -sql "$sql" -timeout "${VIA_WAIT:-60}s"
+		-server-name hugr-front.hugr.svc -ca "$WORK/ca.crt" -sql "$sql" -timeout "${VIA_WAIT:-60}s" "$@"
 }
 # front_pod: one ready front pod that is not going away - the same one for a whole check (its metrics are its own)
 front_pod() {
@@ -1345,6 +1346,7 @@ run_checks() {
 	check_telemetry
 	check_extension_store
 	check_orchestrator_audit
+	check_front_telemetry
 	check_policy_notices
 	check_user_context_scripts
 	check_source_refresh

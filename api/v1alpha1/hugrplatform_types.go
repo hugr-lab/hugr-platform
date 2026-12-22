@@ -55,8 +55,8 @@ type HugrPlatformSpec struct {
 	// never SQL nor a secret; a catalog that has its policy is never written again, whatever this says later.
 	// +optional
 	FirstPolicy *FirstPolicySpec `json:"firstPolicy,omitempty"`
-	// Telemetry is where the orchestrator sends its audit records and counters over OTLP (spec 022). Empty: nothing
-	// leaves the process.
+	// Telemetry is where the orchestrator (spec 022) and the front (spec 035) send their records and metrics over
+	// OTLP, the front its spans too. Empty: nothing leaves either process.
 	// +optional
 	Telemetry *TelemetrySpec `json:"telemetry,omitempty"`
 	// Sizes says what a group's size means in this cluster.
@@ -240,10 +240,10 @@ func (o OperatorSpec) EffectiveTresorRole() string {
 	return o.TresorRole
 }
 
-// TelemetrySpec is the orchestrator's OTLP destination (spec 022).
+// TelemetrySpec is the OTLP destination of the orchestrator (spec 022) and the front (spec 035).
 type TelemetrySpec struct {
-	// Endpoint is the OTLP endpoint, https: for http/protobuf the base the signals' paths (/v1/logs, /v1/metrics)
-	// are added to, for grpc the host and port.
+	// Endpoint is the OTLP endpoint, https: for http/protobuf the base the signals' paths (/v1/logs, /v1/metrics,
+	// /v1/traces) are added to, for grpc the host and port.
 	// +kubebuilder:validation:Pattern=`^https://[^@?#\s]+$`
 	Endpoint string `json:"endpoint"`
 	// Protocol is http/protobuf (the default) or grpc.
@@ -251,7 +251,7 @@ type TelemetrySpec struct {
 	// +optional
 	Protocol string `json:"protocol,omitempty"`
 	// Auth is a tresor secret of type http (bearer_token, or extra_http_headers for a key in a header) that the
-	// operator reads with its tresor role. Its name only: the credential stays in tresor.
+	// operator reads with its tresor role and the front with its own, hugr-front: grant use to both. Its name only: the credential stays in tresor.
 	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_.-]{1,200}$`
 	// +optional
 	Auth string `json:"auth,omitempty"`

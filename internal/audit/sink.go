@@ -20,11 +20,15 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	otellog "go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/metric"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -49,12 +53,14 @@ type Config struct {
 	CA []byte
 	// MetricInterval is how often the metrics are exported (0: 30 s)
 	MetricInterval time.Duration
+	// Traces exports spans too (spec 035): those whose caller sampled the trace, none of the process's own choice
+	Traces bool
 }
 
 // key says whether two configs are the same destination.
 func (c *Config) key() string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00", c.Endpoint, c.protocol(), c.Auth, c.MetricInterval)
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%t\x00", c.Endpoint, c.protocol(), c.Auth, c.MetricInterval, c.Traces)
 	keys := make([]string, 0, len(c.Resource))
 	for k := range c.Resource {
 		keys = append(keys, k)
@@ -87,9 +93,36 @@ type sink struct {
 	logger    otellog.Logger
 	collector *collector
 	meters    *sdkmetric.MeterProvider
+	traces    *sdktrace.TracerProvider // nil: none
 }
 
-func newSink(ctx context.Context, cfg *Config, cred Credentials, gauges []Gauge) (*sink, error) {
+// outcome is told how each metric or span export ended.
+type outcome func(what string, err error)
+
+type metricExports struct {
+	sdkmetric.Exporter
+	tell outcome
+}
+
+func (m metricExports) Export(ctx context.Context, rm *metricdata.ResourceMetrics) error {
+	err := m.Exporter.Export(ctx, rm)
+	m.tell(metricsSignal, err)
+	return err
+}
+
+type spanExports struct {
+	sdktrace.SpanExporter
+	tell outcome
+}
+
+func (s spanExports) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	err := s.SpanExporter.ExportSpans(ctx, spans)
+	s.tell(spansSignal, err)
+	return err
+}
+
+func newSink(ctx context.Context, cfg *Config, cred Credentials, gauges []Gauge, producers []sdkmetric.Producer,
+	tell outcome) (*sink, error) {
 	u, err := url.Parse(cfg.Endpoint)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("the telemetry endpoint is not an https URL without userinfo, query or fragment")
@@ -115,6 +148,7 @@ func newSink(ctx context.Context, cfg *Config, cred Credentials, gauges []Gauge)
 	base := strings.TrimRight(u.Path, "/")
 	var logExporter sdklog.Exporter
 	var metricExporter sdkmetric.Exporter
+	var spanExporter sdktrace.SpanExporter
 	switch cfg.protocol() {
 	case ProtocolHTTP:
 		retry := otlploghttp.RetryConfig{Enabled: true, InitialInterval: time.Second, MaxInterval: 5 * time.Second,
@@ -128,6 +162,12 @@ func newSink(ctx context.Context, cfg *Config, cred Credentials, gauges []Gauge)
 				otlpmetrichttp.WithHeaders(headers), otlpmetrichttp.WithTimeout(10*time.Second),
 				otlpmetrichttp.WithRetry(otlpmetrichttp.RetryConfig(retry)))
 		}
+		if err == nil && cfg.Traces {
+			spanExporter, err = otlptracehttp.New(ctx, otlptracehttp.WithEndpoint(u.Host),
+				otlptracehttp.WithURLPath(base+"/v1/traces"), otlptracehttp.WithTLSClientConfig(tlsConfig),
+				otlptracehttp.WithHeaders(headers), otlptracehttp.WithTimeout(10*time.Second),
+				otlptracehttp.WithRetry(otlptracehttp.RetryConfig(retry)))
+		}
 	case ProtocolGRPC:
 		creds := credentials.NewTLS(tlsConfig)
 		logExporter, err = otlploggrpc.New(ctx, otlploggrpc.WithEndpoint(u.Host), otlploggrpc.WithTLSCredentials(creds),
@@ -139,12 +179,20 @@ func newSink(ctx context.Context, cfg *Config, cred Credentials, gauges []Gauge)
 				otlpmetricgrpc.WithTLSCredentials(creds), otlpmetricgrpc.WithHeaders(headers),
 				otlpmetricgrpc.WithTimeout(10*time.Second))
 		}
+		if err == nil && cfg.Traces {
+			spanExporter, err = otlptracegrpc.New(ctx, otlptracegrpc.WithEndpoint(u.Host),
+				otlptracegrpc.WithTLSCredentials(creds), otlptracegrpc.WithHeaders(headers),
+				otlptracegrpc.WithTimeout(10*time.Second))
+		}
 	default:
 		return nil, fmt.Errorf("the telemetry protocol %q is not http/protobuf or grpc", cfg.Protocol)
 	}
 	if err != nil {
 		if logExporter != nil {
 			_ = logExporter.Shutdown(ctx)
+		}
+		if metricExporter != nil {
+			_ = metricExporter.Shutdown(ctx)
 		}
 		return nil, fmt.Errorf("the exporter: %w", err)
 	}
@@ -159,17 +207,30 @@ func newSink(ctx context.Context, cfg *Config, cred Credentials, gauges []Gauge)
 	if interval <= 0 {
 		interval = 30 * time.Second
 	}
+	reader := []sdkmetric.PeriodicReaderOption{sdkmetric.WithInterval(interval)}
+	for _, p := range producers {
+		reader = append(reader, sdkmetric.WithProducer(p))
+	}
 	meters := sdkmetric.NewMeterProvider(sdkmetric.WithResource(res),
-		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExporter, sdkmetric.WithInterval(interval))))
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExports{metricExporter, tell}, reader...)))
+	var traces *sdktrace.TracerProvider
+	if spanExporter != nil {
+		traces = sdktrace.NewTracerProvider(sdktrace.WithResource(res),
+			sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.NeverSample())),
+			sdktrace.WithBatcher(spanExports{spanExporter, tell})) // a full queue drops the span, never waits
+	}
 	if err := register(meters.Meter("github.com/hugr-lab/hugr-platform/audit"), gauges); err != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = logs.Shutdown(ctx)
 		_ = meters.Shutdown(ctx)
+		if traces != nil {
+			_ = traces.Shutdown(ctx)
+		}
 		return nil, fmt.Errorf("the metrics: %w", err)
 	}
 	return &sink{logs: logs, logger: logs.Logger("github.com/hugr-lab/hugr-platform/audit"), collector: c,
-		meters: meters}, nil
+		meters: meters, traces: traces}, nil
 }
 
 func register(meter metric.Meter, gauges []Gauge) error {
@@ -227,6 +288,9 @@ func (s *sink) export(ctx context.Context, batch []queued) error {
 }
 
 func (s *sink) shutdown(ctx context.Context) {
+	if s.traces != nil {
+		_ = s.traces.Shutdown(ctx)
+	}
 	_ = s.meters.Shutdown(ctx)
 	_ = s.logs.Shutdown(ctx)
 }
