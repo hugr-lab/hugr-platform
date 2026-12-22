@@ -13,6 +13,11 @@ LOAD_JDBC="${LOAD_JDBC:-4}"         # acl-clients' JDBC driver (load-us), throug
 LOAD_QUACK="${LOAD_QUACK:-4}"       # duckdb clients attaching quack through the front (load-eu): the nodes stay closed
 LOAD_CATALOG="${LOAD_CATALOG:-1}"   # spec 028: the administrator changes the catalog while the load runs (0: off)
 LOAD_CATALOG_CYCLE="${LOAD_CATALOG_CYCLE:-30}" # seconds between its cycles
+# spec 034: the big catalog (lib/big.sh) read by LOAD_BIG virtual users and changed by three administrators more; the
+# first LOAD_QUIET seconds nothing changes, so the report says what the changes cost
+LOAD_BIG="${LOAD_BIG:-4}" # 0: the big catalog is not there
+LOAD_QUIET="${LOAD_QUIET:-60}"
+LOAD_BULK="${LOAD_BULK:-$((LOAD_OBJECTS / 40))}" # objects published at once, every ten minutes
 
 # the JDBC and quack clients' classes: name|weight|rows_min|rows_max|sql (-1: no bound)
 jdbc_classes() {
@@ -76,11 +81,13 @@ job_done() { [ -n "$(k -n "$LOAD_NS" get job "$1" -o jsonpath='{.status.completi
 # the classes: each one SQL (with {rand:a:b} / {pick:x|y}), a weight, and what its answer must be
 workload_json() {
 	python3 - "$LOAD_READERS" "$LOAD_OTHERS" "$LOAD_ETLS" "${LOAD_MSSQL:-1}" "$LOAD_BROWSERS" "$LOAD_CATALOG" \
-		"$LOAD_CATALOG_CYCLE" "$EU_COUNTRIES" "$(load_ids)" <<'PY' | region_sql
+		"$LOAD_CATALOG_CYCLE" "$EU_COUNTRIES" "$(load_ids)" "$LOAD_BIG" "$LOAD_QUIET" "$LOAD_BULK" "$BIG_TABLES" "$BIG_VIEWS" \
+		"$BIG_FUNCTIONS" "$BIG_SCHEMAS" "$LOAD_ROLES" "$BIG_HELD" <<'PY' | region_sql
 import json, sys
 readers, others, etls, mssql = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "1"
 browsers = int(sys.argv[5])
 catalog, cycle, eu = sys.argv[6] == "1", int(sys.argv[7]), sys.argv[8]
+big, quiet, bulk, tables, views, functions, schemas, roles, held = (int(a) for a in sys.argv[10:19])
 ids = dict(pair.split("=") for pair in sys.argv[9].split())
 c = {
     # sales (northwind, PostgreSQL): a point read, an aggregate, a join; the slice is the region's countries
@@ -151,6 +158,30 @@ if mssql:
                            "error_contains": "NationalIDNumber"}
     reader += ["hr_employees", "hr_orders", "refused_column"]
     other += ["hr_employees"]
+table = f"big.{{object:t:{tables}:{schemas}}}"
+if big:
+    # the big catalog, an object at random - most of them cold: every table has 20 rows of ten tenants; load-eu's ten
+    # roles and load-person's forty read them all, load-other's one its tenant's two
+    c |= {
+        "big_table": {"sql": f"SELECT id, tenant FROM {table}", "weight": 5, "rows_min": 20, "rows_max": 20},
+        "big_view": {"sql": f"SELECT id, tenant FROM big.{{object:v:{views}:{schemas}}}", "weight": 3, "rows_min": 20,
+                     "rows_max": 20},
+        "big_function": {"sql": f"SELECT * FROM big.{{object:f:{functions}:{schemas}}}(11)", "weight": 2, "rows_min": 1,
+                         "rows_max": 10},
+        "big_join": {"sql": f"SELECT a.tenant, count(*) FROM {table} a JOIN {table} b USING (id) GROUP BY 1", "weight": 1,
+                     "rows_min": 10, "rows_max": 10},
+        "big_other": {"sql": f"SELECT id FROM {table}", "weight": 3, "rows_min": 2, "rows_max": 2},
+        # its listings, as a tool opens it: whole, a schema, a table's columns, the functions
+        "big_list": {"sql": "SELECT table_schema, table_name FROM information_schema.tables WHERE table_catalog = 'big'",
+                     "weight": 1, "rows_min": tables + views},
+        "big_list_schema": {"sql": "SELECT table_name FROM information_schema.tables WHERE table_catalog = 'big' "
+                                   "AND table_schema = 's007'", "weight": 3, "rows_min": (tables + views) // schemas},
+        "big_list_columns": {"sql": "SELECT column_name FROM information_schema.columns WHERE table_catalog = 'big' "
+                                    "AND table_schema = 's007' AND table_name = 't00007'", "weight": 3, "rows_min": 4},
+        "big_list_functions": {"sql": "SELECT function_name FROM duckdb_functions() WHERE database_name = 'big'",
+                               "weight": 1, "rows_min": functions},
+    }
+    other += ["big_other"]
 secret = lambda p: "/principals/principal-" + p
 principals = [
     {"name": "load-eu", "client": "demo-load-eu", "secret_file": secret("load-eu"), "users": readers,
@@ -163,6 +194,13 @@ principals = [
      "session": "cookie", "classes": ["etl_merge", "etl_ingest", "etl_read"], "think_ms": 1000},
     {"name": "load-eu-browser", "client": "demo-load-eu", "secret_file": secret("load-eu"), "users": browsers,
      "session": "cookie", "classes": ["meta_tables", "meta_columns"], "think_ms": 3000},
+    {"name": "load-eu-big", "client": "demo-load-eu", "secret_file": secret("load-eu"), "users": big, "session": "cookie",
+     "classes": ["big_table", "big_view", "big_function", "big_join"], "think_ms": 200},
+    {"name": "load-person-big", "client": "demo-load-person", "secret_file": secret("load-person"), "users": big,
+     "session": "cookie", "classes": ["big_table", "big_view", "big_function", "big_join"], "think_ms": 200},
+    {"name": "load-person-lists", "client": "demo-load-person", "secret_file": secret("load-person"),
+     "users": min(big, 2), "session": "cookie",
+     "classes": ["big_list", "big_list_schema", "big_list_columns", "big_list_functions"], "think_ms": 2000},
 ]
 workload = {"principals": [p for p in principals if p["users"] > 0], "classes": c}
 if catalog:
@@ -191,7 +229,40 @@ if catalog:
         "probe": "SELECT count(*) FROM dyn{i}.orders",
         "drop": ["DROP VIRTUAL CATALOG IF EXISTS dyn{i} CASCADE"],
     }
-for p in principals + [catalog and workload["catalog"][k] for k in ("admin", "reader")]:
+if catalog and big:
+    admin = lambda: {"name": "load-admin", "client": "demo-load-admin", "secret_file": secret("load-admin"), "session": "call"}
+    reader_ = lambda: {"name": "load-eu", "client": "demo-load-eu", "secret_file": secret("load-eu")}
+    workload["quiet_s"] = quiet
+    workload["churn"] = [
+        # a grant to a role the readers hold, taken back at once: how long until every node has it, and until none
+        # answers by it any more
+        {"name": "a held role's grant", "cycle_s": 30, "visible_s": 30, "visible_tries": 5, "stale_s": 5, "immediate": True,
+         "publish": ["CREATE VIRTUAL CATALOG IF NOT EXISTS dyn_grant COMMENT 'spec 034'",
+                     "CREATE OR REPLACE VIRTUAL TABLE dyn_grant.products AS northwind.public.products",
+                     "GRANT CATALOG dyn_grant TO ROLE big_0005 WITH (select)"],
+         "check": "SELECT count(*) > 0 FROM dyn_grant.products", "expect": "true",
+         "revoke": ["REVOKE CATALOG dyn_grant FROM ROLE big_0005"], "probe": "SELECT count(*) FROM dyn_grant.products"},
+        # the grants of roles nobody holds: the clients must not feel them
+        {"name": "grants of roles nobody holds", "cycle_ms": 1000,
+         "publish": [f"GRANT TABLE {table} TO ROLE big_{{pick:{'|'.join(f'{n:04d}' for n in range(held, roles, max((roles - held) // 100, 1)))}}} "
+                     "COLUMNS (id, tenant, c1) MASK (c1 AS NULL)"]},
+        {"name": "objects of the big catalog", "cycle_s": 5, "visible_s": 30, "visible_tries": 5, "stale_s": 5,
+         "immediate": True,
+         "publish": [f"CREATE OR REPLACE VIRTUAL TABLE big.s000.churn{{i}} AS {table.replace('big.', 'big_pg.', 1)} COLUMNS (id, tenant)",
+                     "ALTER VIRTUAL TABLE big.s000.churn{i} SET COLUMNS (id, tenant, c1)"],
+         "check": "SELECT count(c1) FROM big.s000.churn{i}", "expect": "20",
+         "revoke": ["DROP VIRTUAL TABLE big.s000.churn{i}"], "probe": "SELECT count(*) FROM big.s000.churn{i}"},
+        {"name": f"{bulk} objects at once", "cycle_s": 600, "visible_s": 60, "visible_tries": 5, "stale_s": 5, "immediate": True,
+         "publish": [f"CREATE OR REPLACE VIRTUAL TABLE big.bulk.o{n:04d} AS big_pg.s{n % schemas:03d}.t{n:05d}"
+                     for n in range(bulk)],
+         "check": "SELECT count(*) FROM information_schema.tables WHERE table_catalog = 'big' AND table_schema = 'bulk'",
+         "expect": str(bulk), "revoke": ["DROP VIRTUAL SCHEMA IF EXISTS big.bulk CASCADE"],
+         "probe": "SELECT count(*) FROM big.bulk.o0000"},
+    ]
+    for cycle_ in workload["churn"]:
+        cycle_.update(admin=admin(), reader=reader_())
+for p in principals + [cycle_[k] for cycle_ in ([workload["catalog"]] if catalog else []) + workload.get("churn", [])
+                       for k in ("admin", "reader")]:
     if p:
         p["client"] = ids[p["client"].removeprefix("demo-")]
 print(json.dumps(workload, indent=1))

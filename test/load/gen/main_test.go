@@ -25,6 +25,20 @@ func TestRender(t *testing.T) {
 	}
 }
 
+func TestRenderObject(t *testing.T) {
+	got := Render("SELECT id FROM big.{object:t:1:20}", rand.New(rand.NewPCG(1, 2)))
+	if got != "SELECT id FROM big.s000.t00000" {
+		t.Fatalf("rendered %q", got)
+	}
+}
+
+func TestTraceparent(t *testing.T) {
+	header, id := traceparent(rand.New(rand.NewPCG(1, 2)))
+	if !regexp.MustCompile("^00-"+id+"-[0-9a-f]{16}-0[01]$").MatchString(header) || len(id) != 32 {
+		t.Fatalf("%q, %q", header, id)
+	}
+}
+
 func TestPickByWeight(t *testing.T) {
 	classes := map[string]*Class{"heavy": {Weight: 9}, "light": {Weight: 1}}
 	r := rand.New(rand.NewPCG(3, 4))
