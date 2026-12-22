@@ -361,17 +361,37 @@ catalog_clean() {
 	done
 }
 
+# usage: now's CPU (millicores) and memory (MiB) of each pod of the platform and its databases, a line each
+usage() {
+	local now ns
+	now="$(date -u +%H:%M:%S)"
+	for ns in hugr db "$SOURCES_NS" "$TRESOR_NS"; do
+		k -n "$ns" top pod --no-headers 2>/dev/null | sed "s|^|$now $ns/|"
+	done
+}
+
+# client_images <directory under test/load>...: the clients' images, side by side - a push waits for the network most of the time
+client_images() {
+	local dir pids="" bad=""
+	for dir in "$@"; do
+		(provider_build "load-${dir//\//-}" "$LOAD/$dir") &
+		pids="$pids $!"
+	done
+	for dir in $pids; do wait "$dir" || bad=1; done
+	[ -z "$bad" ] || fail "the clients' images"
+}
+
 run_load() {
 	step "the load for $LOAD_DURATION through the front: Flight $((LOAD_READERS * 2)) readers, $LOAD_OTHERS others, $LOAD_BROWSERS metadata browsers, $LOAD_ETLS ETL users; JDBC $LOAD_JDBC; quack $LOAD_QUACK; dbt $LOAD_DBT"
-	local pool jobs="gen jdbc quack dbt"
-	provider_build load-gen "$LOAD/gen"
-	[ "$LOAD_JDBC" = 0 ] && [[ " $LOAD_POOLS " != *" java "* ]] || provider_build load-jdbc "$LOAD/jdbc"
+	local pool jobs="gen jdbc quack dbt" images="gen"
+	[ "$LOAD_JDBC" = 0 ] && [[ " $LOAD_POOLS " != *" java "* ]] || images="$images jdbc"
 	for pool in $LOAD_POOLS; do
 		[ "$pool" = none ] || jobs="$jobs pool-$pool"
-		[ "$pool" = none ] || [ "$pool" = java ] || provider_build "load-pool-$pool" "$LOAD/pool/$pool"
+		[ "$pool" = none ] || [ "$pool" = java ] || images="$images pool/$pool"
 	done
-	[ "$LOAD_QUACK" = 0 ] || provider_build load-quack "$LOAD/quack"
-	[ "$LOAD_DBT" = 0 ] || provider_build load-dbt "$LOAD/dbt"
+	[ "$LOAD_QUACK" = 0 ] || images="$images quack"
+	[ "$LOAD_DBT" = 0 ] || images="$images dbt"
+	client_images $images
 	LOAD_SECONDS="$(python3 -c "import re,sys; v=sys.argv[1]; print(int(re.match(r'\d+',v).group())*{'s':1,'m':60,'h':3600}[v[-1]])" "$LOAD_DURATION")"
 	namespace "$LOAD_NS"
 	local p args=()
@@ -439,6 +459,7 @@ YAML
 			follow_logs >/dev/null 2>&1 || true
 			printf '%s users=%s etl=%s\n' "$(date -u +%H:%M:%S)" "$(pods users | wc -l | tr -d ' ')" \
 				"$(pods etl | wc -l | tr -d ' ')"
+			usage >>"$WORK/load/usage-$stamp.log" 2>/dev/null || true
 			# the people's tokens end within the hour: fresh ones every five minutes
 			[ "$((SECONDS / 300))" = "${told:-}" ] || { told=$((SECONDS / 300)) && people_secret; } >&2 || true
 			sleep 15
@@ -525,6 +546,24 @@ for n in nodes:
                        for (i, mm, at), v in sorted(grew.items()) if i == n and mm == "acl.source.cache_resets")
     print(f"{n:34} {get('acl.policy.reloads'):8.0f} {get('acl.policy.cache_loads'):11.0f} {mean:10.2f}  {resets or '-'}")
 print("```" if nodes else "(no counters: the collector was not read)\n```")
+usage = {}
+try:
+    for l in open(f"{work}/usage-{stamp}.log"):
+        at, pod, cpu, mem = l.split()[:4]
+        usage.setdefault(pod, []).append((int(cpu.rstrip("m")), int(re.match(r"\d+", mem).group())))
+except (OSError, ValueError):
+    pass
+if usage:
+    # a leak shows in the last third against the second: the first warms the caches
+    print("\nThe pods, sampled every 15 s or more (CPU in millicores, memory in MiB):\n\n```")
+    print(f"{'pod':52} {'cpu mean':>8} {'max':>6} {'mem max':>8} {'2nd third':>9} {'3rd':>6}")
+    for pod, seen in sorted(usage.items()):
+        third = max(1, len(seen) // 3)
+        mean = lambda part, i: sum(x[i] for x in part) / len(part) if part else 0
+        if len(seen) > 2 and mean(seen, 0) >= 5:
+            print(f"{pod[:52]:52} {mean(seen, 0):8.0f} {max(x[0] for x in seen):6} {max(x[1] for x in seen):8} "
+                  f"{mean(seen[third:2 * third], 1):9.0f} {mean(seen[2 * third:], 1):6.0f}")
+    print("```")
 happened = open(f"{work}/events-{stamp}.log").read().strip()
 if happened:
     print("\nWhat happened while it ran:\n\n```\n" + happened + "\n```")

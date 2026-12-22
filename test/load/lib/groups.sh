@@ -15,6 +15,8 @@ install_groups() {
 		fail "the plan's maxNodes"
 	install_size
 	local g min max
+	# a node takes the collector's address at its start: the groups older than the profile's items report from here on
+	for g in a b; do group_restart "$g" || fail "the restart of group $g"; done
 	for g in users etl; do
 		min=1 max="$LOAD_USERS_MAX"
 		[ "$g" = users ] || min=0 max="$LOAD_ETL_MAX"

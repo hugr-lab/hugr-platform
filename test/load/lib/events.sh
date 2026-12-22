@@ -22,6 +22,11 @@ print("  %s on %s: asked %s, a VM %s, started %s, ready %s" % (p["metadata"]["na
       p["metadata"]["creationTimestamp"], at.get("PodScheduled", "-"), ",".join(started) or "-", at.get("Ready", "-")))'
 }
 
+# group_restart <group>: as the console's button does - the Deployment is the operator's only
+group_restart() {
+	k -n hugr patch hng "$1" --type merge -p "{\"spec\":{\"restartedAt\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}}" >/dev/null
+}
+
 # serving: the pods of group users the operator has serving, one a line
 serving() {
 	k -n hugr get pods -l platform.hugr.io/group=users -o json | python3 -c '
@@ -69,7 +74,7 @@ event_run() {
 	case "$1" in
 	restart)
 		event "event: a rolling restart of users"
-		k -n hugr rollout restart deploy/hugr-node-users >/dev/null
+		group_restart users || event "FAILED: the restart of users"
 		;;
 	drain)
 		pod="$(serving | head -1)"
