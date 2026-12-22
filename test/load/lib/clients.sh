@@ -263,24 +263,33 @@ catalog_clean() {
 
 run_load() {
 	step "the load for $LOAD_DURATION through the front: Flight $((LOAD_READERS * 2)) readers, $LOAD_OTHERS others, $LOAD_BROWSERS metadata browsers, $LOAD_ETLS ETL users; JDBC $LOAD_JDBC; quack $LOAD_QUACK; dbt $LOAD_DBT"
+	local pool jobs="gen jdbc quack dbt"
 	provider_build load-gen "$LOAD/gen"
-	[ "$LOAD_JDBC" = 0 ] || provider_build load-jdbc "$LOAD/jdbc"
+	[ "$LOAD_JDBC" = 0 ] && [[ " $LOAD_POOLS " != *" java "* ]] || provider_build load-jdbc "$LOAD/jdbc"
+	for pool in $LOAD_POOLS; do
+		[ "$pool" = none ] || jobs="$jobs pool-$pool"
+		[ "$pool" = none ] || [ "$pool" = java ] || provider_build "load-pool-$pool" "$LOAD/pool/$pool"
+	done
 	[ "$LOAD_QUACK" = 0 ] || provider_build load-quack "$LOAD/quack"
 	[ "$LOAD_DBT" = 0 ] || provider_build load-dbt "$LOAD/dbt"
 	LOAD_SECONDS="$(python3 -c "import re,sys; v=sys.argv[1]; print(int(re.match(r'\d+',v).group())*{'s':1,'m':60,'h':3600}[v[-1]])" "$LOAD_DURATION")"
 	namespace "$LOAD_NS"
 	local p args=()
-	for p in load-eu load-us load-etl load-other load-admin; do args+=(--from-file="principal-$p=$WORK/secrets/principal-$p"); done
+	for p in load-eu load-us load-etl load-other load-admin load-person pool; do args+=(--from-file="principal-$p=$WORK/secrets/principal-$p"); done
 	k -n "$LOAD_NS" delete secret principals --ignore-not-found >/dev/null
 	k -n "$LOAD_NS" create secret generic principals "${args[@]}" >/dev/null || fail "the principals' Secret"
 	k -n "$LOAD_NS" delete configmap load --ignore-not-found >/dev/null
 	workload_json >"$WORK/workload.json"
 	jdbc_classes >"$WORK/jdbc-classes.txt"
 	quack_classes >"$WORK/quack-classes.txt"
+	pool_users >"$WORK/pool-users.txt"
+	pool_classes >"$WORK/pool-classes.txt"
+	people_secret || fail "the people's tokens"
 	k -n "$LOAD_NS" create configmap load --from-file=workload.json="$WORK/workload.json" \
 		--from-file=ca.crt="$WORK/ca.crt" --from-file=jdbc-classes.txt="$WORK/jdbc-classes.txt" \
-		--from-file=quack-classes.txt="$WORK/quack-classes.txt" >/dev/null || fail "the workload's ConfigMap"
-	k -n "$LOAD_NS" delete job gen jdbc quack dbt --ignore-not-found --wait >/dev/null
+		--from-file=quack-classes.txt="$WORK/quack-classes.txt" --from-file=pool-users.txt="$WORK/pool-users.txt" \
+		--from-file=pool-classes.txt="$WORK/pool-classes.txt" >/dev/null || fail "the workload's ConfigMap"
+	k -n "$LOAD_NS" delete job gen jdbc quack dbt pool-go pool-python pool-java --ignore-not-found --wait >/dev/null
 	[ "$LOAD_CATALOG" = 0 ] || catalog_clean
 	# the groups at rest first: etl at zero (its idle after its last session), users at one
 	eventually 900 "the groups at rest before the load (etl 0, users 1)" at_rest
@@ -292,6 +301,7 @@ run_load() {
 	[ "$LOAD_QUACK" = 0 ] || client_job quack load-quack "$LOAD_QUACK" load-eu "hugr-front.hugr.svc:9494"
 	# the ETL: dbt runners of load-etl, whose quack ATTACH through the front starts etl from zero
 	[ "$LOAD_DBT" = 0 ] || client_job dbt load-dbt "$LOAD_DBT" load-etl "hugr-front.hugr.svc:9494"
+	for pool in $LOAD_POOLS; do [ "$pool" = none ] || pool_job "$pool"; done
 	placed <<YAML | k apply -f - >/dev/null
 apiVersion: batch/v1
 kind: Job
@@ -329,6 +339,8 @@ YAML
 			follow_logs >/dev/null 2>&1 || true
 			printf '%s users=%s etl=%s\n' "$(date -u +%H:%M:%S)" "$(pods users | wc -l | tr -d ' ')" \
 				"$(pods etl | wc -l | tr -d ' ')"
+			# the people's tokens end within the hour: fresh ones every five minutes
+			[ "$((SECONDS / 300))" = "${told:-}" ] || { told=$((SECONDS / 300)) && people_secret; } >&2 || true
 			sleep 15
 		done
 	) >"$WORK/load/groups-$stamp.log" 2>&1 &
@@ -342,13 +354,13 @@ YAML
 		sleep 10
 	done
 	local c
-	for c in jdbc quack dbt; do
+	for c in ${jobs#gen }; do
 		[ -z "$(k -n "$LOAD_NS" get job "$c" -o name 2>/dev/null)" ] || eventually 900 "the $c clients end" job_done "$c"
 	done
 	kill "$watcher" 2>/dev/null || true
 	local ended=$SECONDS
 	k -n "$LOAD_NS" logs job/gen >"$WORK/load/gen-$stamp.log" 2>&1 || true
-	for c in jdbc quack dbt; do
+	for c in ${jobs#gen }; do
 		[ -z "$(k -n "$LOAD_NS" get job "$c" -o name 2>/dev/null)" ] || k -n "$LOAD_NS" logs "job/$c" >"$WORK/load/$c-$stamp.log" 2>&1 || true
 	done
 	# after it: users back to one node, etl back to zero - each through its drain
@@ -365,10 +377,11 @@ YAML
 	python3 - "$WORK/load/groups-$stamp.log" "$began" "$WORK/load/gen-$stamp.log" "$rested" "$LOAD_DURATION" \
 		"$WORK/load/jdbc-$stamp.log" "$WORK/load/quack-$stamp.log" "$WORK/load/dbt-$stamp.log" \
 		"$WORK/load/counters-before-$stamp.json" "$WORK/load/counters-after-$stamp.json" "${LOAD_CACHE_RESET:-default}" \
-		"$WORK/load/node-errors-$stamp.log" \
+		"$WORK/load/node-errors-$stamp.log" "$WORK/load" "$stamp" \
 		>"$WORK/load/report-$stamp.md" <<'PY'
 import json, os, re, sys
 groups, began, gen, rested, duration, jdbc, quack, dbt, before, after, reset_mode, node_errors = sys.argv[1:13]
+work, stamp = sys.argv[13:15]
 lines = [l.split() for l in open(groups) if l.strip()]
 def first(name, test):
     for i, l in enumerate(lines):
@@ -382,7 +395,8 @@ table = open(gen).read().split("\n---\n")[0]
 print(f"# Load run ({duration})\n")
 print("```\n" + table.strip() + "\n```\n")
 for name, log in (("JDBC (acl-clients' driver, through the front)", jdbc), ("quack (through the front)", quack),
-                  ("ETL: dbt on duckdb, quack through the front", dbt)):
+                  ("ETL: dbt on duckdb, quack through the front", dbt),
+                  *((f"a service's pool acting for its users: {p}", f"{work}/pool-{p}-{stamp}.log") for p in ("go", "python", "java"))):
     if os.path.exists(log):
         print(f"{name}:\n\n```\n" + open(log).read().strip() + "\n```\n")
 print(f"- etl: from zero to a ready node within ~{etl_s} s of the load's start (sampled every 15 s, first at {etl_up})"
@@ -414,7 +428,7 @@ print("\nThe nodes' logs: " + ("an internal error or an abort while the load ran
 PY
 	redact <"$WORK/load/report-$stamp.md"
 	echo "  the report: $WORK/load/report-$stamp.md (and .json); the groups every 15 s: $WORK/load/groups-$stamp.log"
-	for c in gen jdbc quack dbt; do
+	for c in $jobs; do
 		[ -z "$(k -n "$LOAD_NS" get job "$c" -o jsonpath='{.status.failed}' 2>/dev/null)" ] ||
 			fail "the load: $c's statements answered wrong or failed"
 	done

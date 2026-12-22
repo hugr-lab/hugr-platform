@@ -65,6 +65,16 @@ print(json.dumps([{"allowedMemberTypes": ["Application", "User"], "description":
 	app_object() { object="$(az ad app show --id "$app" --query id -o tsv)" && [ -n "$object" ]; }
 	eventually 120 "the app $name in Graph" app_object
 	entra_put "object-$name" "$object"
+	# a role a later run of the same stand asks for, beside those the app was made with
+	roles="$(graph GET "applications/$object" --query appRoles -o json | python3 -c 'import json, sys, uuid
+have = json.load(sys.stdin)
+new = [r for r in dict.fromkeys(sys.argv[1:]) if r not in {h["value"] for h in have}]
+if new:
+    print(json.dumps({"appRoles": have + [{"allowedMemberTypes": ["Application", "User"], "description": r, "displayName": r,
+                                           "isEnabled": True, "value": r, "id": str(uuid.uuid4())} for r in new]}))' "$@")" ||
+		fail "the roles of the app $name"
+	[ -z "$roles" ] || graph PATCH "applications/$object" --headers Content-Type=application/json --body "$roles" -o none ||
+		fail "the new roles of the app $name"
 	# its tokens are v2 (the issuer .../v2.0, the audience the app id), its identifier api://<app id>; an application's
 	# say idtyp app (tresor's service rule, spec 033)
 	patched() {
