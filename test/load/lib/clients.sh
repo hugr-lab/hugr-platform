@@ -54,8 +54,9 @@ spec:
           env:
             - {name: LOAD_DOOR, value: "$5"}
             - {name: LOAD_CA, value: /load/ca.crt}
-            - {name: LOAD_TOKEN_URL, value: "https://keycloak.idp.svc:8443/realms/hugr/protocol/openid-connect/token"}
-            - {name: LOAD_CLIENT, value: "demo-$4"}
+            - {name: LOAD_TOKEN_URL, value: "$(load_token_url)"}
+            - {name: LOAD_TOKEN_SCOPE, value: "$(load_token_scope)"}
+            - {name: LOAD_CLIENT, value: "$(principal_id "$4")"}
             - {name: LOAD_SECRET_FILE, value: "/principals/principal-$4"}
             - {name: LOAD_USERS, value: "$3"}
             - {name: LOAD_SECONDS, value: "$LOAD_SECONDS"}
@@ -75,11 +76,12 @@ job_done() { [ -n "$(k -n "$LOAD_NS" get job "$1" -o jsonpath='{.status.completi
 # the classes: each one SQL (with {rand:a:b} / {pick:x|y}), a weight, and what its answer must be
 workload_json() {
 	python3 - "$LOAD_READERS" "$LOAD_OTHERS" "$LOAD_ETLS" "${LOAD_MSSQL:-1}" "$LOAD_BROWSERS" "$LOAD_CATALOG" \
-		"$LOAD_CATALOG_CYCLE" "$EU_COUNTRIES" <<'PY'
+		"$LOAD_CATALOG_CYCLE" "$EU_COUNTRIES" "$(load_ids)" <<'PY' | region_sql
 import json, sys
 readers, others, etls, mssql = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "1"
 browsers = int(sys.argv[5])
 catalog, cycle, eu = sys.argv[6] == "1", int(sys.argv[7]), sys.argv[8]
+ids = dict(pair.split("=") for pair in sys.argv[9].split())
 c = {
     # sales (northwind, PostgreSQL): a point read, an aggregate, a join; the slice is the region's countries
     "sales_point": {"sql": "SELECT * FROM orders WHERE order_id = {rand:10248:11077}", "weight": 6, "rows_max": 1},
@@ -189,6 +191,9 @@ if catalog:
         "probe": "SELECT count(*) FROM dyn{i}.orders",
         "drop": ["DROP VIRTUAL CATALOG IF EXISTS dyn{i} CASCADE"],
     }
+for p in principals + [catalog and workload["catalog"][k] for k in ("admin", "reader")]:
+    if p:
+        p["client"] = ids[p["client"].removeprefix("demo-")]
 print(json.dumps(workload, indent=1))
 PY
 }
@@ -301,7 +306,8 @@ spec:
           image: $(img load-gen)
           imagePullPolicy: $PULL
           args: [-workload, /load/workload.json, -node, "hugr-front.hugr.svc:32010", -server-name, hugr-front.hugr.svc,
-                 -ca, /load/ca.crt, -token-url, "https://keycloak.idp.svc:8443/realms/hugr/protocol/openid-connect/token",
+                 -ca, /load/ca.crt, -token-url, "$(load_token_url)",
+                 -token-scope, "$(load_token_scope)",
                  -duration, "$LOAD_DURATION", -timeout, 3m, -out, "-"]
           resources: {requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 1Gi}}
           volumeMounts:

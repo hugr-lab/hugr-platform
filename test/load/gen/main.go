@@ -312,11 +312,11 @@ type Report struct {
 }
 
 type tokenSource struct {
-	url, host, client, secretFile string
-	pool                          *x509.CertPool
-	mu                            sync.Mutex
-	token                         string
-	until                         time.Time
+	url, host, scope, client, secretFile string
+	pool                                 *x509.CertPool
+	mu                                   sync.Mutex
+	token                                string
+	until                                time.Time
 }
 
 // Token: the principal's access token, asked again a minute before it ends (a token without exp is asked every 4 min)
@@ -332,6 +332,9 @@ func (t *tokenSource) Token(ctx context.Context) (string, error) {
 	}
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {t.client},
 		"client_secret": {strings.TrimSpace(string(secret))}}
+	if t.scope != "" { // Entra issues a token per resource
+		form.Set("scope", t.scope)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
@@ -466,19 +469,20 @@ func main() {
 		serverName   = flag.String("server-name", "", "the front's TLS name")
 		caFile       = flag.String("ca", "", "the run's CA")
 		tokenURL     = flag.String("token-url", "", "the IdP's token endpoint")
+		tokenScope   = flag.String("token-scope", "", "the scope asked for with a token (Entra: api://<the nodes' app>/.default)")
 		tokenHost    = flag.String("token-host", "", "the IdP's TLS name, when reached by another one")
 		duration     = flag.Duration("duration", 2*time.Minute, "how long the load runs")
 		wait         = flag.Duration("timeout", 2*time.Minute, "how long one statement may take")
 		out          = flag.String("out", "", "the report's JSON file; - prints it after the table, past a line ---")
 	)
 	flag.Parse()
-	if err := runLoad(*workloadFile, *node, *serverName, *caFile, *tokenURL, *tokenHost, *duration, *wait, *out); err != nil {
+	if err := runLoad(*workloadFile, *node, *serverName, *caFile, *tokenURL, *tokenHost, *tokenScope, *duration, *wait, *out); err != nil {
 		fmt.Fprintln(os.Stderr, redact(err.Error()))
 		os.Exit(1)
 	}
 }
 
-func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string, duration, wait time.Duration,
+func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost, tokenScope string, duration, wait time.Duration,
 	out string) error {
 	raw, err := os.ReadFile(workloadFile)
 	if err != nil {
@@ -492,7 +496,11 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 	if err != nil {
 		return err
 	}
-	pool := x509.NewCertPool()
+	// the system's roots beside the run's CA: Entra's token endpoint
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
 	if !pool.AppendCertsFromPEM(pem) {
 		return errors.New("the CA file holds no certificate")
 	}
@@ -512,7 +520,7 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 				return fmt.Errorf("principal %s names the class %q, which the workload does not define", p.Name, name)
 			}
 		}
-		tokens := &tokenSource{url: tokenURL, host: tokenHost, client: p.Client, secretFile: p.SecretFile, pool: pool}
+		tokens := &tokenSource{url: tokenURL, host: tokenHost, scope: tokenScope, client: p.Client, secretFile: p.SecretFile, pool: pool}
 		for n := 0; n < p.Users; n++ {
 			var middleware []flight.ClientMiddleware
 			if p.Session != "call" {
@@ -577,9 +585,9 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 			return err
 		}
 		adminUser := &user{principal: &cc.Admin, client: a,
-			tokens: &tokenSource{url: tokenURL, host: tokenHost, client: cc.Admin.Client, secretFile: cc.Admin.SecretFile, pool: pool}}
+			tokens: &tokenSource{url: tokenURL, host: tokenHost, scope: tokenScope, client: cc.Admin.Client, secretFile: cc.Admin.SecretFile, pool: pool}}
 		reader := &user{principal: &cc.Reader, client: r,
-			tokens: &tokenSource{url: tokenURL, host: tokenHost, client: cc.Reader.Client, secretFile: cc.Reader.SecretFile, pool: pool}}
+			tokens: &tokenSource{url: tokenURL, host: tokenHost, scope: tokenScope, client: cc.Reader.Client, secretFile: cc.Reader.SecretFile, pool: pool}}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

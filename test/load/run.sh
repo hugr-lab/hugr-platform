@@ -2,8 +2,9 @@
 # The load test (spec 020): many clients at once over real sources, the resource groups users and etl - etl scaling
 # from zero - on the demo's cluster (test/demo/run.sh), whose libraries it reuses.
 #
-#   test/load/run.sh minikube [up | sources | policy | groups | load | all]
-#     up        the demo's up, with the load's principals and groups' identities in its realm (no platform B, no checks)
+#   test/load/run.sh <minikube | aks> [up | sources | policy | groups | load | all]
+#     up        the demo's up, with the load's principals and groups' identities at its IdP (no platform B, no checks);
+#               on aks its deletion is the demo's: test/demo/run.sh aks down, then leftovers
 #     sources   the sources in the namespace sources, and their data (lib/sources.sh)
 #     policy    the sources' secrets, the profile, the roles, groups and catalogs (lib/policy.sh)
 #     groups    the node groups users (auto 1..3) and etl (auto 0..2) (lib/groups.sh)
@@ -22,7 +23,7 @@ export GOWORK=off
 PROVIDER="${1:-}"
 COMMAND="${2:-all}"
 case "$PROVIDER" in
-minikube) ;;
+minikube | aks) ;;
 *)
 	sed -n '5,12p' "$0" >&2
 	exit 2
@@ -50,7 +51,8 @@ trap 'stop_forwards' EXIT
 . "$HERE/lib/platform.sh"
 . "$HERE/lib/checks.sh"
 . "$HERE/lib/provider-$PROVIDER.sh"
-. "$HERE/lib/idp-keycloak.sh"
+if [ "$PROVIDER" = aks ]; then . "$HERE/lib/idp-entra.sh"; else . "$HERE/lib/idp-keycloak.sh"; fi
+. "$LOAD/lib/idp.sh"
 . "$LOAD/lib/sources.sh"
 . "$LOAD/lib/groups.sh"
 . "$LOAD/lib/clients.sh"

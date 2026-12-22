@@ -13,11 +13,19 @@ RAND = re.compile(r"\{rand:(-?\d+):(-?\d+)\}")
 JWT = re.compile(r"eyJ[A-Za-z0-9._-]*")
 
 
+def trust():
+    """the run's CA (the platform, a Keycloak of the run) beside the system's (Entra)"""
+    ctx = ssl.create_default_context()
+    ctx.load_verify_locations(cafile=CA)
+    return ctx
+
+
 def token():
-    body = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": CLIENT,
-                                   "client_secret": SECRET}).encode()
-    ctx = ssl.create_default_context(cafile=CA)
-    with urllib.request.urlopen(urllib.request.Request(TOKEN_URL, data=body), context=ctx, timeout=30) as answer:
+    form = {"grant_type": "client_credentials", "client_id": CLIENT, "client_secret": SECRET}
+    if os.environ.get("LOAD_TOKEN_SCOPE"):
+        form["scope"] = os.environ["LOAD_TOKEN_SCOPE"]
+    body = urllib.parse.urlencode(form).encode()
+    with urllib.request.urlopen(urllib.request.Request(TOKEN_URL, data=body), context=trust(), timeout=30) as answer:
         return json.load(answer)["access_token"]
 
 

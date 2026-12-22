@@ -199,7 +199,15 @@ install_idp() {
 	oidc="$(azs aks show -g "$AKS_RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv)"
 	[ -n "$oidc" ] || fail "the cluster has no OIDC issuer"
 	entra_app tresor hugr_node demo_seeder "$DOORS_ROLE"
-	entra_app hugr analyst_a analyst_b platform_admin node_breakglass mcp_pool
+	# the load's principals (HUGR_DEMO_EXTRA_PRINCIPALS, as idp-keycloak.sh reads it): their roles are the nodes' app's.
+	# A claim=value of theirs is Keycloak's: an application's token takes none here (test/load/lib/idp.sh)
+	local extra roles=()
+	for extra in ${HUGR_DEMO_EXTRA_PRINCIPALS:-}; do
+		roles+=($(cut -d: -f2 <<<"$extra" | tr ',' ' '))
+	done
+	# shellcheck disable=SC2046 # the roles are words, each once
+	entra_app hugr analyst_a analyst_b platform_admin node_breakglass mcp_pool \
+		$([ "${#roles[@]}" = 0 ] || printf '%s\n' "${roles[@]}" | sort -u)
 	entra_resource tresor
 	entra_resource hugr
 	for g in "${IDENTITIES_[@]}"; do
@@ -224,6 +232,13 @@ install_idp() {
 	entra_assign "principal_sp admin" hugr platform_admin
 	entra_assign "principal_sp breakglass" hugr node_breakglass
 	entra_assign "principal_sp pool" hugr mcp_pool
+	local role
+	for extra in ${HUGR_DEMO_EXTRA_PRINCIPALS:-}; do
+		entra_principal "${extra%%:*}"
+		for role in $(cut -d: -f2 <<<"$extra" | tr ',' ' '); do
+			entra_assign "principal_sp ${extra%%:*}" hugr "$role"
+		done
+	done
 	entra_sessions "$oidc"
 	entra_doors "$oidc"
 	entra_vars
@@ -234,6 +249,11 @@ install_idp() {
 	eventually 300 "the admin's token carries platform_admin" entra_token_has admin "api://$HUGR_AUDIENCE/.default" platform_admin
 	eventually 300 "the break-glass token carries node_breakglass" \
 		entra_token_has breakglass "api://$HUGR_AUDIENCE/.default" node_breakglass
+	for extra in ${HUGR_DEMO_EXTRA_PRINCIPALS:-}; do
+		role="$(cut -d: -f2 <<<"$extra" | cut -d, -f1)"
+		eventually 300 "${extra%%:*}'s token carries $role" \
+			entra_token_has "${extra%%:*}" "api://$HUGR_AUDIENCE/.default" "$role"
+	done
 	ok "Entra: hugr-node-a and -b federated from the cluster's issuer, the apps tresor and hugr (assignment required), the principals"
 }
 

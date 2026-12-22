@@ -149,7 +149,7 @@ ATTACH '' AS pg (TYPE postgres, SECRET hugr_policy_catalog);
 SELECT acl_use_db('pg', 'acl');
 SET GLOBAL acl_allow_anonymous_admin = true;
 -- a reader's slice is its token's region: the demo's client reads it as an attribute (acl_claim('region'))
-ACL ADMIN ALTER CLIENT demo SET ATTRIBUTES (region = 'region');
+ACL ADMIN ALTER CLIENT demo SET ATTRIBUTES (region = '$(region_claim)');
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_reader;
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_etl;
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_other;
@@ -261,6 +261,7 @@ SELECT 'version:' || acl_cluster_version();
 SET GLOBAL acl_allow_anonymous_admin = false;
 SQL
 	# the input's name is never the Job's own: tresor_job writes $WORK/<name>.sql from it
+	region_sql <"$WORK/load-policy.in.sql" >"$WORK/load-policy.region.sql" && mv "$WORK/load-policy.region.sql" "$WORK/load-policy.in.sql"
 	tresor_job load-policy "$WORK/load-policy.in.sql"
 	VERSION="$(sed -n 's/^"\{0,1\}version:\([0-9]*\).*/\1/p' "$WORK/load-policy.log" | tail -1)"
 	[ -n "$VERSION" ] || {
