@@ -8,6 +8,8 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"regexp"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -43,6 +45,7 @@ const (
 	Refused       = "refused"
 	AnswerCut     = "answer_cut"
 	ClientGone    = "client_gone"
+	FrontStopped  = "front_stopped"
 )
 
 // wrong are the outcomes with a record: how it ended there, and the fixed sentence it says.
@@ -57,12 +60,26 @@ var wrong = map[string]struct {
 	Refused:       {audit.Refused, "the front does not take the call"},
 	UpstreamError: {audit.Failed, "the node did not answer"},
 	AnswerCut:     {audit.Failed, "the node's answer broke off"},
+	FrontStopped:  {audit.Failed, "the front stopped before the call ended"},
 }
 
 // Reporter is one for the process; nil reports to the metrics alone.
 type Reporter struct {
 	Log   *slog.Logger
 	Audit *audit.Auditor // nil: no destination
+
+	cutting atomic.Bool
+	open    atomic.Int64
+}
+
+// Cut says that the front ends the calls still open itself: from now on one whose client seems to leave was cut here.
+func (r *Reporter) Cut() { r.cutting.Store(true) }
+
+// Ended waits, at most so long, until every call has said how it ended.
+func (r *Reporter) Ended(wait time.Duration) {
+	for deadline := time.Now().Add(wait); r.open.Load() > 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // Call is one call on its way.
@@ -74,12 +91,26 @@ type Call struct {
 	ctx            context.Context
 	span           trace.Span
 	bytes          int64
+	group          string // the group it was for, when no node took it
 	ended          bool
 }
+
+// Wanted are the groups the call was for, as a node of the platform named them: the record of a call no node took names
+// the first.
+func (c *Call) Wanted(groups []string) {
+	if len(groups) > 0 && groupName.MatchString(groups[0]) {
+		c.group = groups[0]
+	}
+}
+
+var groupName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
 
 // Begin a call; method is one of a fixed set, never as the client wrote it.
 func (r *Reporter) Begin(ctx context.Context, protocol, kind, method string) *Call {
 	metrics.StreamsOpen.WithLabelValues(protocol).Inc()
+	if r != nil {
+		r.open.Add(1)
+	}
 	return &Call{reporter: r, protocol: protocol, kind: kind, method: method, started: time.Now(), ctx: ctx,
 		span: trace.SpanFromContext(context.Background())}
 }
@@ -133,11 +164,17 @@ func (c *Call) End(outcome string, n *fleet.Node) {
 		return
 	}
 	c.ended = true
+	if c.reporter != nil {
+		defer c.reporter.open.Add(-1) // once its record is queued
+		if outcome == ClientGone && c.reporter.cutting.Load() {
+			outcome = FrontStopped
+		}
+	}
 	took := time.Since(c.started)
 	metrics.StreamsOpen.WithLabelValues(c.protocol).Dec()
 	metrics.Calls.WithLabelValues(c.protocol, outcome).Inc()
 	metrics.Seconds.WithLabelValues(c.protocol, c.kind).Observe(took.Seconds())
-	var label, group string
+	label, group := "", c.group
 	if n != nil {
 		label, group = n.Label, n.Group()
 	}

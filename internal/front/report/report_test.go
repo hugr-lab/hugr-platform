@@ -25,7 +25,7 @@ import (
 
 func quiet() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
-// TestDestination: the credential is the front's own from tresor, a rotated one is read again without a record to send,
+// TestDestination: the credential is the front's own from tresor, a rotated one is read again,
 // and the front's records and metrics arrive with no credential in them.
 func TestDestination(t *testing.T) {
 	c := fronttest.NewCollector(t)

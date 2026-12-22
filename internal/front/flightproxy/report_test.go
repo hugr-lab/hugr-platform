@@ -167,3 +167,73 @@ func TestClientGone(t *testing.T) {
 		t.Error("a record of a client that left")
 	}
 }
+
+// TestNodeDiesBeforeItsAnswer: the node goes while it works on a statement, its header sent or not.
+func TestNodeDiesBeforeItsAnswer(t *testing.T) {
+	for _, header := range []bool{false, true} {
+		var n *fakeNode
+		n = startNode(t, "a", func(_ *fakeNode, _ string, _ []string, s grpc.ServerStream) error {
+			if header {
+				_ = s.SendHeader(metadata.Pairs("x", "y"))
+			}
+			time.Sleep(100 * time.Millisecond)
+			go n.srv.Stop()
+			<-s.Context().Done()
+			return nil
+		})
+		r, c, _ := reported(t, member(n, "g", true, true))
+		before := count(report.UpstreamError)
+		a := r.call(t, "DoGet", nil, "x")
+		if status.Code(a.err) != codes.Unavailable || strings.Contains(a.err.Error(), "127.0.0.1") {
+			t.Errorf("header %v: the client was told %v", header, a.err)
+		}
+		if count(report.UpstreamError) != before+1 {
+			t.Errorf("header %v: not counted as a node that did not answer", header)
+		}
+		fronttest.Eventually(t, "the record", func() bool { return len(c.Logs("front.call failed")) == 1 })
+	}
+}
+
+// TestFrontStops: a call the front itself cuts is not a client that left.
+func TestFrontStops(t *testing.T) {
+	n := startNode(t, "a", func(_ *fakeNode, _ string, _ []string, s grpc.ServerStream) error {
+		for send(s, "rows") == nil && s.Context().Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		return nil
+	})
+	said := &report.Reporter{}
+	f := fleet.New()
+	f.Set(fleet.NewView([]fleet.Node{member(n, "g", true, true)}))
+	p := &Proxy{Fleet: f, Namespace: "hugr", NoNodeWait: 100 * time.Millisecond, Insecure: true, Report: said}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := p.Server(nil)
+	go func() { _ = srv.Serve(l) }()
+	conn, err := grpc.NewClient(l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.ForceCodecV2(codec{direction: "in"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	s, err := conn.NewStream(context.Background(), &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, service+"DoGet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.SendMsg(&frame{})
+	_ = s.CloseSend()
+	var got frame
+	if err := s.RecvMsg(&got); err != nil {
+		t.Fatal(err)
+	}
+	got.free()
+	stopped, gone := count(report.FrontStopped), count(report.ClientGone)
+	said.Cut()
+	srv.Stop()
+	said.Ended(5 * time.Second)
+	if count(report.FrontStopped) != stopped+1 || count(report.ClientGone) != gone {
+		t.Error("the front's own cut is not counted as its own")
+	}
+}

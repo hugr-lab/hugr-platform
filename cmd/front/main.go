@@ -49,7 +49,7 @@ const Drain = 30 * time.Second
 const Unready = 5 * time.Second
 
 // FlushWait is how long the last telemetry may take once the calls have ended: inside the pod's grace.
-const FlushWait = 4 * time.Second
+const FlushWait = 3 * time.Second
 
 func main() {
 	var (
@@ -210,12 +210,17 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 	}()
 	shutdown, done := context.WithTimeout(context.Background(), Drain)
 	defer done()
-	_ = quackServer.Shutdown(shutdown)
+	if quackServer.Shutdown(shutdown) != nil {
+		said.Cut()
+		_ = quackServer.Close() // the reads that did not end in time
+	}
 	select {
 	case <-drained:
 	case <-shutdown.Done():
+		said.Cut()
 		grpcServer.Stop()
 	}
+	said.Ended(500 * time.Millisecond)
 	said.Audit.Emit(run, audit.Event{Kind: "front.stop", Actor: audit.Front})
 	_ = internalServer.Close()
 	return nil

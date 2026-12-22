@@ -299,6 +299,7 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request, call *report.Cal
 			return
 		}
 		if n == nil {
+			call.Wanted(seat.NamedGroups())
 			call.End(report.NoNode, nil)
 			p.refuseNoNode(w, seat.NamedGroups())
 			return

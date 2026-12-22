@@ -169,3 +169,19 @@ func TestNodeLost(t *testing.T) {
 		t.Error("the record quotes the client's cookie")
 	}
 }
+
+// TestNoNodeNamesItsGroup: a group with no node is named in the record, as the node that sent the client there named it.
+func TestNoNodeNamesItsGroup(t *testing.T) {
+	n := startNode(t, "a", func(w http.ResponseWriter, _ []byte) {
+		w.Header().Set("x-acl-resource-groups", "etl")
+		_, _ = w.Write(errorAnswer(`acl: this node serves resource group "g" - your roles are served by "etl"`))
+	})
+	seen, front := reported(t, member(n, "g", true, true))
+	resp, _ := post(t, front, corpus(t, "request_connect"))
+	_ = resp.Body.Close()
+	events := seen.take()
+	if len(events) != 2 || events[0].Kind != "front.reseat" || events[1].ReasonCode != report.NoNode ||
+		events[1].Group != "etl" {
+		t.Errorf("the records: %+v", events)
+	}
+}

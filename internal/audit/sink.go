@@ -96,38 +96,33 @@ type sink struct {
 	traces    *sdktrace.TracerProvider // nil: none
 }
 
-// refused is told when a metric or span export was refused for its credential: the log records' own export sees that
-// itself, but a process with few records would go on with an old one.
-type refused func()
+// outcome is told how each metric or span export ended.
+type outcome func(what string, err error)
 
 type metricExports struct {
 	sdkmetric.Exporter
-	refused refused
+	tell outcome
 }
 
 func (m metricExports) Export(ctx context.Context, rm *metricdata.ResourceMetrics) error {
 	err := m.Exporter.Export(ctx, rm)
-	if err != nil && unauthorized(err) {
-		m.refused()
-	}
+	m.tell(metricsSignal, err)
 	return err
 }
 
 type spanExports struct {
 	sdktrace.SpanExporter
-	refused refused
+	tell outcome
 }
 
 func (s spanExports) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
 	err := s.SpanExporter.ExportSpans(ctx, spans)
-	if err != nil && unauthorized(err) {
-		s.refused()
-	}
+	s.tell(spansSignal, err)
 	return err
 }
 
 func newSink(ctx context.Context, cfg *Config, cred Credentials, gauges []Gauge, producers []sdkmetric.Producer,
-	onRefused refused) (*sink, error) {
+	tell outcome) (*sink, error) {
 	u, err := url.Parse(cfg.Endpoint)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("the telemetry endpoint is not an https URL without userinfo, query or fragment")
@@ -217,12 +212,12 @@ func newSink(ctx context.Context, cfg *Config, cred Credentials, gauges []Gauge,
 		reader = append(reader, sdkmetric.WithProducer(p))
 	}
 	meters := sdkmetric.NewMeterProvider(sdkmetric.WithResource(res),
-		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExports{metricExporter, onRefused}, reader...)))
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExports{metricExporter, tell}, reader...)))
 	var traces *sdktrace.TracerProvider
 	if spanExporter != nil {
 		traces = sdktrace.NewTracerProvider(sdktrace.WithResource(res),
 			sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.NeverSample())),
-			sdktrace.WithBatcher(spanExports{spanExporter, onRefused})) // a full queue drops the span, never waits
+			sdktrace.WithBatcher(spanExports{spanExporter, tell})) // a full queue drops the span, never waits
 	}
 	if err := register(meters.Meter("github.com/hugr-lab/hugr-platform/audit"), gauges); err != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

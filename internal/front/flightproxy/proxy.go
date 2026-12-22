@@ -287,6 +287,7 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 			return silent
 		}
 		if n == nil {
+			call.Wanted(seat.NamedGroups())
 			call.End(report.NoNode, nil)
 			return status.Error(codes.Unavailable, NoNodeText(seat.NamedGroups()))
 		}
@@ -521,6 +522,9 @@ func (p *Proxy) forward(client grpc.ServerStream, n *fleet.Node, name string, md
 	var f frame
 	err = up.RecvMsg(&f)
 	if err != nil && err != io.EOF {
+		if !end.whole.Load() {
+			return upstreamError{err} // the node went before it answered: Header does not say so, the stream does
+		}
 		trailer := up.Trailer()
 		if replay {
 			st := status.Convert(err)

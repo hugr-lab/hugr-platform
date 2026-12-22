@@ -47,12 +47,13 @@ The present ones (`hugr_front_*`) go out over OTLP under OTel names; the Prometh
 | `hugr.front.streams.open`, `hugr.front.bytes` | protocol; and direction |
 | `hugr.front.nodes` | group, state |
 
-Two outcomes are new:
+Three outcomes are new:
 
 - `answer_cut`: the node's answer broke off after it began, with the client still there;
-- `client_gone`: the client left before its answer ended.
+- `client_gone`: the client left before its answer ended;
+- `front_stopped`: the front was stopped and cut the call itself, after its drain.
 
-Both apply to quack and to Flight. A label is never a client's text: outcomes, reasons and kinds are fixed sets, groups
+All apply to quack and to Flight. A label is never a client's text: outcomes, reasons and kinds are fixed sets, groups
 are the fleet's.
 
 ### Logs
@@ -85,7 +86,7 @@ A saved query set beside spec 034's: cut answers by node, calls by outcome, the 
 - The credential is read from tresor, kept in memory only, and never logged; an exporter's error is reduced to a fixed
   sentence and a status code.
 - The role `hugr-front` reads one secret by grant. A front taken over could send false telemetry, and read nothing else.
-- Telemetry never holds a call up: a full queue drops the record and counts it.
+- Telemetry never holds a call up: a full queue drops the record and counts it; a span is dropped uncounted.
 
 ## Testing
 
