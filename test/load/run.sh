@@ -2,13 +2,14 @@
 # The load test (spec 020): many clients at once over real sources, the resource groups users and etl - etl scaling
 # from zero - on the demo's cluster (test/demo/run.sh), whose libraries it reuses.
 #
-#   test/load/run.sh <minikube | aks> [up | sources | policy | big | pools | groups | load | all]
+#   test/load/run.sh <minikube | aks> [up | sources | policy | big | pools | tpch | groups | load | all]
 #     up        the demo's up, with the load's principals and groups' identities at its IdP (no platform B, no checks);
 #               on aks its deletion is the demo's: test/demo/run.sh aks down, then leftovers
 #     sources   the sources in the namespace sources, and their data (lib/sources.sh)
 #     policy    the sources' secrets, the profile, the roles, groups and catalogs (lib/policy.sh)
 #     big       the big catalog and its roles (lib/big.sh: LOAD_OBJECTS, LOAD_ROLES)
 #     pools     the people signed in by person-login.sh and their files; whom a service's pools act for (lib/pools.sh)
+#     tpch      TPC-H on Azure storage and in PostgreSQL, with its answers (lib/tpch.sh: LOAD_SF, LOAD_PG_SF)
 #     groups    the node groups users (auto 1..3) and etl (auto 0..2) (lib/groups.sh)
 #     load      the clients (lib/clients.sh) and their report, in the run's state (load/)
 #     all       every step in this order (the default)
@@ -66,6 +67,7 @@ if [ "$PROVIDER" = aks ]; then . "$HERE/lib/idp-entra.sh"; else . "$HERE/lib/idp
 . "$LOAD/lib/sources.sh"
 . "$LOAD/lib/groups.sh"
 . "$LOAD/lib/pools.sh"
+. "$LOAD/lib/tpch.sh"
 . "$LOAD/lib/events.sh"
 . "$LOAD/lib/clients.sh"
 need docker kubectl helm go curl shasum openssl python3 git
@@ -112,6 +114,10 @@ pools)
 	install_people
 	install_pools_policy
 	;;
+tpch)
+	context
+	install_tpch
+	;;
 groups)
 	context
 	install_groups
@@ -129,6 +135,7 @@ all)
 	install_big
 	install_people
 	install_pools_policy
+	[ "$PROVIDER" != aks ] || install_tpch
 	install_groups
 	run_load
 	;;

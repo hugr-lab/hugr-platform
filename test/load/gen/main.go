@@ -66,6 +66,10 @@ type Class struct {
 	RowsMin       *int64 `json:"rows_min,omitempty"`
 	RowsMax       *int64 `json:"rows_max,omitempty"`
 	ErrorContains string `json:"error_contains,omitempty"`
+	// Expect: the first value of the answer, as text - what the loader computed when it made the data
+	Expect string `json:"expect,omitempty"`
+	// MayRefuse: an error with these words is an answer too - a group's limit reached by a statement made to reach it
+	MayRefuse string `json:"may_refuse,omitempty"`
 	// CancelAfterFirst: read the first batch, then cancel the call (a client that stops reading)
 	CancelAfterFirst bool `json:"cancel_after_first,omitempty"`
 	// RetryContains: an error with these words is tried again, up to Retries times (3 by default) - a writer's
@@ -216,6 +220,14 @@ func Pick(names []string, classes map[string]*Class, r *rand.Rand) string {
 	return names[len(names)-1]
 }
 
+// Differs says what is wrong with the first value of an answer, where one is expected
+func (c *Class) Differs(got string) string {
+	if c.Expect == "" || got == c.Expect {
+		return ""
+	}
+	return fmt.Sprintf("answered %q, expected %q", got, c.Expect)
+}
+
 // Judge a statement's answer against its class
 func Judge(class *Class, rows int64, err error, cancelled bool) (Outcome, string) {
 	if class.ErrorContains != "" {
@@ -229,6 +241,9 @@ func Judge(class *Class, rows int64, err error, cancelled bool) (Outcome, string
 	}
 	if cancelled && class.CancelAfterFirst {
 		return OutcomeCancelled, ""
+	}
+	if err != nil && class.MayRefuse != "" && strings.Contains(err.Error(), class.MayRefuse) {
+		return OutcomeRefused, ""
 	}
 	if err != nil {
 		return OutcomeError, redact(err.Error())
@@ -405,6 +420,7 @@ type user struct {
 	tokens    *tokenSource
 	client    *flightsql.Client
 	rand      *rand.Rand
+	answer    string // the last statement's first value, for a class that expects one
 }
 
 // one statement: Execute, then every endpoint's DoGet to its end (or its first batch, for a cancelling class)
@@ -479,6 +495,7 @@ func (u *user) statement(ctx context.Context, class *Class, sql string, wait tim
 	}
 	var rows int64
 	var first time.Duration
+	u.answer = ""
 	for _, endpoint := range info.Endpoint {
 		reader, err := u.client.DoGet(ctx, endpoint.Ticket)
 		if err != nil {
@@ -488,7 +505,11 @@ func (u *user) statement(ctx context.Context, class *Class, sql string, wait tim
 			if first == 0 {
 				first = time.Since(started)
 			}
-			rows += reader.RecordBatch().NumRows()
+			batch := reader.RecordBatch()
+			if class.Expect != "" && rows == 0 && batch.NumRows() > 0 && batch.NumCols() > 0 {
+				u.answer = batch.Column(0).ValueStr(0)
+			}
+			rows += batch.NumRows()
 			if class.CancelAfterFirst {
 				reader.Release()
 				cancel()
@@ -597,6 +618,9 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost, tokenS
 						rows, first, cancelled, err = u.statement(context.Background(), class, sql, wait, trace)
 					}
 					outcome, detail := Judge(class, rows, err, cancelled)
+					if differs := class.Differs(u.answer); outcome == OutcomeOK && differs != "" {
+						outcome, detail = OutcomeWrong, differs
+					}
 					mu.Lock()
 					samples = append(samples, Sample{Class: name, Principal: p.Name, Outcome: outcome,
 						Total: time.Since(started), First: first, Rows: rows, Detail: detail, Retries: retries,

@@ -39,6 +39,22 @@ func TestTraceparent(t *testing.T) {
 	}
 }
 
+func TestExpect(t *testing.T) {
+	class := &Class{Expect: "6001215:1.5", MayRefuse: "memory"}
+	if class.Differs("6001215:1.5") != "" || class.Differs("6001214:1.5") == "" || class.Differs("") == "" {
+		t.Fatal("another answer passed, or the right one did not")
+	}
+	if (&Class{}).Differs("x") != "" {
+		t.Fatal("a class that expects nothing")
+	}
+	if got, _ := Judge(class, 0, errors.New("over the memory limit"), false); got != OutcomeRefused {
+		t.Fatalf("a refusal it may get: %v", got)
+	}
+	if got, _ := Judge(class, 0, errors.New("node lost"), false); got != OutcomeError {
+		t.Fatalf("another error: %v", got)
+	}
+}
+
 func TestPickByWeight(t *testing.T) {
 	classes := map[string]*Class{"heavy": {Weight: 9}, "light": {Weight: 1}}
 	r := rand.New(rand.NewPCG(3, 4))

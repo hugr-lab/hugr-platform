@@ -17,6 +17,7 @@ LOAD_CATALOG_CYCLE="${LOAD_CATALOG_CYCLE:-30}" # seconds between its cycles
 # first LOAD_QUIET seconds nothing changes, so the report says what the changes cost
 LOAD_BIG="${LOAD_BIG:-4}" # 0: the big catalog is not there
 LOAD_QUIET="${LOAD_QUIET:-60}"
+LOAD_TPCH="${LOAD_TPCH:-2}" # virtual users of TPC-H, once lib/tpch.sh made it
 LOAD_BULK="${LOAD_BULK:-$((LOAD_OBJECTS / 40))}" # objects published at once, every ten minutes
 
 # the JDBC and quack clients' classes: name|weight|rows_min|rows_max|sql (-1: no bound)
@@ -82,12 +83,14 @@ job_done() { [ -n "$(k -n "$LOAD_NS" get job "$1" -o jsonpath='{.status.completi
 workload_json() {
 	python3 - "$LOAD_READERS" "$LOAD_OTHERS" "$LOAD_ETLS" "${LOAD_MSSQL:-1}" "$LOAD_BROWSERS" "$LOAD_CATALOG" \
 		"$LOAD_CATALOG_CYCLE" "$EU_COUNTRIES" "$(load_ids)" "$LOAD_BIG" "$LOAD_QUIET" "$LOAD_BULK" "$BIG_TABLES" "$BIG_VIEWS" \
-		"$BIG_FUNCTIONS" "$BIG_SCHEMAS" "$LOAD_ROLES" "$BIG_HELD" <<'PY' | region_sql
+		"$BIG_FUNCTIONS" "$BIG_SCHEMAS" "$LOAD_ROLES" "$BIG_HELD" "$LOAD_TPCH" \
+		"$(! tpch_ready || paste -d"|" <(tpch_answers) <(cut -d"|" -f2- "$WORK/load/tpch-answers.txt"))" <<'PY' | region_sql
 import json, sys
 readers, others, etls, mssql = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "1"
 browsers = int(sys.argv[5])
 catalog, cycle, eu = sys.argv[6] == "1", int(sys.argv[7]), sys.argv[8]
 big, quiet, bulk, tables, views, functions, schemas, roles, held = (int(a) for a in sys.argv[10:19])
+tpch, answers = int(sys.argv[19]), sys.argv[20]
 ids = dict(pair.split("=") for pair in sys.argv[9].split())
 c = {
     # sales (northwind, PostgreSQL): a point read, an aggregate, a join; the slice is the region's countries
@@ -182,6 +185,30 @@ if big:
                                "weight": 1, "rows_min": functions},
     }
     other += ["big_other"]
+heavy = []
+for line in answers.splitlines():
+    # name|sql|the loader's answer - the SQL's own || are no fields' ends
+    name, rest = line.split("|", 1)
+    sql, expected = rest.rsplit("|", 1)
+    c[name] = {"sql": sql.replace("pgh.", "tpch_oltp.").replace("lake.", "tpch."), "weight": 2, "expect": expected}
+    heavy.append(name)
+if heavy:
+    c |= {
+        "tpch_pricing": {"sql": "SELECT l_returnflag, l_linestatus, sum(l_quantity), avg(l_discount), count(*) FROM tpch.lineitem "
+                                "WHERE l_shipdate <= DATE '1998-09-02' GROUP BY 1, 2", "weight": 1, "rows_min": 4, "rows_max": 4},
+        "tpch_month": {"sql": "SELECT l_shipmode, count(*), sum(l_extendedprice) FROM tpch.lineitem WHERE l_shipdate >= DATE "
+                              "'199{rand:3:7}-{pick:01|04|07|10}-01' AND l_shipdate < DATE '1998-01-01' GROUP BY 1",
+                       "weight": 3, "rows_min": 7, "rows_max": 7},
+        "tpch_cancel": {"sql": "SELECT * FROM tpch.lineitem", "weight": 1, "cancel_after_first": True},
+        "tpch_limit": {"sql": "SELECT * FROM tpch.lineitem WHERE l_quantity > {rand:1:40} LIMIT 5000", "weight": 2,
+                       "rows_min": 5000, "rows_max": 5000},
+        # larger than a node's memory at scale 100: spilled, or refused by a limit - never the node's end
+        "tpch_spill_sort": {"sql": "SELECT count(*) FROM (SELECT row_number() OVER (ORDER BY l_comment, l_orderkey) AS n "
+                                   "FROM tpch.lineitem) WHERE n % 1000 = 0", "weight": 1, "rows_min": 1, "may_refuse": "emory"},
+        "tpch_spill_agg": {"sql": "SELECT count(*) FROM (SELECT l_orderkey, l_partkey, sum(l_quantity) FROM tpch.lineitem "
+                                  "GROUP BY 1, 2)", "weight": 1, "rows_min": 1, "may_refuse": "emory"},
+    }
+    heavy += ["tpch_pricing", "tpch_month", "tpch_cancel", "tpch_limit", "tpch_spill_sort", "tpch_spill_agg"]
 secret = lambda p: "/principals/principal-" + p
 principals = [
     {"name": "load-eu", "client": "demo-load-eu", "secret_file": secret("load-eu"), "users": readers,
@@ -198,6 +225,8 @@ principals = [
      "classes": ["big_table", "big_view", "big_function", "big_join"], "think_ms": 200},
     {"name": "load-person-big", "client": "demo-load-person", "secret_file": secret("load-person"), "users": big,
      "session": "cookie", "classes": ["big_table", "big_view", "big_function", "big_join"], "think_ms": 200},
+    {"name": "load-us-tpch", "client": "demo-load-us", "secret_file": secret("load-us"), "users": tpch if heavy else 0,
+     "session": "cookie", "classes": heavy, "think_ms": 1000},
     {"name": "load-person-lists", "client": "demo-load-person", "secret_file": secret("load-person"),
      "users": min(big, 2), "session": "cookie",
      "classes": ["big_list", "big_list_schema", "big_list_columns", "big_list_functions"], "think_ms": 2000},
