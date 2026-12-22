@@ -1,6 +1,6 @@
 # Spec 034: the load test on Azure - people, pools, a big catalog, big data
 
-- **Status**: draft
+- **Status**: accepted (2026-12-22)
 - **Date**: 2026-12-22
 - **Builds on**: spec 020 (the load test), 028 (the catalog changing under load), 033 (Azure storage as the user)
 
