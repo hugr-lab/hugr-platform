@@ -151,3 +151,21 @@ func TestRecordsSayNoSecret(t *testing.T) {
 		}
 	}
 }
+
+// TestNodeLost: the node of a client's connection leaves the fleet; the next message is answered by another, and the
+// loss is a record that quotes nothing of the client's.
+func TestNodeLost(t *testing.T) {
+	other := startNode(t, "b", ok("b"))
+	seen, front := reported(t, member(other, "g", true, true))
+	before := testutil.ToFloat64(metrics.Calls.WithLabelValues("quack", report.UnknownLabel))
+	resp, _ := post(t, front, corpus(t, "request_fetch"), "Cookie", "acl_node=lost-node")
+	_ = resp.Body.Close()
+	counted(t, report.UnknownLabel, before)
+	e := seen.take()
+	if len(e) != 1 || e[0].Outcome != audit.Refused || e[0].ReasonCode != report.UnknownLabel || e[0].Node != "b" {
+		t.Fatalf("the record: %+v", e)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", e[0]), "lost-node") {
+		t.Error("the record quotes the client's cookie")
+	}
+}

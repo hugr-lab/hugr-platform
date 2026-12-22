@@ -57,8 +57,8 @@ are the fleet's.
 
 ### Logs
 
-- A record for each event worth a look: a cut answer, a node that did not answer, no node for a group, a re-seat, a
-  refused message (WARN or ERROR); the front's start, drain and stop (INFO).
+- A record for each event worth a look: a cut answer, a node that did not answer, no node for a group, a call to
+  a node that is gone (`unknown_label`), a refused message (WARN or ERROR); a re-seat and the front's start, drain and stop (INFO).
 - Attributes: protocol, kind, group, node, outcome, reason code, bytes sent, duration. Today's line per call
   (`call … routed`) goes to debug: a large read is thousands of FETCHes, and the metrics count them.
 - Go's own lines (`ReverseProxy`, the HTTP server's errors) go through the same logger, as structured lines.

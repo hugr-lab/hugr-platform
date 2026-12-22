@@ -114,7 +114,7 @@ func TestCutAndRefused(t *testing.T) {
 		}
 		if name == "DoGet" {
 			time.Sleep(200 * time.Millisecond) // the first rows are with the client
-			go n.srv.Stop() // every connection closed, no trailers
+			go n.srv.Stop()                    // every connection closed, no trailers
 			<-s.Context().Done()
 			return nil
 		}

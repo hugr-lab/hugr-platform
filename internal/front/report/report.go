@@ -30,13 +30,13 @@ const (
 	Other     = "other"
 )
 
-// How a call ended. The first four are a call that went well: the node answered it, whatever it answered.
+// How a call ended. The first three are a call that went well: the node answered it, whatever it answered.
 const (
-	Routed       = "routed"
-	Seated       = "seated"
-	Reseated     = "re-seated"
-	UnknownLabel = "unknown_label"
+	Routed   = "routed"
+	Seated   = "seated"
+	Reseated = "re-seated"
 
+	UnknownLabel  = "unknown_label"
 	NoNode        = "no_node"
 	HolderGone    = "holder_gone"
 	UpstreamError = "upstream_error"
@@ -50,6 +50,8 @@ var wrong = map[string]struct {
 	outcome audit.Outcome
 	reason  string
 }{
+	// a node that went with its clients' connections shows so: another node answers, and the client connects again
+	UnknownLabel:  {audit.Refused, "the call names no node of the fleet: its client has to connect again"},
 	NoNode:        {audit.Refused, "no node of the group can take a new session"},
 	HolderGone:    {audit.Refused, "the node that holds the call's ticket or prepared statement is not in the fleet"},
 	Refused:       {audit.Refused, "the front does not take the call"},

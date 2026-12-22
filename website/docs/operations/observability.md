@@ -202,10 +202,11 @@ The outcomes of a call:
 
 | outcome | what happened | record |
 | --- | --- | --- |
-| `routed`, `seated`, `re-seated`, `unknown_label` | a node answered, whatever it answered | |
+| `routed`, `seated`, `re-seated` | a node answered, whatever it answered | |
 | `client_gone` | the client left before its answer ended | |
 | `answer_cut` | the node's answer broke off after it began | ERROR |
 | `upstream_error` | the node did not answer | ERROR |
+| `unknown_label` | a quack call names a node that is not in the fleet, as after the loss of a node with clients on it: the client has to connect again. `hugr.node` is the node that answered it so | WARN |
 | `no_node` | no node of the group could take a new session | WARN |
 | `holder_gone` | the node holding the call's ticket or prepared statement has left | WARN |
 | `refused` | not a message the front takes | WARN |
