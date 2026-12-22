@@ -1,0 +1,68 @@
+# Spec 033: Azure storage as the user, on Entra
+
+- **Status**: draft
+- **Date**: 2026-12-22
+- **Asked by**: the owner: a user reads Azure storage from the user's context (`read_parquet('abfss://…')`), as it works
+  with Keycloak
+- **Goes with**: tresor-server spec 050, tresor spec 063, hugr-node spec 066, duckdb-acl spec 228
+
+## Problem
+
+1. On Entra a node cannot get a user's own secrets ([identity.md] says sessions are not covered), so a user's file is
+   read with the node's access or not at all.
+2. `global.idp.tresorServiceClaim` is `azp` by default, and the rule has no `equals`. A person's token carries `azp`
+   too: tresor takes people for services and refuses their grants (422). Seen on tresor-server 684e3e0 with synthetic
+   tokens. The Keycloak demo sets `client_id` and is not affected.
+
+## How it works
+
+The user's token for the nodes → the node hands it to tresor as it is → tresor-server exchanges it On-Behalf-Of, as the
+nodes' API application, for the storage's token → the call reads the file with it. The storage decides by the user's
+own roles and ACLs. No secret anywhere: tresor-server proves the application by its managed identity.
+
+## Design
+
+### Values
+
+- `global.idp.sessionsAudience`: the nodes' API's client id. Empty, everything renders as today (Keycloak). Set, it
+  renders tresor-server's `issuers[].sessions` (`exchange: {client_id: <it>, client_auth: azure, grant:
+  on_behalf_of}`) and the operator's `platform.spec.tresor.sessionAudience`, which gives the nodes
+  `HUGR_TRESOR_SESSION_AUDIENCE`.
+- `global.idp.tresorServiceEquals`, `global.idp.tresorServiceClientClaim`, rendered as `equals` and `client_claim`. The
+  chart refuses `tresorServiceClaim: azp` without `equals`, naming what to set: Keycloak `client_id`; Entra `idtyp`
+  with `equals: app` and `client_claim: azp`.
+
+### What the administrator does once (identity.md, *Microsoft Entra ID*)
+
+1. The nodes' API: the delegated permission Azure Storage `user_impersonation`, with admin consent; a federated
+   credential for tresor-server's managed identity.
+2. tresor's API: the optional access token claim `idtyp`.
+3. The storage: a data role (`Storage Blob Data Reader`) or directory ACLs for the people.
+4. A secret and the grants:
+
+   ```sql
+   CREATE PERSISTENT SECRET lake IN hugr_tresor (TYPE azure, PROVIDER access_token, ACCOUNT_NAME 'corplake',
+     SCOPE 'abfss://data@corplake.dfs.core.windows.net/',
+     ACCESS_TOKEN 'mint+exchange://https://storage.azure.com?scope=https://storage.azure.com/.default');
+   CALL hugr_tresor.grant_secret('lake', 'role:analysts', ['use']);
+   ACL ADMIN GRANT FUNCTION read_parquet TABLE TO ROLE analyst AS USER;
+   ```
+
+The page says what does not work, and why: a native user and a service's own token have no Entra user to exchange for;
+a storage that asks for MFA the user's login did not have; a statement longer than the token's hour. And that secrets
+are granted to roles and groups: a person's `sub` differs between the two applications.
+
+## Testing
+
+- Render: with and without `sessionsAudience`; the refusal of `azp` without `equals`; the Keycloak values unchanged.
+- The Keycloak demo stays green: its path does not change.
+- Live, the demo on AKS with Entra: two people, one file each may read; each reads their own by path and by mask, and is
+  refused the other's, the second after the first has read it; a session longer than an hour reads again; a pool acting
+  for a user; everything made is deleted after. **First of all**: a node's token carries `idtyp: app`.
+
+## Order
+
+tresor-server 050 and tresor 063 (independent of each other) → their releases → hugr-node 066 → this → the live run.
+The `equals` fix does not wait for any of them.
+
+[identity.md]: ../../website/docs/install/identity.md
