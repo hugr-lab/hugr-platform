@@ -96,6 +96,7 @@ global:
   idp:
     issuer: "$IDP_ISSUER"
     tresorScope: "$TRESOR_SCOPE"
+    sessionsAudience: "$SESSIONS_AUDIENCE"
     # native users (spec 017): hugr-init writes the nodes' use rule; tresor's configuration (services.sh) lists them
     # as the type's administrators - platform A's alone: platform B shares this tresor
     nodesPrincipal: "$NODES_PRINCIPAL"

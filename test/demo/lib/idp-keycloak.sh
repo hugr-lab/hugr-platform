@@ -8,6 +8,8 @@
 #   TRESOR_AUDIENCE, TRESOR_SCOPE           the nodes' and the seeder's tokens for tresor (the scope may be empty)
 #   TRESOR_ROLES_CLAIM, TRESOR_GROUPS_CLAIM, TRESOR_SERVICE_CLAIM   how tresor reads them (the groups claim may be empty)
 #   TRESOR_SERVICE_EQUALS                   the service claim's value (empty: the claim is on a service's tokens only)
+#   SESSIONS_AUDIENCE                       the nodes hand their sessions' tokens to tresor as they are (spec 033; Entra)
+#   TRESOR_AZURE_CLIENT                     tresor-server's managed identity, which that exchange needs (Entra)
 #   NODES_PRINCIPAL                         the tresor principal every node's identity is: the nodes' secrets go to it
 #   HUGR_AUDIENCE, HUGR_ROLES_CLAIM         the principals' tokens for the nodes
 #   group_client_id <g>                     the group's identity.clientID
@@ -28,6 +30,8 @@ TRESOR_SCOPE=""
 TRESOR_ROLES_CLAIM=realm_access.roles
 TRESOR_GROUPS_CLAIM=groups
 TRESOR_SERVICE_CLAIM=client_id
+SESSIONS_AUDIENCE="" # the node exchanges a session's token itself
+TRESOR_AZURE_CLIENT=""
 TRESOR_SERVICE_EQUALS="" # a person's token has no client_id
 # the nodes' identities are one Keycloak group (the owner, 2026-10-18): tresor grants to role: and group: only
 NODES_PRINCIPAL=group:hugr-nodes

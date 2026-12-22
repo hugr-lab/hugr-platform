@@ -70,10 +70,10 @@ provider_up() {
 	fi
 	if ! azs aks show -g "$AKS_RG" -n "$AKS_CLUSTER" -o none 2>/dev/null; then
 		# the OIDC issuer: Entra trusts the ServiceAccount tokens a node presents (the node exchanges its own projected
-		# token; no workload-identity webhook); cilium: the platform's NetworkPolicies are enforced
+		# token); the workload-identity webhook is tresor-server's, which exchanges by its Azure identity (spec 033); cilium: the platform's NetworkPolicies are enforced
 		# shellcheck disable=SC2046
 		azs aks create -g "$AKS_RG" -n "$AKS_CLUSTER" --tier free --node-count "${HUGR_AKS_NODES:-1}" \
-			--node-vm-size "${HUGR_AKS_VM:-Standard_D4s_v6}" --enable-oidc-issuer --attach-acr "$ACR" --no-ssh-key \
+			--node-vm-size "${HUGR_AKS_VM:-Standard_D4s_v6}" --enable-oidc-issuer --enable-workload-identity --attach-acr "$ACR" --no-ssh-key \
 			--network-plugin azure --network-plugin-mode overlay --network-dataplane cilium \
 			--tags $(aks_tags) -o none || fail "AKS did not make the cluster"
 	fi

@@ -45,6 +45,7 @@ func main() {
 		tokenHost  = flag.String("token-host", "", "the IdP's TLS name behind a port-forward (empty: the IdP is reached directly)")
 		scope      = flag.String("scope", "", "the scope the IdP asks for, if any")
 		client     = flag.String("client", "", "the principal's client id")
+		tokenFile  = flag.String("token-file", "", "instead of -client: the file holding the principal's own token (a person signed in elsewhere)")
 		secretFile = flag.String("secret-file", "", "the file holding the client's secret")
 		tokenFile  = flag.String("token-file", "", "with -steps: the file holding the pool's token, in place of -client's - "+
 			"a ServiceAccount's (spec 031)")
@@ -65,9 +66,11 @@ func main() {
 			"user of -act), or `wait\\t<path>` - the next step waits for the file")
 		users = actors{}
 	)
-	flag.Var(users, "act", "with -steps: a user the pool acts for, `name=client:secret-file` (repeated)")
+	flag.Var(users, "act", "with -steps: a user the pool acts for, `name=client:secret-file`, or name=:token-file with "+
+		"the user's own token (repeated)")
 	flag.Parse()
-	idp := tokenRequest{url: *tokenURL, host: *tokenHost, client: *client, secretFile: *secretFile, scope: *scope}
+	idp := tokenRequest{url: *tokenURL, host: *tokenHost, client: *client, secretFile: *secretFile, tokenFile: *tokenFile,
+		scope: *scope}
 	var err error
 	switch {
 	case *door != "":
@@ -93,6 +96,7 @@ func redact(text string) string { return jwt.ReplaceAllString(text, "<token>") }
 // tokenRequest: where and as whom the principal's token is asked for
 type tokenRequest struct {
 	url, host, client, secretFile, scope string
+	tokenFile                            string // the token itself, nothing is asked for
 }
 
 func run(idp tokenRequest, node, serverName, caFile, sql string, hold bool, timezone string, wait time.Duration) error {
@@ -315,8 +319,12 @@ func (a actors) String() string { return "" }
 func (a actors) Set(value string) error {
 	name, rest, ok := strings.Cut(value, "=")
 	client, file, ok2 := strings.Cut(rest, ":")
-	if !ok || !ok2 || name == "" || name == "pool" || name == "wait" || client == "" || file == "" {
+	if !ok || !ok2 || name == "" || name == "pool" || name == "wait" || file == "" {
 		return fmt.Errorf("-act %q: name=client:secret-file", value)
+	}
+	if client == "" {
+		a[name] = tokenRequest{tokenFile: file}
+		return nil
 	}
 	a[name] = tokenRequest{client: client, secretFile: file}
 	return nil
@@ -390,6 +398,13 @@ func steps(idp tokenRequest, tokenFile string, users actors, node, serverName, c
 				}
 			}
 			continue
+		}
+		// a person's token is read again at each step: whoever runs the check renews the file, as a driver renews its token
+		if idp.tokenFile != "" {
+			if token, err = clientCredentials(ctx, idp, pool); err != nil {
+				return fmt.Errorf("step %d: the token: %w", n+1, err)
+			}
+			base = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
 		}
 		call := base
 		if who != "pool" {
@@ -480,6 +495,13 @@ func valueString(column arrow.Array, row int) string {
 
 // clientCredentials: the principal's token by its client's secret; the secret is read from its file only
 func clientCredentials(ctx context.Context, idp tokenRequest, pool *x509.CertPool) (string, error) {
+	if idp.tokenFile != "" {
+		own, err := os.ReadFile(idp.tokenFile)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(own)), nil
+	}
 	secret, err := os.ReadFile(idp.secretFile)
 	if err != nil {
 		return "", err

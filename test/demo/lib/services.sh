@@ -55,6 +55,7 @@ $([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
 exchangeToken: {enabled: true, audience: "$IDP_FEDERATION_AUDIENCE"}
 EXCHANGE
 )
+$([ -z "$TRESOR_AZURE_CLIENT" ] || printf 'workloadIdentity: {enabled: true, clientId: "%s"}' "$TRESOR_AZURE_CLIENT")
 env:
   # the exchange posts to the IdP's token endpoint, and the audit goes to the collector, by the system's roots: the
   # run's CA beside them
@@ -79,6 +80,7 @@ config:
     auth: password
     password_file: /var/run/tresor/db/password
   keys: {kind: vault, mount: transit, key: hugr-tresor}
+$([ -z "$TRESOR_AZURE_CLIENT" ] || echo "  azure: {identity: workload}")
   vault:
     address: "$VAULT_ADDRESS"
     ca_file: /var/run/tresor/cas/vault.crt
@@ -91,6 +93,14 @@ config:
       ca_file: "$([ "$IDP_NAME" != Keycloak ] || echo /var/run/tresor/cas/idp.crt)"
       service: {claim: "$TRESOR_SERVICE_CLAIM", equals: "$TRESOR_SERVICE_EQUALS"}
       service_flows: [client_credentials, private_key_jwt, federated]
+$([ -z "$SESSIONS_AUDIENCE" ] || cat <<SESSIONS
+      # spec 033: a session's token, as the nodes hand it over, exchanged On-Behalf-Of as the nodes' API - proven by
+      # tresor-server's managed identity, no secret
+      sessions:
+        audience: "$SESSIONS_AUDIENCE"
+        exchange: {client_id: "$SESSIONS_AUDIENCE", client_auth: azure, grant: on_behalf_of}
+SESSIONS
+)
 $([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
       # the doors' secret (spec 009): a token minted for its reader, the service authenticated by its own projected
       # ServiceAccount token - no secret
