@@ -1,11 +1,28 @@
 # Python
 
-A Python program reaches the platform through the front in one of two ways: the ADBC Flight SQL driver on the front's
-Flight SQL door, or duckdb's own package with quack on its quack door. This page covers the platform's part; the
-generic setup is on duckdb-acl's [ADBC page](https://hugr-lab.github.io/duckdb-acl/clients/adbc/) and
+A Python program reaches the platform through the front in one of two ways: ADBC on the front's Flight SQL door, or
+duckdb's own package with quack on its quack door. This page covers the platform's part; the generic setup is on
+[the ADBC driver's page](../clients/adbc.md) and duckdb-acl's
 [duckdb + quack page](https://hugr-lab.github.io/duckdb-acl/clients/quack/).
 
 ## ADBC (Flight SQL)
+
+`hugr-acl` signs in by itself, renews its token and keeps its session on one node:
+
+```python
+from hugr_acl import dbapi
+
+with dbapi.connect("grpc+tls://<front-host>:32010", ca_file="front-ca.pem") as con, con.cursor() as cur:
+    cur.execute("SELECT count(*) FROM <schema>.<table>")
+    print(cur.fetchone())
+```
+
+Leave `ca_file` out when the machine trusts the front's certificate. A service that runs statements for its users takes
+[a pool](../clients/pools.md) from the same package.
+
+### The stock Flight SQL driver
+
+Arrow's own driver works too, with a token you obtain yourself.
 
 The front's own test connects so, with the cookie middleware on (trimmed from `test/front/flight_client.py`):
 

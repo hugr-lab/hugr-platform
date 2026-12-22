@@ -61,6 +61,8 @@ jobs:
               xargs -r sed -i -E "s#github\.com/hugr-lab/hugr-platform/(blob|tree)/main/#github.com/hugr-lab/hugr-platform/\1/$tag/#g"
             # the node's pages of the hugr-node release this tag's chart pins
             scripts/docs/node_docs.sh snapshot/website/docs "$tag"
+            # and the clients' pages of the acl-clients release it pins
+            scripts/docs/clients_docs.sh snapshot/website/docs "$tag"
             mv website/docs website/docs.next && mv snapshot/website/docs website/docs
             cp website/sidebars.ts website/sidebars.next.ts && cp snapshot/website/sidebars.ts website/sidebars.ts
             (cd website && npx docusaurus docs:version "$ver")
@@ -71,6 +73,8 @@ jobs:
           cat website/versions.json 2>/dev/null || echo "no released docs yet - the current docs are the only version"
       - name: The node's pages for main, from the release main's chart pins
         run: scripts/docs/node_docs.sh website/docs
+      - name: The clients' pages for main, from the acl-clients release main pins
+        run: scripts/docs/clients_docs.sh website/docs
       - name: Build the docs site
         working-directory: website
         run: npx docusaurus build

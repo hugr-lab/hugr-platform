@@ -31,6 +31,8 @@ jobs:
           cache-dependency-path: website/package-lock.json
       - name: The node's pages, from the release the chart pins
         run: scripts/docs/node_docs.sh website/docs
+      - name: The clients' pages, from the acl-clients release the site pins
+        run: scripts/docs/clients_docs.sh website/docs
       - name: npm ci && docusaurus build
         working-directory: website
         run: |

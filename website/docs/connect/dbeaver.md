@@ -105,8 +105,7 @@ Where each sign-in runs:
 
 The tree is your virtual catalog, as the policy shows it to you. An administrator also gets the **Access control**
 folder and the **Access control ▸** menu: a management console, a native console (`passthrough` only) and view-as. See
-duckdb-acl's [DBeaver page](https://hugr-lab.github.io/duckdb-acl/clients/dbeaver/) and the plugin's
-[README](https://github.com/hugr-lab/acl-clients/tree/main/dbeaver).
+the [plugin's own page](../clients/dbeaver.md) for all it does.
 
 On the platform:
 
