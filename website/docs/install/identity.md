@@ -320,10 +320,10 @@ What does not work:
   works, by the user's token;
 - a storage behind a policy that asks for more than the person's sign-in had, MFA for one: Entra refuses the exchange;
 - one statement longer than the storage token's life, about an hour;
-- a session longer than the token it was opened with, an hour to an hour and a half: the user's own secrets are served
-  until that token ends, and a renewed token of the client does not prolong it. The storage then refuses the read
-  (`NoAuthenticationInformation`), and the rest of the session works. Connect again. A pool acting for a user is not
-  affected: it gets access anew with each new token of the user.
+- a session whose client sends no renewed token, once the token it was opened with ends (an hour to an hour and a half):
+  the rest of the session works, and a read with the user's own secret is refused, `this acl session's delegation grant
+  has expired - connect again`. quack is always so: its protocol sends the token once. A Flight client that renews its
+  token on the connection keeps the user's secrets.
 
 **Turning it on and off.** Set the audience at the nodes after every tresor-server replica runs a version that knows
 `sessions`. Before a rollback, take it away and revoke the nodes' grants: a person's own
