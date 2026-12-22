@@ -67,6 +67,7 @@ if [ "$PROVIDER" = aks ]; then . "$HERE/lib/idp-entra.sh"; else . "$HERE/lib/idp
 . "$LOAD/lib/sources.sh"
 . "$LOAD/lib/groups.sh"
 . "$LOAD/lib/pools.sh"
+. "$LOAD/lib/etl-azure.sh"
 . "$LOAD/lib/tpch.sh"
 . "$LOAD/lib/events.sh"
 . "$LOAD/lib/clients.sh"
@@ -113,6 +114,10 @@ pools)
 	context
 	install_people
 	install_pools_policy
+	;;
+etl-azure)
+	context
+	install_etl_azure
 	;;
 tpch)
 	context

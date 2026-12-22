@@ -33,7 +33,7 @@ def attach():
     """a duckdb of its own, the door attached as remote with a fresh token"""
     con = duckdb.connect()
     con.execute("LOAD httpfs; LOAD quack")
-    con.execute(f"SET ca_cert_file = '{CA}'")
+    con.execute(f"SET GLOBAL ca_cert_file = '{CA}'")  # a COPY's own threads read it too
     con.execute(f"ATTACH 'quack:{DOOR}' AS remote (TYPE quack, TOKEN '{token()}')")
     return con
 
