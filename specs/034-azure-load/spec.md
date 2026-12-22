@@ -108,13 +108,13 @@ newer way, OTLP with a workload identity and no key, needs an Azure Monitor work
 provider registered in the subscription: left for later.
 
 - **logs**: acl's decisions, tresor's and tresor-server's audit, the orchestrator's; the pods' own logs;
-- **metrics**: acl's, tresor's, tresor-server's and the orchestrator's counters; the pods' CPU and memory, the VMs';
-  the policy catalog's PostgreSQL (connections, locks, conflicts); the clients' own latencies per class;
+- **metrics**: acl's, tresor's, tresor-server's and the orchestrator's counters. The pods' CPU and memory and the
+  clients' own latencies per class are the run's (`usage-*.log`, the report), not Application Insights';
 - **traces**: the clients send a `traceparent`, so one slow or refused statement is followed from the client through
   the front and the node to tresor-server; statements' profiles are sampled.
 
-One workbook comes with the test: the clients' latencies and errors over the nodes' memory, the sessions, the grants
-renewed, the policy's version and the stages' marks. The refusals expected and the others are separate panels.
+One workbook comes with the test (`test/load/workbook.kql`): statements and refusals by node, the refusals' words, the
+sessions, the rewrite's time, the policy's version, the statements followed, tresor's events, the nodes, what was lost.
 
 A node takes the collector's address at its start only, so the groups are restarted after the profile names it, and
 the load does not start until every node has reported (on 2026-12-22's stand none had, and tresor's own events were
@@ -189,6 +189,18 @@ is checked here by name, each a line of the report:
 
 Latencies, throughput, the time to list the big catalog and to write it have no threshold in the first run: they
 become the baseline, in this spec.
+
+### What the small stand found
+
+2026-12-22, two VMs, nodes of 2 GiB, 2,000 objects and 200 roles. Its latencies are not kept.
+
+| Found | Where it goes |
+| --- | --- |
+| a grant took 10 s and 20 s of CPU once a group's sources are a list: every role's rights computed for its note | hugr-node spec 068 (PR #98) |
+| Go's pool could not ask Entra for a scope | acl-clients PR #54 |
+| dbt's service account reads no file by its own secret on Entra: tresor gives a session's grant to people only, and Entra marks an application's token as a service's (`idtyp`); Keycloak's was not marked | open: the owner's decision |
+| each session of a service leaves a warning, `session_grant error: the service refused a delegation grant` | open: tresor's |
+| three pools acting for two people and four services: no answer of another's, a file of another's refused by the storage | as designed |
 
 ## Security
 

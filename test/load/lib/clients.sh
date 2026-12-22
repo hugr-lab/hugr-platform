@@ -285,7 +285,7 @@ if catalog and big:
          "publish": [f"CREATE OR REPLACE VIRTUAL TABLE big.bulk.o{n:04d} AS big_pg.s{n % schemas:03d}.t{n:05d}"
                      for n in range(bulk)],
          "check": "SELECT count(*) FROM information_schema.tables WHERE table_catalog = 'big' AND table_schema = 'bulk'",
-         "expect": str(bulk), "revoke": ["DROP VIRTUAL SCHEMA IF EXISTS big.bulk CASCADE"],
+         "expect": str(bulk), "revoke": [f"DROP VIRTUAL TABLE big.bulk.o{n:04d}" for n in range(bulk)],
          "probe": "SELECT count(*) FROM big.bulk.o0000"},
     ]
     for cycle_ in workload["churn"]:
