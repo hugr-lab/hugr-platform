@@ -29,11 +29,29 @@ lasts longer than a token. It is started by hand and deletes everything it made.
 | Pool | VMs (4 vCPU, 16 GB) | Holds |
 | --- | --- | --- |
 | platform | 1 | the operator, the fronts, tresor-server, the policy catalog's PostgreSQL |
-| nodes | 4 | the hugr-node pods: `users` 1..3, `etl` 0..1 |
+| nodes | 2, growing to 5 | the hugr-node pods, one node a VM: `users` 1..2, `etl` 0..1; more after the expansion |
 | load | 2 | the sources, the clients, the collector |
 
-That is 28 vCPU, 32 with one VM of surge: the subscription's quota in the region is 10 and has to be raised first. The
+That is 20 vCPU at the start and 32 at the most, the whole quota of the family (raised from 10 on 2026-12-22). The
 small stand (`LOAD_SIZE=small`: 2 VMs, 8 vCPU) checks behaviour, and its numbers are not kept.
+
+### The cluster is expanded under load
+
+As an administrator does when a group has outgrown its machines, without stopping anybody:
+
+1. The load is at 4 times its base; `users` is at its `max` of 2 and full. New clients wait or hear "no node".
+2. **More machines**: the cluster autoscaler of the pool `nodes` is let up to 5 VMs. Nothing starts yet: the group is
+   bounded.
+3. **A larger group**: the plan's `maxNodes` and the `max` of `users` are raised to 4. The orchestrator asks for the
+   nodes, their pods are pending, Azure adds the VMs, the nodes load their extensions and the policy, and the front
+   seats clients on them.
+4. **Larger limits**: the resource group `users` is altered - more sessions, more memory - while its statements run.
+5. The load stays 10 minutes on the larger cluster, then falls to its base: the surplus nodes drain, end, and their
+   VMs go.
+
+Measured: from the raised `max` to the first statement on a new node, split into the VM, the pod's start and the
+node's; the sessions a node, before and after; the throughput against the nodes' number. No session is lost by growing
+or by shrinking, no statement fails, and the old nodes' answers do not slow while the new ones read the big catalog.
 
 ### Who the clients are
 
@@ -42,12 +60,12 @@ small stand (`LOAD_SIZE=small`: 2 VMs, 8 vCPU) checks behaviour, and its numbers
 | Flight, JDBC, the metadata browser, dbt over quack | the load's applications in Entra | the IdP: app roles instead of a realm |
 | quack | an application; a person | a person past the token's end |
 | pools: Go `aclpool`, Python `hugr-acl`, Java `acl-jdbc` | one service, for the applications and the people | all |
-| people over Flight | three users of the tenant | all |
+| people over Flight | the owner and two test users of the tenant, `hugr-load-1` and `-2` | all |
 
 - **A slice by role.** An Entra application's token carries no `region`. The regions are roles (`load_eu`, `load_us`).
-- **People.** Only a person's token can be exchanged for the storage's. Their accounts are made, and signed in once,
-  by the owner, each in an az profile of its own; the run takes tokens from those profiles and never sees a password.
-  A token goes to the clients through a Secret of the run's namespace, refreshed before its end, gone with the stand.
+- **People.** Only a person's token can be exchanged for the storage's. They are signed in once, by the owner, each in
+  an az profile of its own; the run takes tokens from those profiles and never sees a password. A token goes to the
+  clients through a Secret of the run's namespace, refreshed before its end, gone with the stand.
 - **A pool's check is in every answer.** Each statement returns who it ran for (`acl_claim`, a row only that user has,
   a file only that user may read), and the client compares. Neighbouring statements on a connection are for different
   users.
@@ -103,9 +121,9 @@ audit's price.
 
 The telemetry's resources are in a group of their own, `hugr-platform-load-telemetry`, so that a run can be looked
 into after its stand is gone; a daily cap bounds what is ingested, and `run.sh aks telemetry-down` deletes the group.
-It is
-deleted as the stand is, only later: once the report is written and the run looked into. `leftovers` names it until then. The collector's files and the report are also copied to
-`~/.cache/hugr-platform-load/<run>` before the stand's deletion.
+It is deleted as the stand is, only later: once the report is written and the run looked into. `leftovers` names it
+until then. The collector's files and the report are also copied to `~/.cache/hugr-platform-load/<run>` before the
+stand's deletion.
 
 To be proven on the small run, before the full one: the region takes OTLP (the documentation lists none); acl's
 cumulative counters and histograms arrive right (Application Insights expects delta temporality); how late a record is.
@@ -130,13 +148,14 @@ refused by the group's limit, never take the node down.
 
 1. **One of each**: every client alone, a minute; every refusal a principal must get. The load does not start on a
    failure.
-2. **Steps**: the clients' number at 1, 2 and 4 times the base, 10 minutes each, after a warm-up. Base: 16 Flight
-   readers, 4 JDBC, 6 quack, 3 pools of 8 connections, 3 people with 2 sessions each, 2 browsers, 1 dbt.
+2. **Steps**: the clients' number at 1, 2 and 4 times the base, 10 minutes each, after a warm-up; at 4 times, the
+   expansion (above). Base: 16 Flight readers, 4 JDBC, 6 quack, 3 pools of 8 connections, 3 people with 2 sessions
+   each, 2 browsers, 1 dbt.
 3. **Long**: 100 minutes at the base. Every token ends within it: Flight sessions and pools go on, a quack client is
    told to connect again and does.
-4. **Events**, during the long stage's second half, five minutes apart: a rolling restart of `users`; a node added and
-   one drained; a revoke of a held grant and of a secret's use; one tresor-server replica restarted; a node's pod
-   killed (the last: its sessions break, and only they may).
+4. **Events**, during the long stage's second half, five minutes apart: a rolling restart of `users`; a node drained
+   by hand; a revoke of a held grant and of a secret's use; one tresor-server replica restarted; a node's pod killed
+   (the last: its sessions break, and only they may).
 5. **The accounts**: the audit against the clients' records, the leftovers, the deletion.
 
 ### What the last run left unchecked
@@ -171,7 +190,8 @@ become the baseline, in this spec.
 
 ## Security
 
-- The accounts of people are test accounts without any role in the tenant or the subscription.
+- The two test users have no role in the tenant or the subscription, and are deleted with the last stand. Their
+  passwords are the owner's: the run neither sets nor sees one.
 - The storage decides what a person reads: ACLs on `people/<person>/`, no data role on the account.
 - A person's token lives in the run's state (0700) and one Secret; never in a log, an argument or an image.
 - The nodes' own secret covers the DuckLake's container only, not `people/`: an answer from there is the person's
