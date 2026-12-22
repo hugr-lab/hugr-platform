@@ -187,6 +187,11 @@ func TestDocument(t *testing.T) {
 	if got := Document(platform, group, "p", 15).NodeGroup; got != "etl-prod" {
 		t.Errorf("node_group = %q, want the group's resource group", got)
 	}
+	// spec 033: the sessions' audience, said only by a platform that names one (the golden document has none)
+	platform.Spec.Tresor.SessionAudience = "nodes-api"
+	if got := Document(platform, group, "p", 15).Tresor.SessionAudience; got != "nodes-api" {
+		t.Errorf("tresor.session_audience = %q, want the platform's", got)
+	}
 	// the interval is the pod's own (its template's), the platform's only for a pod without one
 	platform.Spec.Heartbeat.IntervalSeconds = 2
 	if got := HeartbeatSeconds(platform, map[string]string{AnnotationHeartbeat: "15"}); got != 15 {

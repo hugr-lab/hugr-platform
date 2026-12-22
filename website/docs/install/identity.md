@@ -211,7 +211,10 @@ For each group:
 ### tresor-server's issuer and the nodes' scope
 
 - tresor-server's issuer entry: `audience` tresor's API's client id, `roles_claim: roles`, no groups claim,
-  `service: {claim: azp}`.
+  `service: {claim: idtyp, equals: app, client_claim: azp}`. `azp` alone is wrong: a person's token carries it too, and
+  tresor then takes people for services and refuses their grants.
+- `idtyp` is an optional claim, set on **both** APIs' registrations (Token configuration, access token). tresor reads
+  the tokens of both: without it an application's token for the nodes would pass for a person's.
 - A node asks for tresor's token with a scope: `api://<tresor's app id>/.default`, as `global.idp.tresorScope` (or
   `platform.spec.tresor.scope`).
 
@@ -234,14 +237,97 @@ The people's tokens for the nodes then carry the nodes' API's client id as their
 
 ### The doors' secret: On-Behalf-Of
 
-On Entra the exchange is On-Behalf-Of: tresor's application is delegated the nodes' API, with admin consent
+On Entra the exchange is On-Behalf-Of, as tresor's own application
 (tresor-server's [Entra: On-Behalf-Of](https://hugr-lab.github.io/tresor-server/token-exchange/#entra-on-behalf-of-a-federated-credential)).
-`hugrInit.door.audience` is that API's client id, a GUID; the chart refuses an `api://` URI.
+Without it `hugr_door` is written and granted, and nobody can read it: tresor answers `422`, no exchange client.
 
-:::note
-The demo's AKS run does not set up On-Behalf-Of for the doors yet, and the nodes acting for their sessions
-([Sessions](#sessions-the-nodes-act-for-people)) is not covered on Entra.
-:::
+1. **tresor's API**: the delegated permission for the nodes' API, with admin consent, and a federated credential for
+   tresor-server's ServiceAccount (the issuer is the cluster's OIDC issuer, the subject
+   `system:serviceaccount:<namespace>:<tresor-server's ServiceAccount>`, the audience `api://AzureADTokenExchange`).
+2. **tresor-server**: its projected token and its issuer's `exchange`:
+
+   ```yaml
+   exchangeToken: {enabled: true, audience: "api://AzureADTokenExchange"}
+   config:
+     issuers:
+       - issuer: https://login.microsoftonline.com/<tenant>/v2.0
+         # ... audience, claims, service
+         exchange:
+           client_id: <tresor's API's client id>
+           client_auth: file
+           assertion_file: /var/run/tresor/idp-token/token
+           grant: on_behalf_of
+   ```
+
+3. **The platform**: `hugrInit.door.audience` is the nodes' API's client id, a GUID; the chart refuses an `api://` URI.
+   `firstPolicy.clients: [{name: tresor, clientID: <tresor's API's client id>}]`, as on Keycloak.
+
+An application has no user to exchange for: only a person's token for tresor reads `hugr_door`.
+
+### A user's own access to Azure storage
+
+A session reads a file in Azure storage as the person, not as the node: `read_parquet('abfss://…')` under a grant
+`AS USER`. The storage decides by the person's own roles and ACLs, and no key is stored anywhere.
+
+The node hands the session's token to tresor-server as it is. tresor-server exchanges it On-Behalf-Of, as the nodes'
+API, for a token of the storage, and proves that application by its own ServiceAccount token.
+
+What an administrator sets up once:
+
+1. **The nodes' API**: the delegated permission *Azure Storage* `user_impersonation`, with admin consent; and a
+   federated credential for tresor-server's ServiceAccount (the issuer is the cluster's OIDC issuer, the subject
+   `system:serviceaccount:<namespace>:<tresor-server's ServiceAccount>`, the audience `api://AzureADTokenExchange`).
+   A new credential takes some minutes to reach all of Entra: until then exchanges fail now and then with
+   AADSTS700211.
+2. **Both APIs**: the optional claim `idtyp`, as above.
+3. **tresor-server**: `exchangeToken`, as for the doors' secret above, and in the issuer's entry, beside its `audience`
+   and `exchange` (another client: `exchange` is not used for sessions, nor this one for the doors' secret):
+
+   ```yaml
+   sessions:
+     audience: <the nodes' API's client id>
+     exchange:
+       client_id: <the nodes' API's client id>
+       client_auth: file
+       assertion_file: /var/run/tresor/idp-token/token
+       grant: on_behalf_of
+   ```
+
+   `client_auth: azure` does not work with AKS workload identity: Entra takes no token that was itself got by a
+   federated credential (AADSTS700231).
+
+   An issuer's entry has one `sessions` audience. Of two platforms that share a tresor-server and an Entra tenant, only
+   one can use this, unless they share the nodes' API.
+
+4. **The platform**: `global.idp.sessionsAudience` (or `platform.spec.tresor.sessionAudience`), the same client id.
+   Running nodes read it at their next start.
+5. **The storage**: a data role (`Storage Blob Data Reader`) or directory ACLs for the people.
+6. **The secret and the grants**, in SQL:
+
+   ```sql
+   CREATE PERSISTENT SECRET lake IN hugr_tresor (TYPE azure, PROVIDER access_token, ACCOUNT_NAME 'corplake',
+     SCOPE 'abfss://data@corplake.dfs.core.windows.net/',
+     ACCESS_TOKEN 'mint+exchange://https://storage.azure.com?scope=https://storage.azure.com/.default');
+   CALL hugr_tresor.grant_secret('lake', 'role:analysts', ['use']);
+   ACL ADMIN GRANT FUNCTION read_parquet TABLE TO ROLE analyst AS USER;
+   ```
+
+Grant the secret to roles or groups, not to a person: Entra gives a person a different `sub` in each application.
+
+What does not work:
+
+- a native user or a service's own session: there is no Entra user to exchange for. A service's pool acting for a user
+  works, by the user's token;
+- a storage behind a policy that asks for more than the person's sign-in had, MFA for one: Entra refuses the exchange;
+- one statement longer than the storage token's life, about an hour;
+- a session longer than the token it was opened with, an hour to an hour and a half: the user's own secrets are served
+  until that token ends, and a renewed token of the client does not prolong it. The storage then refuses the read
+  (`NoAuthenticationInformation`), and the rest of the session works. Connect again. A pool acting for a user is not
+  affected: it gets access anew with each new token of the user.
+
+**Turning it on and off.** Set the audience at the nodes after every tresor-server replica runs a version that knows
+`sessions`. Before a rollback, take it away and revoke the nodes' grants: a person's own
+`DELETE /v1/delegations` does not reach the grants made through a node, an administrator's does.
 
 ### The values for Entra
 
@@ -252,6 +338,9 @@ global:
   idp:
     issuer: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0
     tresorScope: api://tresor/.default
+    tresorServiceClaim: idtyp
+    tresorServiceEquals: app
+    tresorServiceClientClaim: azp
     nodesPrincipal: role:hugr_node
 hugr-platform:
   platform:
@@ -285,6 +374,9 @@ the user's own secrets: duckdb-acl's `acl_user_call`, and a function granted `AS
   token.
 - **tresor's actor rule** names the role every group's identity carries
   ([tresor-server's configuration](./charts.md#tresor-servers-configuration)).
+
+On Entra the node hands the session's token over as it is, and tresor-server exchanges it:
+[A user's own access to Azure storage](#a-users-own-access-to-azure-storage).
 
 On Keycloak (standard token exchange):
 

@@ -7,6 +7,9 @@
 #   IDP_FEDERATION_AUDIENCE                 a node's ServiceAccount token's audience (empty: the platform's default)
 #   TRESOR_AUDIENCE, TRESOR_SCOPE           the nodes' and the seeder's tokens for tresor (the scope may be empty)
 #   TRESOR_ROLES_CLAIM, TRESOR_GROUPS_CLAIM, TRESOR_SERVICE_CLAIM   how tresor reads them (the groups claim may be empty)
+#   TRESOR_SERVICE_EQUALS                   the service claim's value (empty: the claim is on a service's tokens only)
+#   DOORS_ROLE                              who else uses the doors' secret (Entra: the person who runs the demo)
+#   SESSIONS_AUDIENCE                       the nodes hand their sessions' tokens to tresor as they are (spec 033; Entra)
 #   NODES_PRINCIPAL                         the tresor principal every node's identity is: the nodes' secrets go to it
 #   HUGR_AUDIENCE, HUGR_ROLES_CLAIM         the principals' tokens for the nodes
 #   group_client_id <g>                     the group's identity.clientID
@@ -27,6 +30,8 @@ TRESOR_SCOPE=""
 TRESOR_ROLES_CLAIM=realm_access.roles
 TRESOR_GROUPS_CLAIM=groups
 TRESOR_SERVICE_CLAIM=client_id
+SESSIONS_AUDIENCE="" # the node exchanges a session's token itself
+TRESOR_SERVICE_EQUALS="" # a person's token has no client_id
 # the nodes' identities are one Keycloak group (the owner, 2026-10-18): tresor grants to role: and group: only
 NODES_PRINCIPAL=group:hugr-nodes
 HUGR_AUDIENCE=hugr
@@ -37,6 +42,7 @@ HUGR_ROLES_CLAIM=realm_access.roles
 DEMO_DESKTOP_CLIENT=hugr-desktop
 # tresor's exchange client (spec 009): the doors' token tresor mints carries it as its azp - the policy's client tresor
 TRESOR_EXCHANGE_CLIENT=duckdb-secrets
+DOORS_ROLE="" # the administrators use hugr_door
 KC_PORT=""
 
 # the client is named by its subject: the flow sends client_id, and Keycloak's federated authentication takes only

@@ -36,6 +36,19 @@ computed from the parent's, so they are written twice there - checked here). */}
 {{- if ne (toString .Values.tresor.clusterIssuer.enabled) (toString $g.clusterIssuer.private) }}
 {{- fail "tresor.clusterIssuer.enabled must be global.clusterIssuer.private" }}
 {{- end }}
+{{- /* spec 033: a rule by azp alone takes every person for a service and refuses their grants */}}
+{{- if or (empty $g.idp.tresorServiceClaim) (and (eq $g.idp.tresorServiceClaim "azp") (empty $g.idp.tresorServiceEquals)) }}
+{{- fail "install.tresor: global.idp.tresorServiceClaim is a claim only a service's token carries, not azp alone, which a person's carries too - Keycloak: client_id (a claim mapper on the nodes' clients); Entra: idtyp with tresorServiceEquals: app and tresorServiceClientClaim: azp" }}
+{{- end }}
+{{- if $g.idp.sessionsAudience }}
+{{- $sessions := false }}
+{{- range (tpl (toYaml .Values.tresor.config) .Subcharts.tresor | fromYaml).issuers }}
+{{- if and (eq (toString .issuer) $g.idp.issuer) (eq (toString (default dict .sessions).audience) $g.idp.sessionsAudience) }}{{- $sessions = true }}{{- end }}
+{{- end }}
+{{- if not $sessions }}
+{{- fail (printf "install.tresor with global.idp.sessionsAudience: tresor.config.issuers must give the issuer %s sessions with the audience %s, or tresor refuses every session's token (website: install/identity, Microsoft Entra ID)" $g.idp.issuer $g.idp.sessionsAudience) }}
+{{- end }}
+{{- end }}
 {{- $init := printf "subject:%s|system:serviceaccount:%s:hugr-init" $g.clusterIssuer.url .Release.Namespace }}
 {{- if not (regexMatch "^(role|group):[^\\s]+$" (default "" $g.idp.nodesPrincipal)) }}
 {{- fail "install.tresor: global.idp.nodesPrincipal is the nodes' role:... or group:... in tresor, the administrators of the native users (spec 017)" }}

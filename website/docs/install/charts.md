@@ -73,7 +73,7 @@ config:
       roles_claim: <the roles claim>
       groups_claim: <the groups claim, or empty>
       ca_file: <the IdP's CA file, when it is private>
-      service: {claim: <the claim naming a service's client>}
+      service: {claim: <a claim only a service's token carries>}   # not azp alone: a person's has it - see Identity
       service_flows: [client_credentials, private_key_jwt, federated]
       # exchange: the doors' secret and the sessions - see Identity
     - issuer: https://kubernetes.default.svc.cluster.local   # kubectl get --raw /.well-known/openid-configuration
@@ -135,6 +135,9 @@ global:
   idp:
     issuer: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0
     tresorScope: api://tresor/.default
+    tresorServiceClaim: idtyp
+    tresorServiceEquals: app
+    tresorServiceClientClaim: azp
     nodesPrincipal: role:hugr_node
   clusterIssuer:
     url: https://kubernetes.default.svc.cluster.local
@@ -154,8 +157,15 @@ global:
     `api://<tresor>/.default`);
   - `nodesPrincipal`: the nodes' principal in tresor, `role:…` or `group:…`, for native users
     ([The nodes' principal](./identity.md#the-nodes-principal));
-  - `tresorAudience`, `tresorRolesClaim`, `tresorGroupsClaim`, `tresorServiceClaim`: the umbrella's own tresor's
-    issuer entry, used only with `install.tresor`.
+  - `tresorAudience`, `tresorRolesClaim`, `tresorGroupsClaim`, `tresorServiceClaim`, `tresorServiceEquals`,
+    `tresorServiceClientClaim`: the umbrella's own tresor's issuer entry, used only with `install.tresor`. The service
+    claim is required, and `azp` alone is refused: a person's token carries it too, and tresor would refuse people's
+    grants. Keycloak: `client_id`, a claim mapper on the nodes' clients. Entra: `idtyp`, `equals` `app`, client claim
+    `azp`;
+  - `sessionsAudience`: the nodes' API's client id on Entra, for a user's own secrets
+    ([A user's own access to Azure storage](./identity.md#a-users-own-access-to-azure-storage)). Empty on Keycloak.
+    The umbrella's own tresor needs the same audience in its issuer's `sessions`
+    (`charts/hugr/ci/entra-own-values.yaml`); the chart checks it.
 - **`global.clusterIssuer`**: `url`, required, the cluster's ServiceAccount issuer. `private: true` (the default) for
   the API server's own issuer (kind, a self-managed cluster); `false` for a public one (AKS, EKS, GKE).
 - **`global.duckdbVersion`**: the node's DuckDB version. The release pins the node image and its DuckDB together:

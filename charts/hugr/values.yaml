@@ -62,10 +62,19 @@ global:
     tresorAudience: ""
     tresorRolesClaim: roles
     tresorGroupsClaim: "" # groups (Keycloak); empty: none
-    # the claim tresor reads a service's (a node's) identity from: azp (Keycloak), appid or azp (Entra)
-    tresorServiceClaim: azp
+    # how tresor tells a service's token (a node's) from a person's: the claim only a service's carries - or, with
+    # tresorServiceEquals, the claim's value - and the claim naming its client (empty: azp). Keycloak: a claim mapper
+    # on the nodes' clients (client_id). Entra: idtyp, equals app, an optional claim of both APIs (spec 033). Not azp
+    # alone: a person's token carries it too. Required with install.tresor
+    tresorServiceClaim: ""
+    tresorServiceEquals: ""
+    tresorServiceClientClaim: ""
     # the scope a node asks for tresor's token, if the IdP needs one (Entra: api://<tresor>/.default)
     tresorScope: ""
+    # spec 033, Entra: the nodes' API's client id, the audience of people's tokens for the nodes. Set, a node hands a
+    # session's token to tresor as it is and tresor-server exchanges it On-Behalf-Of (its issuers[].sessions, the same
+    # audience); empty (Keycloak), the node exchanges it itself
+    sessionsAudience: ""
     # native users (spec 017): the principal every node carries in tresor, role:... or group:... (Keycloak: the
     # nodes' group; Entra: the nodes' app role). It administers the type acl_user in tresor and uses every secret of
     # it, by a rule hugr-init writes: give it to the nodes' accounts only. A type is given whole: in a tresor-server
@@ -114,6 +123,7 @@ hugr-platform:
         host: >-
           {{ default (printf "tresor.%s.svc:443" .Values.global.namespaces.tresor) .Values.global.tresor.host }}
         scope: "{{ .Values.global.idp.tresorScope }}"
+        sessionAudience: "{{ .Values.global.idp.sessionsAudience }}"
       # a kista, when there is one (spec 024: optional) - the given channel, or the own kista's: the console mounts it
       # (spec 003), and the orchestrator fetches from it as the source kista (spec 021); with none, neither is listed
       repository:
@@ -204,7 +214,10 @@ tresor:
         roles_claim: "{{ .Values.global.idp.tresorRolesClaim }}"
         groups_claim: "{{ .Values.global.idp.tresorGroupsClaim }}"
         ca_file: "{{ if .Values.global.idp.caCert }}/var/run/tresor/cas/idp.crt{{ end }}"
-        service: {claim: "{{ .Values.global.idp.tresorServiceClaim }}"}
+        service:
+          claim: "{{ .Values.global.idp.tresorServiceClaim }}"
+          equals: "{{ .Values.global.idp.tresorServiceEquals }}"
+          client_claim: "{{ .Values.global.idp.tresorServiceClientClaim }}"
         service_flows: [client_credentials, private_key_jwt, federated]
       - issuer: "{{ .Values.global.clusterIssuer.url }}"
         audience: duckdb-secrets

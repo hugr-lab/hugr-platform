@@ -1,0 +1,38 @@
+# Over own-values.yaml: its own tresor on Entra, the doors' secret (spec 009) and the nodes' sessions (spec 033) exchanged
+# On-Behalf-Of. A list is written whole: the first issuer is values.yaml's with both added, the second values.yaml's as it is
+global:
+  idp:
+    sessionsAudience: 00000000-0000-0000-0000-00000000a001 # the nodes' API's client id
+tresor:
+  exchangeToken: {enabled: true, audience: "api://AzureADTokenExchange"}
+  config:
+    issuers:
+      - issuer: "{{ .Values.global.idp.issuer }}"
+        audience: "{{ .Values.global.idp.tresorAudience }}"
+        roles_claim: "{{ .Values.global.idp.tresorRolesClaim }}"
+        service:
+          claim: "{{ .Values.global.idp.tresorServiceClaim }}"
+          equals: "{{ .Values.global.idp.tresorServiceEquals }}"
+          client_claim: "{{ .Values.global.idp.tresorServiceClientClaim }}"
+        service_flows: [client_credentials, private_key_jwt, federated]
+        # the doors' secret (spec 009): a person's token for tresor exchanged as tresor's own application
+        exchange:
+          client_id: "{{ .Values.global.idp.tresorAudience }}"
+          client_auth: file
+          assertion_file: /var/run/tresor/idp-token/token
+          grant: on_behalf_of
+        sessions:
+          audience: "{{ .Values.global.idp.sessionsAudience }}"
+          # as the nodes' API, proven by tresor-server's projected ServiceAccount token
+          exchange:
+            client_id: "{{ .Values.global.idp.sessionsAudience }}"
+            client_auth: file
+            assertion_file: /var/run/tresor/idp-token/token
+            grant: on_behalf_of
+      - issuer: "{{ .Values.global.clusterIssuer.url }}"
+        audience: duckdb-secrets
+        ca_file: "{{ if .Values.global.clusterIssuer.private }}/var/run/tresor/cluster/ca.crt{{ end }}"
+        discovery_token_file: "{{ if .Values.global.clusterIssuer.private }}/var/run/tresor/cluster/token{{ end }}"
+        service: {claim: kubernetes.io, client_claim: sub}
+        role_rules:
+          - {subject: "system:serviceaccount:{{ .Release.Namespace }}:hugr-platform", roles: [hugr-orchestrator]}

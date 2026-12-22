@@ -7,6 +7,7 @@ in an environment variable.
 
 The service holds one pool of sessions as itself. Each call carries its user's token (`x-acl-act-as`), and the node runs
 the statement with that user's rights ([The front](../connect/front.md)). A call that names no user reads nothing.
+The clients for Go, Python and Java have such a pool: [A service's pool](../clients/pools.md).
 
 ## Name it at install
 

@@ -11,10 +11,11 @@ IDP_NAME=Entra
 IDP_FEDERATION_AUDIENCE="" # the platform's default, api://AzureADTokenExchange
 TRESOR_ROLES_CLAIM=roles
 TRESOR_GROUPS_CLAIM=""
-TRESOR_SERVICE_CLAIM=azp
+# spec 033: an application's token says idtyp app; azp alone is on a person's too
+TRESOR_SERVICE_CLAIM=idtyp
+TRESOR_SERVICE_EQUALS=app
 NODES_PRINCIPAL=role:hugr_node
-# tresor's On-Behalf-Of for the doors (spec 009) is not set up on Entra yet: no exchange client, no policy client
-TRESOR_EXCHANGE_CLIENT=""
+DOORS_ROLE=demo_doors # a role of tresor's app for the person: hugr_door is theirs to use (spec 009)
 HUGR_ROLES_CLAIM=roles
 
 entra_get() { cat "$WORK/entra/$1" 2>/dev/null || true; }
@@ -24,6 +25,8 @@ entra_vars() {
 	TRESOR_AUDIENCE="$(entra_get app-tresor)"
 	TRESOR_SCOPE="api://$TRESOR_AUDIENCE/.default"
 	HUGR_AUDIENCE="$(entra_get app-hugr)"
+	TRESOR_EXCHANGE_CLIENT="$TRESOR_AUDIENCE" # the doors' secret (spec 009): On-Behalf-Of as tresor's own app
+	SESSIONS_AUDIENCE="$HUGR_AUDIENCE" # spec 033: people's tokens for the nodes go to tresor as they are
 }
 entra_vars
 
@@ -53,7 +56,7 @@ entra_app() {
 	app="$(entra_get "app-$name")"
 	if [ -z "$app" ]; then
 		roles="$(python3 -c 'import json, sys, uuid
-print(json.dumps([{"allowedMemberTypes": ["Application"], "description": r, "displayName": r, "isEnabled": True,
+print(json.dumps([{"allowedMemberTypes": ["Application", "User"], "description": r, "displayName": r, "isEnabled": True,
                    "value": r, "id": str(uuid.uuid4())} for r in sys.argv[1:]]))' "$@")"
 		app="$(az ad app create --display-name "$ENTRA_PREFIX-$RUN_ID-$name" --sign-in-audience AzureADMyOrg \
 			--app-roles "$roles" --query appId -o tsv)" || fail "the app registration $ENTRA_PREFIX-$RUN_ID-$name"
@@ -62,10 +65,12 @@ print(json.dumps([{"allowedMemberTypes": ["Application"], "description": r, "dis
 	app_object() { object="$(az ad app show --id "$app" --query id -o tsv)" && [ -n "$object" ]; }
 	eventually 120 "the app $name in Graph" app_object
 	entra_put "object-$name" "$object"
-	# its tokens are v2 (the issuer .../v2.0, the audience the app id), its identifier api://<app id>
+	# its tokens are v2 (the issuer .../v2.0, the audience the app id), its identifier api://<app id>; an application's
+	# say idtyp app (tresor's service rule, spec 033)
 	patched() {
 		graph PATCH "applications/$object" --headers Content-Type=application/json --body "{
 			\"identifierUris\": [\"api://$app\"], \"api\": {\"requestedAccessTokenVersion\": 2},
+			\"optionalClaims\": {\"accessToken\": [{\"name\": \"idtyp\"}]},
 			\"tags\": [\"purpose=$ENTRA_PREFIX\", \"run=$RUN_ID\", \"expires=$(days_from_now 1 date)\"]}" -o none
 	}
 	eventually 120 "the app $name's identifier and token version" patched
@@ -95,6 +100,65 @@ entra_assign() {
 			--body "{\"principalId\": \"$principal\", \"resourceId\": \"$resource\", \"appRoleId\": \"$role\"}" -o none
 	}
 	eventually 180 "the role $3 of $2 assigned" assign
+}
+# entra_person_app <name> <the cluster's issuer> <the API it exchanges for: a service principal's object id> <scope>: the
+# app exchanges one person's tokens On-Behalf-Of. It is proven by tresor-server's ServiceAccount token (the app trusts the
+# cluster's issuer; a managed identity between them is refused, AADSTS700231: its token was got by a federated credential
+# itself). The person is whoever runs the demo, signed in with az - the consent is theirs alone, not the tenant's.
+ENTRA_STORAGE=e406a681-f3d4-42a8-90b6-c2b029497af1 # Azure Storage, Microsoft's own application
+ENTRA_AZ_CLI=04b07795-8ddb-461a-bbee-02f9e1bf7b46  # the Azure CLI's, which asks for the person's token
+entra_person_app() {
+	local app object scope
+	app="$(entra_get "app-$1")" object="$(entra_get "object-$1")"
+	[ -n "$(az ad app federated-credential list --id "$app" --query "[?name=='tresor'].name" -o tsv)" ] ||
+		az ad app federated-credential create --id "$app" -o none --parameters "{\"name\": \"tresor\",
+			\"issuer\": \"$2\", \"audiences\": [\"api://AzureADTokenExchange\"],
+			\"subject\": \"system:serviceaccount:$TRESOR_NS:tresor\"}" ||
+		fail "the app $1 trusts tresor-server's ServiceAccount"
+	scope="$(az ad app show --id "$app" --query "api.oauth2PermissionScopes[?value=='access'].id | [0]" -o tsv)"
+	if [ -z "$scope" ]; then
+		scope="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+		graph PATCH "applications/$object" --headers Content-Type=application/json -o none --body "{\"api\": {
+			\"requestedAccessTokenVersion\": 2, \"oauth2PermissionScopes\": [{\"id\": \"$scope\", \"value\": \"access\",
+			\"type\": \"Admin\", \"isEnabled\": true, \"adminConsentDisplayName\": \"access\",
+			\"adminConsentDescription\": \"access\"}]}}" || fail "the app $1's scope"
+	fi
+	# the scope reaches Graph's own check in a while
+	cli_allowed() {
+		graph PATCH "applications/$object" --headers Content-Type=application/json -o none --body "{\"api\": {
+			\"preAuthorizedApplications\": [{\"appId\": \"$ENTRA_AZ_CLI\", \"delegatedPermissionIds\": [\"$scope\"]}]}}"
+	}
+	eventually 120 "the Azure CLI may ask for a person's token for $1" cli_allowed
+	[ -n "$(graph GET "servicePrincipals/$(entra_get "sp-$1")/oauth2PermissionGrants" --query 'value[0].id' -o tsv)" ] ||
+		graph POST oauth2PermissionGrants --headers Content-Type=application/json -o none --body "{
+			\"clientId\": \"$(entra_get "sp-$1")\", \"consentType\": \"Principal\", \"principalId\": \"$(entra_get person)\",
+			\"resourceId\": \"$3\", \"scope\": \"$4\"}" || fail "the person's consent for $1"
+}
+# entra_sessions <the cluster's issuer>: a session's token exchanged, as the nodes' app, for Azure storage's (spec 033)
+entra_sessions() {
+	local person storage
+	person="$(az ad signed-in-user show --query id -o tsv)" || fail "the person signed in with az"
+	entra_put person "$person"
+	storage="$(az ad sp show --id "$ENTRA_STORAGE" --query id -o tsv)" || fail "Azure Storage's service principal"
+	entra_person_app hugr "$1" "$storage" user_impersonation
+	entra_assign "entra_get person" hugr analyst_a
+}
+# entra_doors <the cluster's issuer>: the person's token for tresor exchanged, as tresor's app, for the nodes' (spec 009)
+entra_doors() {
+	entra_person_app tresor "$1" "$(entra_get sp-hugr)" access
+	entra_assign "entra_get person" tresor "$DOORS_ROLE"
+}
+# person_token [the app, its role]: the signed-in person's token for the nodes in the run's secrets (for another app: that
+# one's, person-token-<app>), once it carries the role
+person_token() {
+	local app="${1:-hugr}" file="$WORK/secrets/person-token${1:+-$1}"
+	(umask 077 && az account get-access-token --tenant "$(entra_get tenant)" --scope "api://$(entra_get "app-$app")/access" \
+		--query accessToken -o tsv 2>/dev/null | tr -d '\n' >"$file.new")
+	python3 -c 'import base64, json, sys
+part = open(sys.argv[1]).read().split(".")[1]
+claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+sys.exit(0 if sys.argv[2] in claims.get("roles", []) and "idtyp" not in claims else 1)' "$file.new" "${2:-analyst_a}" 2>/dev/null &&
+		mv "$file.new" "$file"
 }
 identity_principal() { azs identity show -g "$AKS_RG" -n "hugr-node-$1" --query principalId -o tsv; }
 principal_sp() { entra_get "sp-$1"; }
@@ -134,8 +198,8 @@ install_idp() {
 	entra_put tenant "$(az account show --query tenantId -o tsv)"
 	oidc="$(azs aks show -g "$AKS_RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv)"
 	[ -n "$oidc" ] || fail "the cluster has no OIDC issuer"
-	entra_app tresor hugr_node demo_seeder
-	entra_app hugr analyst_a analyst_b platform_admin node_breakglass
+	entra_app tresor hugr_node demo_seeder "$DOORS_ROLE"
+	entra_app hugr analyst_a analyst_b platform_admin node_breakglass mcp_pool
 	entra_resource tresor
 	entra_resource hugr
 	for g in "${IDENTITIES_[@]}"; do
@@ -145,13 +209,13 @@ install_idp() {
 				fail "the managed identity hugr-node-$g"
 		fi
 		entra_put "identity-$g" "$(azs identity show -g "$AKS_RG" -n "hugr-node-$g" --query clientId -o tsv)"
-		azs identity federated-credential show -g "$AKS_RG" --identity-name "hugr-node-$g" -n sa -o none 2>/dev/null ||
-			azs identity federated-credential create -g "$AKS_RG" --identity-name "hugr-node-$g" -n sa -o none \
+		azs identity federated-credential show -g "$AKS_RG" --identity-name "hugr-node-$g" -n serviceaccount -o none 2>/dev/null ||
+			azs identity federated-credential create -g "$AKS_RG" --identity-name "hugr-node-$g" -n serviceaccount -o none \
 				--issuer "$oidc" --subject "system:serviceaccount:hugr:hugr-node-$g" \
 				--audiences api://AzureADTokenExchange || fail "the federated credential of hugr-node-$g"
 		entra_assign "identity_principal $g" tresor hugr_node
 	done
-	for principal in seeder analyst-a analyst-b admin breakglass; do
+	for principal in seeder analyst-a analyst-b admin breakglass pool; do
 		entra_principal "$principal"
 	done
 	entra_assign "principal_sp seeder" tresor demo_seeder
@@ -159,6 +223,9 @@ install_idp() {
 	entra_assign "principal_sp analyst-b" hugr analyst_b
 	entra_assign "principal_sp admin" hugr platform_admin
 	entra_assign "principal_sp breakglass" hugr node_breakglass
+	entra_assign "principal_sp pool" hugr mcp_pool
+	entra_sessions "$oidc"
+	entra_doors "$oidc"
 	entra_vars
 	# an assignment reaches the tokens in a while: every principal's is waited for
 	eventually 300 "the seeder's token for tresor carries demo_seeder" entra_token_has seeder "$TRESOR_SCOPE" demo_seeder

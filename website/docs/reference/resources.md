@@ -50,6 +50,7 @@ when they are left unset.
 | `clusterIssuer.private` | boolean | Only the API server publishes its keys (kind, a self-managed cluster): the nodes' pods then mount a ServiceAccount token for the API server and the cluster's CA, and read the keys with them. Default false. |
 | `tresor.host` | string, required | tresor-server's `host:port`. |
 | `tresor.scope` | string | The OAuth scope a node asks the IdP for, for tresor's token, if the IdP needs one. |
+| `tresor.sessionAudience` | string | The audience of people's tokens for the nodes. Set, a node hands a session's token to tresor as it is, and tresor-server exchanges it (Entra). Empty, the node exchanges it at the IdP first (Keycloak). Nodes read it at their start. |
 | `operator.identity.clientID` | string | The operator's workload identity in the IdP, federated from its ServiceAccount, for its reads on the nodes. |
 | `operator.tresorRole` | string | The role tresor gives the operator's ServiceAccount; the secrets the orchestrator reads grant it `use`. Default `hugr-orchestrator`. |
 | `repository.name` | string | The kista repository's name. Default `hugr`. |

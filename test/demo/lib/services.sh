@@ -37,7 +37,7 @@ service_cas() {
 	local idp=()
 	[ "$IDP_NAME" != Keycloak ] || idp=(--from-file=idp.crt="$WORK/ca.crt")
 	k -n "$1" create secret generic hugr-cas --from-file=database.crt="$WORK/ca.crt" \
-		--from-file=vault.crt="$WORK/ca.crt" "${idp[@]}" >/dev/null || fail "$1's CAs"
+		--from-file=vault.crt="$WORK/ca.crt" ${idp[@]+"${idp[@]}"} >/dev/null || fail "$1's CAs"
 }
 
 tresor_values() {
@@ -51,8 +51,8 @@ tlsSecret: tresor-tls
 service: {port: 443}
 clusterIssuer: {enabled: $private}
 vaultToken: {enabled: true, audience: vault}
-$([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
-exchangeToken: {enabled: true, audience: "$IDP_FEDERATION_AUDIENCE"}
+$([ -z "$TRESOR_EXCHANGE_CLIENT$SESSIONS_AUDIENCE" ] || cat <<EXCHANGE
+exchangeToken: {enabled: true, audience: "${IDP_FEDERATION_AUDIENCE:-api://AzureADTokenExchange}"}
 EXCHANGE
 )
 env:
@@ -89,8 +89,20 @@ config:
       roles_claim: "$TRESOR_ROLES_CLAIM"
       groups_claim: "$TRESOR_GROUPS_CLAIM"
       ca_file: "$([ "$IDP_NAME" != Keycloak ] || echo /var/run/tresor/cas/idp.crt)"
-      service: {claim: "$TRESOR_SERVICE_CLAIM"}
+      service: {claim: "$TRESOR_SERVICE_CLAIM", equals: "$TRESOR_SERVICE_EQUALS"}
       service_flows: [client_credentials, private_key_jwt, federated]
+$([ -z "$SESSIONS_AUDIENCE" ] || cat <<SESSIONS
+      # spec 033: a session's token, as the nodes hand it over, exchanged On-Behalf-Of as the nodes' API - proven by
+      # tresor-server's projected ServiceAccount token, no secret
+      sessions:
+        audience: "$SESSIONS_AUDIENCE"
+        exchange:
+          client_id: "$SESSIONS_AUDIENCE"
+          client_auth: file
+          assertion_file: /var/run/tresor/idp-token/token
+          grant: on_behalf_of
+SESSIONS
+)
 $([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
       # the doors' secret (spec 009): a token minted for its reader, the service authenticated by its own projected
       # ServiceAccount token - no secret
@@ -98,7 +110,7 @@ $([ -z "$TRESOR_EXCHANGE_CLIENT" ] || cat <<EXCHANGE
         client_id: "$TRESOR_EXCHANGE_CLIENT"
         client_auth: file
         assertion_file: /var/run/tresor/idp-token/token
-        omit_client_id: true
+$(if [ "$IDP_NAME" = Keycloak ]; then echo "        omit_client_id: true"; else echo "        grant: on_behalf_of"; fi)
 EXCHANGE
 )
     - issuer: "$CLUSTER_ISSUER"
