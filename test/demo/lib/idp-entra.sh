@@ -14,6 +14,7 @@ TRESOR_GROUPS_CLAIM=""
 # spec 033: an application's token says idtyp app; azp alone is on a person's too
 TRESOR_SERVICE_CLAIM=idtyp
 TRESOR_SERVICE_EQUALS=app
+TRESOR_SERVICE_CLIENT_CLAIM=azp
 NODES_PRINCIPAL=role:hugr_node
 DOORS_ROLE=demo_doors # a role of tresor's app for the person: hugr_door is theirs to use (spec 009)
 HUGR_ROLES_CLAIM=roles

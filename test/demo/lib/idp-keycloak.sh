@@ -32,6 +32,7 @@ TRESOR_GROUPS_CLAIM=groups
 TRESOR_SERVICE_CLAIM=client_id
 SESSIONS_AUDIENCE="" # the node exchanges a session's token itself
 TRESOR_SERVICE_EQUALS="" # a person's token has no client_id
+TRESOR_SERVICE_CLIENT_CLAIM=client_id # azp names the node in a token the node exchanged for an application
 # the nodes' identities are one Keycloak group (the owner, 2026-10-18): tresor grants to role: and group: only
 NODES_PRINCIPAL=group:hugr-nodes
 HUGR_AUDIENCE=hugr

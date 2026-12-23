@@ -78,7 +78,7 @@ renders "a service next to the platform is the first policy's" 'serviceAccount: 
 # spec 024: hugr_node from hugr-node's repository on GitHub Pages, the image's release; kista optional
 renders "hugr_node's source is hugr-node's repository" '^    - name: hugr$'
 renders "the source hugr is hugr-node's GitHub Pages" '^      url: https://hugr-lab[.]github[.]io/hugr-node/repository$'
-renders "hugr_node comes from the source hugr, the image's release" '^      version: v0[.]6[.]10$'
+renders "hugr_node comes from the source hugr, the image's release" '^      version: v0[.]6[.]12$'
 render --set global.repository.prefix= >"$OUT" || fail "no kista: the render failed"
 ! grep -Eq '^    - name: kista$|^  repository:$' "$OUT" || fail "no kista: the platform still lists one"
 grep -Eq '^      url: https://hugr-lab[.]github[.]io/hugr-node/repository$' "$OUT" || fail "no kista: no source hugr"
@@ -93,6 +93,10 @@ refuses "a channel over http" "the channel's https prefix" --set global.reposito
 own() { renders "$@" -f "$OWN"; }
 own "its own tresor tells a service by idtyp (Entra)" '^        equals: app$'
 own "a claim only a service carries needs no value (Keycloak)" '^        claim: client_id$' \
+	--set global.idp.tresorServiceClaim=client_id --set global.idp.tresorServiceEquals= \
+	--set global.idp.tresorServiceClientClaim=
+own "Keycloak: an application is named by client_id, never by the node that exchanged its token" \
+	'^        client_claim: client_id$' \
 	--set global.idp.tresorServiceClaim=client_id --set global.idp.tresorServiceEquals= \
 	--set global.idp.tresorServiceClientClaim=
 refuses "azp alone as the service's claim" "not azp alone" -f "$OWN" --set global.idp.tresorServiceClaim=azp \

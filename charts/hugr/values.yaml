@@ -63,7 +63,8 @@ global:
     tresorRolesClaim: roles
     tresorGroupsClaim: "" # groups (Keycloak); empty: none
     # how tresor tells a service's token (a node's) from a person's: the claim only a service's carries - or, with
-    # tresorServiceEquals, the claim's value - and the claim naming its client (empty: azp). Keycloak: a claim mapper
+    # tresorServiceEquals, the claim's value - and the claim naming its client (empty: azp, or client_id beside the claim client_id: azp names
+    # the node in a token the node exchanged for an application). Keycloak: a claim mapper
     # on the nodes' clients (client_id). Entra: idtyp, equals app, an optional claim of both APIs (spec 033). Not azp
     # alone: a person's token carries it too. Required with install.tresor
     tresorServiceClaim: ""
@@ -108,10 +109,10 @@ hugr-platform:
       node:
         # the node the release pins, its DuckDB global.duckdbVersion (hugr-node v0.4.0: DuckDB v2.0.0); its catalog
         # schema (catalogSchema, catalogMinReader) is hugr-platform's value of the same release
-        image: ghcr.io/hugr-lab/hugr-node:v0.6.10
+        image: ghcr.io/hugr-lab/hugr-node:v0.6.12
         duckdbVersion: "{{ .Values.global.duckdbVersion }}"
         # spec 024: hugr_node from hugr-node's repository (GitHub Pages, hugr-node spec 058), the image's release
-        extension: {source: hugr, version: v0.6.10}
+        extension: {source: hugr, version: v0.6.12}
       idp:
         issuer: "{{ .Values.global.idp.issuer }}"
       # spec 031: the services next to the platform prove themselves with its tokens
@@ -217,7 +218,7 @@ tresor:
         service:
           claim: "{{ .Values.global.idp.tresorServiceClaim }}"
           equals: "{{ .Values.global.idp.tresorServiceEquals }}"
-          client_claim: "{{ .Values.global.idp.tresorServiceClientClaim }}"
+          client_claim: '{{ .Values.global.idp.tresorServiceClientClaim | default (ternary "client_id" "" (eq .Values.global.idp.tresorServiceClaim "client_id")) }}'
         service_flows: [client_credentials, private_key_jwt, federated]
       - issuer: "{{ .Values.global.clusterIssuer.url }}"
         audience: duckdb-secrets

@@ -89,7 +89,7 @@ config:
       roles_claim: "$TRESOR_ROLES_CLAIM"
       groups_claim: "$TRESOR_GROUPS_CLAIM"
       ca_file: "$([ "$IDP_NAME" != Keycloak ] || echo /var/run/tresor/cas/idp.crt)"
-      service: {claim: "$TRESOR_SERVICE_CLAIM", equals: "$TRESOR_SERVICE_EQUALS"}
+      service: {claim: "$TRESOR_SERVICE_CLAIM", equals: "$TRESOR_SERVICE_EQUALS", client_claim: "$TRESOR_SERVICE_CLIENT_CLAIM"}
       service_flows: [client_credentials, private_key_jwt, federated]
 $([ -z "$SESSIONS_AUDIENCE" ] || cat <<SESSIONS
       # spec 033: a session's token, as the nodes hand it over, exchanged On-Behalf-Of as the nodes' API - proven by

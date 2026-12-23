@@ -122,6 +122,9 @@ What it takes:
      here `read_parquet`. The view declares its columns: its shape is the reader's, so it cannot be probed where it is
      written.
 
+On Azure the secret holds no key: the ETL's application reads with its own token, see
+[An application's own access to Azure storage](../install/identity.md#an-applications-own-access-to-azure-storage).
+
 A call in the user's context needs a session. A quack `ATTACH` has one. A gateway's per-statement prefix
 (`ACL ROLE`, `ACL TOKEN`) has none, and the call is refused there.
 
