@@ -216,3 +216,17 @@ func TestWriteAvoidsPartialNodes(t *testing.T) {
 		t.Errorf("another group's node down: %d %v", code, out)
 	}
 }
+
+// TestGrantedSourceSet: a set that follows the grants (hugr-node spec 071) reads as granted - no list, not all.
+func TestGrantedSourceSet(t *testing.T) {
+	items := &Result{Columns: []string{"scope", "kind", "name", "spec"}, Rows: [][]any{
+		{"web", "sources", "sources", []any{map[string]any{"key": "all", "value": "true"}}},
+		{"etl", "sources", "sources", []any{map[string]any{"key": "granted", "value": "true"}}},
+	}}
+	if set := sourceSetOf(items, "etl"); set == nil || !set.Granted || set.All || set.Lazy || len(set.Names) != 0 {
+		t.Errorf("the granted set: %+v", set)
+	}
+	if set := sourceSetOf(items, "web"); set == nil || set.Granted || !set.All {
+		t.Errorf("another group's set: %+v", set)
+	}
+}

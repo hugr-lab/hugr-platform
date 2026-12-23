@@ -74,7 +74,7 @@ export function changeOf(action: Action, f: Partial<ProfileChange>, group?: stri
   if (action === 'detach') keep(['alias', 'cascade', 'force'])
   if (action === 'set') keep(['setting', 'value'])
   if (action === 'reset') keep(['setting'])
-  if (action === 'sources') keep(f.all ? ['all', 'lazy', 'idle'] : ['sources', 'lazy', 'idle'])
+  if (action === 'sources') keep(f.granted ? ['granted', 'lazy', 'idle'] : f.all ? ['all', 'lazy', 'idle'] : ['sources', 'lazy', 'idle'])
   if (action === 'add-script' || action === 'alter-script')
     keep(['script', 'place', ...(f.place === 'after_source' ? ['source' as const] : []), 'sql', 'onError', 'comment'])
   if (action === 'drop-script') keep(['script'])
@@ -112,6 +112,7 @@ export function changeProblem(c: ProfileChange): string | undefined {
       return bare.test(c.setting ?? '') ? undefined : 'Name the setting.'
     case 'sources':
       if (!c.group) return 'A source set is a group\'s.'
+      if (c.granted) return lazyProblem(c)
       if (c.all) return c.lazy ? lazyProblem(c) : 'Every source attached at once is no set: reset the group\'s set instead.'
       if ((c.sources ?? []).length === 0) return 'Pick the sources the group\'s nodes attach.'
       if ((c.sources ?? []).some((d) => !sourceName(d))) return 'A source is named by its alias.'

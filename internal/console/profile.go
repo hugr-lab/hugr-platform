@@ -45,6 +45,8 @@ type ProfileChange struct {
 	// a group's source set: the aliases its nodes attach, or All (every source, which only LAZY makes a set)
 	Sources []string `json:"sources,omitempty"`
 	All     bool     `json:"all,omitempty"`
+	// Granted: the set is what the group's roles are granted, kept by the nodes (hugr-node spec 071)
+	Granted bool `json:"granted,omitempty"`
 	// a setting's
 	Setting string `json:"setting,omitempty"`
 	Value   string `json:"value,omitempty"`
@@ -221,13 +223,15 @@ func (c ProfileChange) statement() (string, error) {
 		b.WriteString("CLUSTER RESET ")
 		err = name("the setting", c.Setting)
 	case "sources":
-		// SET SOURCES (a, b) | ALL [LAZY [IDLE '…']] IN GROUP g: a group's, never the cluster's
+		// SET SOURCES (a, b) | ALL | GRANTED [LAZY [IDLE '…']] IN GROUP g: a group's, never the cluster's
 		b.WriteString("CLUSTER SET SOURCES ")
 		switch {
 		case c.Group == "":
 			err = errors.New("a source set is a group's: name the group")
-		case c.All && len(c.Sources) > 0:
-			err = errors.New("a set is either the sources it lists or all")
+		case c.All && len(c.Sources) > 0, c.Granted && (c.All || len(c.Sources) > 0):
+			err = errors.New("a set is one of the sources it lists, all, or the granted ones")
+		case c.Granted:
+			b.WriteString("GRANTED")
 		case c.All && !c.Lazy:
 			err = errors.New("every source attached at once is no set: reset the group's set instead")
 		case c.All:
