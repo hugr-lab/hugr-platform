@@ -54,7 +54,7 @@ install_sources() {
 		fail "the Adventure Works scripts"
 	ca_cert api api.sources.svc api
 	tls_secret "$SOURCES_NS" api-tls api >/dev/null
-	k apply -f - >/dev/null <<YAML
+	placed <<YAML | k apply -f - >/dev/null
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: pg-init, namespace: $SOURCES_NS}
@@ -223,7 +223,7 @@ metadata: {name: api, namespace: $SOURCES_NS}
 spec: {selector: {app: api}, ports: [{port: 8443}]}
 YAML
 	if [ "${LOAD_MSSQL:-1}" = 1 ]; then
-		k apply -f - >/dev/null <<YAML
+		placed <<YAML | k apply -f - >/dev/null
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: mssql, namespace: $SOURCES_NS}
@@ -271,7 +271,7 @@ load_job() {
 	k -n "$SOURCES_NS" create secret generic "$name" --from-file=job.sql="$sql" >/dev/null
 	rm -f "$sql"
 	k -n "$SOURCES_NS" delete job "$name" --ignore-not-found --wait >/dev/null
-	k apply -f - >/dev/null <<YAML
+	placed <<YAML | k apply -f - >/dev/null
 apiVersion: batch/v1
 kind: Job
 metadata: {name: $name, namespace: $SOURCES_NS}
@@ -296,9 +296,13 @@ spec:
         - {name: ca, secret: {secretName: api-ca}}
         - {name: home, emptyDir: {}}
 YAML
-	local done=1
-	k -n "$SOURCES_NS" wait --for=condition=complete "job/$name" --timeout="${LOAD_JOB_TIMEOUT:-1200s}" >/dev/null 2>&1 ||
-		done=""
+	# either end is an end: a failed Job is not waited for till the timeout
+	local done="" ended="" until=$((SECONDS + $(tr -d s <<<"${LOAD_JOB_TIMEOUT:-1200s}")))
+	while [ -z "$ended" ] && [ "$SECONDS" -lt "$until" ]; do
+		sleep 3
+		ended="$(k -n "$SOURCES_NS" get job "$name" -o jsonpath='{.status.conditions[?(@.status=="True")].type}' 2>/dev/null)" || true
+	done
+	case "$ended" in *Complete*) done=1 ;; esac
 	k -n "$SOURCES_NS" delete secret "$name" --ignore-not-found >/dev/null
 	k -n "$SOURCES_NS" logs "job/$name" >"$WORK/$name.log" 2>&1 || true
 	if [ -z "$done" ]; then
@@ -322,7 +326,7 @@ load_sources() {
 	k -n "$SOURCES_NS" create secret generic api-ca --from-file=ca.crt="$WORK/ca.crt" >/dev/null
 	# the buckets
 	k -n "$SOURCES_NS" delete job s3-buckets --ignore-not-found --wait >/dev/null
-	k apply -f - >/dev/null <<YAML
+	placed <<YAML | k apply -f - >/dev/null
 apiVersion: batch/v1
 kind: Job
 metadata: {name: s3-buckets, namespace: $SOURCES_NS}

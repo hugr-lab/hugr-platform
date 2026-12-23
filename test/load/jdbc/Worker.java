@@ -27,6 +27,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
 
 /**
  * Spec 020's JDBC clients: LOAD_USERS virtual users of one principal over acl-clients' driver (jdbc:acl, flow=token),
@@ -73,6 +74,17 @@ public class Worker {
 			}
 		}
 		TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+		// the system's roots beside the run's CA: Entra's token endpoint
+		tmf.init((KeyStore) null);
+		int n = 0;
+		for (var tm : tmf.getTrustManagers()) {
+			if (tm instanceof X509TrustManager x) {
+				for (var cert : x.getAcceptedIssuers()) {
+					ks.setCertificateEntry("system" + n++, cert);
+				}
+			}
+		}
+		tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
 		tmf.init(ks);
 		SSLContext ssl = SSLContext.getInstance("TLS");
 		ssl.init(null, tmf.getTrustManagers(), null);
@@ -83,6 +95,10 @@ public class Worker {
 	static String token(HttpClient http, String url, String client, String secret) throws Exception {
 		String body = "grant_type=client_credentials&client_id=" + URLEncoder.encode(client, StandardCharsets.UTF_8)
 		    + "&client_secret=" + URLEncoder.encode(secret, StandardCharsets.UTF_8);
+		String scope = System.getenv("LOAD_TOKEN_SCOPE");
+		if (scope != null && !scope.isEmpty()) {
+			body += "&scope=" + URLEncoder.encode(scope, StandardCharsets.UTF_8);
+		}
 		HttpResponse<String> answer = http.send(HttpRequest.newBuilder(URI.create(url))
 		    .header("Content-Type", "application/x-www-form-urlencoded")
 		    .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());

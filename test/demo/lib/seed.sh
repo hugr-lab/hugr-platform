@@ -78,7 +78,7 @@ spec:
             items: [{key: duckdb-extension-repo.json, path: .well-known/duckdb-extension-repo.json}]
 YAML
 	local done=1
-	k -n "$ns" wait --for=condition=complete "job/$name" --timeout=300s >/dev/null 2>&1 || done=""
+	k -n "$ns" wait --for=condition=complete "job/$name" --timeout="${TRESOR_JOB_TIMEOUT:-300s}" >/dev/null 2>&1 || done=""
 	# the SQL is needed no longer than its Job: the Secret holding the run's passwords goes, whatever the outcome
 	k -n "$ns" delete secret "$name" --ignore-not-found >/dev/null
 	k -n "$ns" logs "job/$name" >"$WORK/$name.log" 2>&1 || true

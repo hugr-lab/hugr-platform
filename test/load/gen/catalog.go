@@ -5,8 +5,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,9 +20,15 @@ import (
 // CatalogCycle: what the administrator does each cycle. {i} in a statement is the cycle's number; in Revoke, Probe
 // and Drop it is the number of the cycle taken back (Keep cycles before).
 type CatalogCycle struct {
-	Admin  Principal `json:"admin"`  // its session is kept by a cookie
-	Reader Principal `json:"reader"` // a session per call: the front seats each try anew
-	CycleS int       `json:"cycle_s"`
+	Name    string    `json:"name,omitempty"`
+	Admin   Principal `json:"admin"`  // its session is kept by a cookie
+	Reader  Principal `json:"reader"` // a session per call: the front seats each try anew
+	CycleS  int       `json:"cycle_s"`
+	CycleMs int       `json:"cycle_ms,omitempty"` // the pace, when a second is too long
+	// Immediate: what a cycle published it takes back itself, once the reader saw it (Keep is not used)
+	Immediate bool `json:"immediate,omitempty"`
+	// StaleS: a statement begun later than this after a revoke must not be answered (0: measured only)
+	StaleS int `json:"stale_s,omitempty"`
 	// VisibleS bounds a wait for the reader: to see a published catalog, or to be refused a revoked one
 	VisibleS int `json:"visible_s"`
 	// VisibleTries: the answers in a row that count as "every node has it" (a try lands where the front seats it)
@@ -29,7 +37,8 @@ type CatalogCycle struct {
 	// Cycles: at most this many (0: as many as the load's time holds)
 	Cycles  int      `json:"cycles,omitempty"`
 	Publish []string `json:"publish"`
-	// Check: the reader's statement, its one value Expect once the catalog and its grants reached the node
+	// Check: the reader's statement, its one value Expect once the catalog and its grants reached the node; none: the
+	// cycle is written and nobody is asked
 	Check  string   `json:"check"`
 	Expect string   `json:"expect"`
 	Revoke []string `json:"revoke"`
@@ -40,12 +49,14 @@ type CatalogCycle struct {
 
 // CatalogReport: the cycles over the run
 type CatalogReport struct {
+	Name       string             `json:"name,omitempty"`
 	Cycles     int                `json:"cycles"`
 	Failed     int                `json:"failed"`
 	Publish    map[string]float64 `json:"publish_ms"`
 	Visible    map[string]float64 `json:"visible_ms"`     // the first answer
 	VisibleAll map[string]float64 `json:"visible_all_ms"` // VisibleTries answers in a row
 	Revoked    map[string]float64 `json:"revoked_ms"`     // VisibleTries refusals in a row
+	Stale      map[string]float64 `json:"stale_ms"`       // from a revoke to the last statement begun and still answered
 	Tries      map[string]int     `json:"tries"`
 	Details    []string           `json:"details,omitempty"`
 }
@@ -59,16 +70,21 @@ const (
 	tryReadable = "still_readable" // a revoked catalog read
 )
 
-// Fill: a statement of the cycle with its number
-func Fill(sql string, n int) string { return strings.ReplaceAll(sql, "{i}", strconv.Itoa(n)) }
+// Fill: a statement of the cycle with its number; what it picks at random ({rand:}, {object:}) is the same in every
+// statement of the cycle
+func Fill(sql string, n int) string {
+	return Render(strings.ReplaceAll(sql, "{i}", strconv.Itoa(n)), rand.New(rand.NewPCG(uint64(n), 34)))
+}
 
 // Await: try until want holds `inRow` times in a row, or until the deadline. It answers the time to the first success
-// and to the last of the row (both 0 when the row was never reached), and counts every try by its outcome.
+// and to the last of the row (both 0 when the row was never reached), when the last try with another outcome began, and
+// counts every try by its outcome.
 func Await(try func() string, want string, inRow int, deadline time.Duration, pause time.Duration,
-	tries map[string]int) (first, all time.Duration, ok bool) {
+	tries map[string]int) (first, all, stale time.Duration, ok bool) {
 	started := time.Now()
 	row := 0
 	for time.Since(started) < deadline {
+		began := time.Since(started)
 		outcome := try()
 		tries[outcome]++
 		if outcome == want {
@@ -77,14 +93,14 @@ func Await(try func() string, want string, inRow int, deadline time.Duration, pa
 			}
 			row++
 			if row >= max(inRow, 1) {
-				return first, time.Since(started), true
+				return first, time.Since(started), stale, true
 			}
 		} else {
-			row = 0
+			row, stale = 0, began
 		}
 		time.Sleep(pause)
 	}
-	return first, 0, false
+	return first, 0, stale, false
 }
 
 // value: a statement's first value as text (one row, one column expected), or its error
@@ -135,8 +151,9 @@ func admin(ctx context.Context, u *user, sql string, wait time.Duration) error {
 
 // RunCatalog: the administrator's cycles until ctx ends
 func RunCatalog(ctx context.Context, cc *CatalogCycle, adminUser, reader *user, wait time.Duration) CatalogReport {
-	report := CatalogReport{Tries: map[string]int{}}
-	var publish, visible, visibleAll, revoked []time.Duration
+	report := CatalogReport{Name: cc.Name, Tries: map[string]int{}}
+	var publish, visible, visibleAll []time.Duration
+	var taken retracted
 	note := func(format string, args ...any) {
 		if len(report.Details) < 20 {
 			report.Details = append(report.Details, redact(fmt.Sprintf(format, args...)))
@@ -171,8 +188,10 @@ func RunCatalog(ctx context.Context, cc *CatalogCycle, adminUser, reader *user, 
 		if ok {
 			published[n] = true
 			publish = append(publish, time.Since(began))
+		}
+		if ok && cc.Check != "" {
 			check := Fill(cc.Check, n)
-			first, all, seen := Await(func() string {
+			first, all, _, seen := Await(func() string {
 				got, err := reader.value(context.Background(), check, wait)
 				switch {
 				case err != nil:
@@ -193,12 +212,17 @@ func RunCatalog(ctx context.Context, cc *CatalogCycle, adminUser, reader *user, 
 				failed("the reader did not see it %d times in a row within %v", cc.VisibleTries, deadline)
 			}
 		}
-		if old := n - cc.Keep; cc.Keep > 0 && published[old] {
-			if retract(cc, adminUser, reader, old, wait, deadline, pause, &report, &revoked, failed) {
+		old := n - cc.Keep
+		if cc.Immediate {
+			old = n
+		}
+		if (cc.Keep > 0 || cc.Immediate) && published[old] {
+			if retract(cc, adminUser, reader, old, wait, deadline, pause, &report, &taken, failed) {
 				delete(published, old)
 			}
 		}
-		if rest := time.Duration(cc.CycleS)*time.Second - time.Since(began); rest > 0 {
+		pace := time.Duration(cc.CycleS)*time.Second + time.Duration(cc.CycleMs)*time.Millisecond
+		if rest := pace - time.Since(began); rest > 0 {
 			select {
 			case <-ctx.Done():
 			case <-time.After(rest):
@@ -214,30 +238,39 @@ func RunCatalog(ctx context.Context, cc *CatalogCycle, adminUser, reader *user, 
 		}
 	}
 	report.Publish, report.Visible = quantiles(sorted(publish)), quantiles(sorted(visible))
-	report.VisibleAll, report.Revoked = quantiles(sorted(visibleAll)), quantiles(sorted(revoked))
+	report.VisibleAll, report.Revoked = quantiles(sorted(visibleAll)), quantiles(sorted(taken.all))
+	report.Stale = quantiles(sorted(taken.stale))
 	return report
 }
 
+// retracted: per revoke, the time until every node refused, and until the last statement begun and still answered
+type retracted struct{ all, stale []time.Duration }
+
 // retract: revoke an older cycle's catalog, wait for the reader's refusal, drop it
 func retract(cc *CatalogCycle, adminUser, reader *user, old int, wait, deadline, pause time.Duration,
-	report *CatalogReport, revoked *[]time.Duration, failed func(string, ...any)) bool {
+	report *CatalogReport, taken *retracted, failed func(string, ...any)) bool {
 	for _, s := range cc.Revoke {
 		if err := admin(context.Background(), adminUser, Fill(s, old), wait); err != nil {
 			failed("%v - in %s", err, short(Fill(s, old)))
 			return false
 		}
 	}
-	probe := Fill(cc.Probe, old)
-	_, all, refused := Await(func() string {
-		if _, err := reader.value(context.Background(), probe, wait); err != nil {
-			return tryRefused
+	if cc.Probe != "" {
+		probe := Fill(cc.Probe, old)
+		_, all, stale, refused := Await(func() string {
+			if _, err := reader.value(context.Background(), probe, wait); err != nil {
+				return tryRefused
+			}
+			return tryReadable
+		}, tryRefused, cc.VisibleTries, deadline, pause, report.Tries)
+		if refused {
+			taken.all, taken.stale = append(taken.all, all), append(taken.stale, stale)
+		} else {
+			failed("cycle %d's catalog still read %v after its revoke", old, deadline)
 		}
-		return tryReadable
-	}, tryRefused, cc.VisibleTries, deadline, pause, report.Tries)
-	if refused {
-		*revoked = append(*revoked, all)
-	} else {
-		failed("cycle %d's catalog still read %v after its revoke", old, deadline)
+		if limit := time.Duration(cc.StaleS) * time.Second; limit > 0 && stale > limit {
+			failed("cycle %d: a statement begun %v after the revoke was still answered", old, stale.Round(time.Millisecond))
+		}
 	}
 	for _, s := range cc.Drop {
 		if err := admin(context.Background(), adminUser, Fill(s, old), wait); err != nil {
@@ -263,13 +296,14 @@ func sorted(d []time.Duration) []time.Duration {
 
 // PrintCatalog: the cycles' table, after the classes'
 func PrintCatalog(r CatalogReport) {
-	fmt.Printf("\ncatalog changes (spec 028): %d cycles, %d failed\n", r.Cycles, r.Failed)
+	fmt.Printf("\ncatalog changes (%s): %d cycles, %d failed\n", cmp.Or(r.Name, "spec 028"), r.Cycles, r.Failed)
 	fmt.Printf("%-26s %9s %9s %9s\n", "step", "p50 ms", "p95 ms", "max ms")
 	for _, row := range []struct {
 		name string
 		q    map[string]float64
 	}{{"publish (attach..grants)", r.Publish}, {"visible (first answer)", r.Visible},
-		{"visible (in a row)", r.VisibleAll}, {"revoked (in a row)", r.Revoked}} {
+		{"visible (in a row)", r.VisibleAll}, {"revoked (in a row)", r.Revoked},
+		{"last read after a revoke", r.Stale}} {
 		fmt.Printf("%-26s %9.1f %9.1f %9.1f\n", row.name, row.q["p50"], row.q["p95"], row.q["max"])
 	}
 	var names []string

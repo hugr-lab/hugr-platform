@@ -40,6 +40,10 @@ type Workload struct {
 	Classes    map[string]*Class `json:"classes"`
 	// Catalog: the administrator who changes the catalog while the load runs (spec 028); none without it
 	Catalog *CatalogCycle `json:"catalog,omitempty"`
+	// Churn: further administrators, each with a pace of its own (spec 034)
+	Churn []*CatalogCycle `json:"churn,omitempty"`
+	// QuietS: the run's first seconds with no change of the catalog - what the changes cost is the difference
+	QuietS int `json:"quiet_s,omitempty"`
 }
 
 // Principal: a client of the IdP and how many virtual users run as it
@@ -62,6 +66,10 @@ type Class struct {
 	RowsMin       *int64 `json:"rows_min,omitempty"`
 	RowsMax       *int64 `json:"rows_max,omitempty"`
 	ErrorContains string `json:"error_contains,omitempty"`
+	// Expect: the first value of the answer, as text - what the loader computed when it made the data
+	Expect string `json:"expect,omitempty"`
+	// MayRefuse: an error with these words is an answer too - a group's limit reached by a statement made to reach it
+	MayRefuse string `json:"may_refuse,omitempty"`
 	// CancelAfterFirst: read the first batch, then cancel the call (a client that stops reading)
 	CancelAfterFirst bool `json:"cancel_after_first,omitempty"`
 	// RetryContains: an error with these words is tried again, up to Retries times (3 by default) - a writer's
@@ -166,17 +174,26 @@ type Sample struct {
 	Rows      int64
 	Detail    string // a wrong or failed statement's reason, redacted
 	Retries   int    // the tries again before its outcome
+	Quiet     bool   // begun while the catalog did not change
+	Trace     string // its trace's id, sent with it
 }
 
-var param = regexp.MustCompile(`\{rand:(-?\d+):(-?\d+)\}|\{pick:([^}]*)\}`)
+var param = regexp.MustCompile(`\{rand:(-?\d+):(-?\d+)\}|\{pick:([^}]*)\}|\{object:([a-z]+):(\d+):(\d+)\}`)
 
-// Render the class's SQL: {rand:a:b} an integer in [a, b], {pick:x|y|z} one of the words
+// Render the class's SQL: {rand:a:b} an integer in [a, b], {pick:x|y|z} one of the words, {object:t:n:s} one of the big
+// catalog's n tables (v its views, f its functions) laid over s schemas (lib/big.sh)
 func Render(sql string, r *rand.Rand) string {
 	return param.ReplaceAllStringFunc(sql, func(m string) string {
 		parts := param.FindStringSubmatch(m)
 		if parts[3] != "" {
 			words := strings.Split(parts[3], "|")
 			return words[r.IntN(len(words))]
+		}
+		if parts[4] != "" {
+			n, _ := strconv.Atoi(parts[5])
+			schemas, _ := strconv.Atoi(parts[6])
+			i := r.IntN(max(n, 1))
+			return fmt.Sprintf("s%03d.%s%05d", i%max(schemas, 1), parts[4], i)
 		}
 		lo, _ := strconv.Atoi(parts[1])
 		hi, _ := strconv.Atoi(parts[2])
@@ -203,6 +220,14 @@ func Pick(names []string, classes map[string]*Class, r *rand.Rand) string {
 	return names[len(names)-1]
 }
 
+// Differs says what is wrong with the first value of an answer, where one is expected
+func (c *Class) Differs(got string) string {
+	if c.Expect == "" || got == c.Expect {
+		return ""
+	}
+	return fmt.Sprintf("answered %q, expected %q", got, c.Expect)
+}
+
 // Judge a statement's answer against its class
 func Judge(class *Class, rows int64, err error, cancelled bool) (Outcome, string) {
 	if class.ErrorContains != "" {
@@ -216,6 +241,9 @@ func Judge(class *Class, rows int64, err error, cancelled bool) (Outcome, string
 	}
 	if cancelled && class.CancelAfterFirst {
 		return OutcomeCancelled, ""
+	}
+	if err != nil && class.MayRefuse != "" && strings.Contains(err.Error(), class.MayRefuse) {
+		return OutcomeRefused, ""
 	}
 	if err != nil {
 		return OutcomeError, redact(err.Error())
@@ -258,7 +286,10 @@ type ClassReport struct {
 	First    map[string]float64 `json:"first_batch_ms"`
 	Rows     int64              `json:"rows"`
 	Retries  int                `json:"retries"`
-	Details  []string           `json:"details,omitempty"` // up to ten reasons of wrong or failed statements
+	Details  []string           `json:"details,omitempty"`     // up to ten reasons of wrong or failed statements
+	Quiet    map[string]float64 `json:"quiet_ms,omitempty"`    // while the catalog did not change ...
+	Changing map[string]float64 `json:"changing_ms,omitempty"` // ... and from then on
+	Slowest  string             `json:"slowest,omitempty"`     // the slowest statement's trace
 }
 
 // Summarize samples per class
@@ -270,25 +301,41 @@ func Summarize(samples []Sample) []ClassReport {
 	var reports []ClassReport
 	for name, list := range by {
 		report := ClassReport{Class: name, Count: len(list), Outcomes: map[Outcome]int{}}
-		var totals, firsts []time.Duration
+		var totals, firsts, quiet, changing []time.Duration
+		var slowest time.Duration
 		for _, s := range list {
 			report.Outcomes[s.Outcome]++
 			report.Rows += s.Rows
 			report.Retries += s.Retries
 			if s.Outcome == OutcomeOK || s.Outcome == OutcomeCancelled {
 				totals = append(totals, s.Total)
+				if s.Quiet {
+					quiet = append(quiet, s.Total)
+				} else {
+					changing = append(changing, s.Total)
+				}
+				if s.Total > slowest {
+					slowest, report.Slowest = s.Total, s.Trace
+				}
 				if s.First > 0 {
 					firsts = append(firsts, s.First)
 				}
 			}
 			if s.Detail != "" && len(report.Details) < 10 {
-				report.Details = append(report.Details, s.Principal+": "+s.Detail)
+				detail := s.Principal + ": " + s.Detail
+				if s.Trace != "" {
+					detail += " (trace " + s.Trace + ")"
+				}
+				report.Details = append(report.Details, detail)
 			}
 		}
 		sort.Slice(totals, func(i, j int) bool { return totals[i] < totals[j] })
 		sort.Slice(firsts, func(i, j int) bool { return firsts[i] < firsts[j] })
 		report.Latency = quantiles(totals)
 		report.First = quantiles(firsts)
+		if len(quiet) > 0 {
+			report.Quiet, report.Changing = quantiles(sorted(quiet)), quantiles(sorted(changing))
+		}
 		reports = append(reports, report)
 	}
 	sort.Slice(reports, func(i, j int) bool { return reports[i].Class < reports[j].Class })
@@ -303,20 +350,20 @@ func quantiles(sorted []time.Duration) map[string]float64 {
 
 // Report: the whole run
 type Report struct {
-	Started  time.Time      `json:"started"`
-	Seconds  float64        `json:"seconds"`
-	Users    int            `json:"users"`
-	Classes  []ClassReport  `json:"classes"`
-	Catalog  *CatalogReport `json:"catalog,omitempty"`
-	Failures int            `json:"failures"` // wrong + unexpected errors, and failed catalog cycles
+	Started  time.Time       `json:"started"`
+	Seconds  float64         `json:"seconds"`
+	Users    int             `json:"users"`
+	Classes  []ClassReport   `json:"classes"`
+	Catalog  []CatalogReport `json:"catalog,omitempty"`
+	Failures int             `json:"failures"` // wrong + unexpected errors, and failed catalog cycles
 }
 
 type tokenSource struct {
-	url, host, client, secretFile string
-	pool                          *x509.CertPool
-	mu                            sync.Mutex
-	token                         string
-	until                         time.Time
+	url, host, scope, client, secretFile string
+	pool                                 *x509.CertPool
+	mu                                   sync.Mutex
+	token                                string
+	until                                time.Time
 }
 
 // Token: the principal's access token, asked again a minute before it ends (a token without exp is asked every 4 min)
@@ -332,6 +379,9 @@ func (t *tokenSource) Token(ctx context.Context) (string, error) {
 	}
 	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {t.client},
 		"client_secret": {strings.TrimSpace(string(secret))}}
+	if t.scope != "" { // Entra issues a token per resource
+		form.Set("scope", t.scope)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
@@ -370,6 +420,7 @@ type user struct {
 	tokens    *tokenSource
 	client    *flightsql.Client
 	rand      *rand.Rand
+	answer    string // the last statement's first value, for a class that expects one
 }
 
 // one statement: Execute, then every endpoint's DoGet to its end (or its first batch, for a cancelling class)
@@ -390,14 +441,24 @@ func (u *user) close(session bool) {
 	}
 }
 
-func (u *user) statement(ctx context.Context, class *Class, sql string, wait time.Duration) (int64, time.Duration, bool, error) {
+// traceparent is a new trace's header and its id. One in twenty asks to be recorded: a run is hundreds of thousands
+func traceparent(r *rand.Rand) (header, id string) {
+	id = fmt.Sprintf("%016x%016x", r.Uint64(), r.Uint64()|1)
+	flags := "00"
+	if r.IntN(20) == 0 {
+		flags = "01"
+	}
+	return fmt.Sprintf("00-%s-%016x-%s", id, r.Uint64()|1, flags), id
+}
+
+func (u *user) statement(ctx context.Context, class *Class, sql string, wait time.Duration, trace string) (int64, time.Duration, bool, error) {
 	token, err := u.tokens.Token(ctx)
 	if err != nil {
 		return 0, 0, false, fmt.Errorf("token: %w", err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token, "traceparent", trace)
 	started := time.Now()
 	var info *flight.FlightInfo
 	switch class.Kind {
@@ -434,6 +495,7 @@ func (u *user) statement(ctx context.Context, class *Class, sql string, wait tim
 	}
 	var rows int64
 	var first time.Duration
+	u.answer = ""
 	for _, endpoint := range info.Endpoint {
 		reader, err := u.client.DoGet(ctx, endpoint.Ticket)
 		if err != nil {
@@ -443,7 +505,11 @@ func (u *user) statement(ctx context.Context, class *Class, sql string, wait tim
 			if first == 0 {
 				first = time.Since(started)
 			}
-			rows += reader.RecordBatch().NumRows()
+			batch := reader.RecordBatch()
+			if class.Expect != "" && rows == 0 && batch.NumRows() > 0 && batch.NumCols() > 0 {
+				u.answer = batch.Column(0).ValueStr(0)
+			}
+			rows += batch.NumRows()
 			if class.CancelAfterFirst {
 				reader.Release()
 				cancel()
@@ -466,19 +532,20 @@ func main() {
 		serverName   = flag.String("server-name", "", "the front's TLS name")
 		caFile       = flag.String("ca", "", "the run's CA")
 		tokenURL     = flag.String("token-url", "", "the IdP's token endpoint")
+		tokenScope   = flag.String("token-scope", "", "the scope asked for with a token (Entra: api://<the nodes' app>/.default)")
 		tokenHost    = flag.String("token-host", "", "the IdP's TLS name, when reached by another one")
 		duration     = flag.Duration("duration", 2*time.Minute, "how long the load runs")
 		wait         = flag.Duration("timeout", 2*time.Minute, "how long one statement may take")
 		out          = flag.String("out", "", "the report's JSON file; - prints it after the table, past a line ---")
 	)
 	flag.Parse()
-	if err := runLoad(*workloadFile, *node, *serverName, *caFile, *tokenURL, *tokenHost, *duration, *wait, *out); err != nil {
+	if err := runLoad(*workloadFile, *node, *serverName, *caFile, *tokenURL, *tokenHost, *tokenScope, *duration, *wait, *out); err != nil {
 		fmt.Fprintln(os.Stderr, redact(err.Error()))
 		os.Exit(1)
 	}
 }
 
-func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string, duration, wait time.Duration,
+func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost, tokenScope string, duration, wait time.Duration,
 	out string) error {
 	raw, err := os.ReadFile(workloadFile)
 	if err != nil {
@@ -492,7 +559,11 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 	if err != nil {
 		return err
 	}
-	pool := x509.NewCertPool()
+	// the system's roots beside the run's CA: Entra's token endpoint
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
 	if !pool.AppendCertsFromPEM(pem) {
 		return errors.New("the CA file holds no certificate")
 	}
@@ -505,6 +576,7 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 		wg      sync.WaitGroup
 		users   int
 	)
+	changes := time.Now().Add(time.Duration(workload.QuietS) * time.Second)
 	for i := range workload.Principals {
 		p := &workload.Principals[i]
 		for _, name := range p.Classes {
@@ -512,7 +584,7 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 				return fmt.Errorf("principal %s names the class %q, which the workload does not define", p.Name, name)
 			}
 		}
-		tokens := &tokenSource{url: tokenURL, host: tokenHost, client: p.Client, secretFile: p.SecretFile, pool: pool}
+		tokens := &tokenSource{url: tokenURL, host: tokenHost, scope: tokenScope, client: p.Client, secretFile: p.SecretFile, pool: pool}
 		for n := 0; n < p.Users; n++ {
 			var middleware []flight.ClientMiddleware
 			if p.Session != "call" {
@@ -538,16 +610,21 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 					sql := Render(class.SQL, u.rand)
 					// a statement started is judged whole: the run's end stops the next one, never cuts one short
 					// (a server enforces the call's deadline before the client's own timer fires)
-					rows, first, cancelled, err := u.statement(context.Background(), class, sql, wait)
+					trace, id := traceparent(u.rand)
+					rows, first, cancelled, err := u.statement(context.Background(), class, sql, wait, trace)
 					retries := 0
 					for class.Retry(err, retries) {
 						retries++
-						rows, first, cancelled, err = u.statement(context.Background(), class, sql, wait)
+						rows, first, cancelled, err = u.statement(context.Background(), class, sql, wait, trace)
 					}
 					outcome, detail := Judge(class, rows, err, cancelled)
+					if differs := class.Differs(u.answer); outcome == OutcomeOK && differs != "" {
+						outcome, detail = OutcomeWrong, differs
+					}
 					mu.Lock()
 					samples = append(samples, Sample{Class: name, Principal: p.Name, Outcome: outcome,
-						Total: time.Since(started), First: first, Rows: rows, Detail: detail, Retries: retries})
+						Total: time.Since(started), First: first, Rows: rows, Detail: detail, Retries: retries,
+						Quiet: started.Before(changes), Trace: id})
 					mu.Unlock()
 					if p.ThinkMs > 0 {
 						select {
@@ -559,8 +636,12 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 			}()
 		}
 	}
-	var catalog *CatalogReport
-	if cc := workload.Catalog; cc != nil {
+	var catalog []CatalogReport
+	cycles := workload.Churn
+	if workload.Catalog != nil {
+		cycles = append([]*CatalogCycle{workload.Catalog}, cycles...)
+	}
+	for _, cc := range cycles {
 		client := func(cookie bool) (*flightsql.Client, error) {
 			var middleware []flight.ClientMiddleware
 			if cookie {
@@ -568,7 +649,7 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 			}
 			return flightsql.NewClient(node, nil, middleware, grpc.WithTransportCredentials(creds))
 		}
-		a, err := client(true)
+		a, err := client(cc.Admin.Session != "call") // per call: the writes meet from several nodes
 		if err != nil {
 			return err
 		}
@@ -577,18 +658,23 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 			return err
 		}
 		adminUser := &user{principal: &cc.Admin, client: a,
-			tokens: &tokenSource{url: tokenURL, host: tokenHost, client: cc.Admin.Client, secretFile: cc.Admin.SecretFile, pool: pool}}
+			tokens: &tokenSource{url: tokenURL, host: tokenHost, scope: tokenScope, client: cc.Admin.Client, secretFile: cc.Admin.SecretFile, pool: pool}}
 		reader := &user{principal: &cc.Reader, client: r,
-			tokens: &tokenSource{url: tokenURL, host: tokenHost, client: cc.Reader.Client, secretFile: cc.Reader.SecretFile, pool: pool}}
+			tokens: &tokenSource{url: tokenURL, host: tokenHost, scope: tokenScope, client: cc.Reader.Client, secretFile: cc.Reader.SecretFile, pool: pool}}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer a.Close()
 			defer r.Close()
-			defer adminUser.close(true)
+			defer adminUser.close(cc.Admin.Session != "call")
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Until(changes)):
+			}
 			got := RunCatalog(ctx, cc, adminUser, reader, wait)
 			mu.Lock()
-			catalog = &got
+			catalog = append(catalog, got)
 			mu.Unlock()
 		}()
 	}
@@ -599,8 +685,8 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 	for _, c := range report.Classes {
 		report.Failures += c.Outcomes[OutcomeWrong] + c.Outcomes[OutcomeError]
 	}
-	if catalog != nil {
-		report.Failures += catalog.Failed
+	for _, c := range catalog {
+		report.Failures += c.Failed
 	}
 	fmt.Printf("%-22s %7s %5s %5s %6s %5s %9s %9s %9s %9s\n", "class", "count", "ok", "fail", "refusd", "retry",
 		"p50 ms", "p95 ms", "p99 ms", "1st p95")
@@ -612,8 +698,17 @@ func runLoad(workloadFile, node, serverName, caFile, tokenURL, tokenHost string,
 			fmt.Println("    " + d)
 		}
 	}
-	if catalog != nil {
-		PrintCatalog(*catalog)
+	if workload.QuietS > 0 && len(cycles) > 0 {
+		fmt.Printf("\nthe changes' price, the first %d s without any:\n%-22s %10s %10s %10s %10s\n", workload.QuietS, "class", "p50 quiet",
+			"changing", "p95 quiet", "changing")
+		for _, c := range report.Classes {
+			if c.Quiet != nil {
+				fmt.Printf("%-22s %10.1f %10.1f %10.1f %10.1f\n", c.Class, c.Quiet["p50"], c.Changing["p50"], c.Quiet["p95"], c.Changing["p95"])
+			}
+		}
+	}
+	for _, c := range catalog {
+		PrintCatalog(c)
 	}
 	if out != "" {
 		data, err := json.MarshalIndent(report, "", "  ")

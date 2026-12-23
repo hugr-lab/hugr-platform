@@ -47,6 +47,11 @@ STORE_CLASS=hugr-demo-store
 STORE_PATH=/tmp/hugr-extension-store
 # install_store_volume [<pv name> <path>]: platform A's by default
 install_store_volume() {
+	# a cloud's cluster has machines in the plural: its own shared storage, as an installation has (provider_store)
+	if declare -F provider_store >/dev/null; then
+		provider_store
+		return
+	fi
 	local pv="${1:-hugr-extension-store}" path="${2:-$STORE_PATH}"
 	k delete pv "$pv" --ignore-not-found --wait >/dev/null
 	k -n default delete pod hugr-store-prep --ignore-not-found --wait >/dev/null
@@ -113,10 +118,10 @@ hugr-platform:
     replicas: 1
   internalCA: {existingSecret: hugr-internal-ca}
   # the checks and the console stand reach the console through a port-forward, at 127.0.0.1
-  console: {dnsNames: [localhost], ipAddresses: [127.0.0.1]}
+  console: {dnsNames: [localhost${CONSOLE_HOST:+, $CONSOLE_HOST}], ipAddresses: [127.0.0.1]}
   # spec 030: the address the console's Connect page shows - the stand's port-forward (a loopback host, which
   # hugrInit.door.allowLoopback lets through)
-  front: {dnsNames: [localhost], ipAddresses: [127.0.0.1], address: {host: localhost}}
+  front: {dnsNames: [localhost${FRONT_HOST:+, $FRONT_HOST}], ipAddresses: [127.0.0.1], address: {host: ${FRONT_HOST:-localhost}}}
   admissionPolicies: {enabled: true}
   platform:
     spec:
@@ -136,7 +141,7 @@ $(node_sources "          ")
       # the console (spec 003): the realm's public client hugr-console - a browser signs the person operator in through
       # the console stand (run.sh <provider> console); the checks call the API with a principal's token
       console:
-        clientID: hugr-console
+        clientID: "$CONSOLE_CLIENT_ID"
         audiences: {nodes: "$(console_audience "$HUGR_AUDIENCE")", tresor: "$(console_audience "$TRESOR_AUDIENCE")"}
       # the first policy (spec 005, hugr-node spec 015): the first node writes it into the catalog hugr-init made - the
       # issuer, the console's client, platform_admin for the realm's platform_admin, the groups a and b. The demo's own
@@ -165,7 +170,7 @@ $(node_sources "          ")
     # the nodes' as tokens carry it (Entra: the API's client id, never its api:// URI)
     door:
       audience: "$HUGR_AUDIENCE"
-      scopes: ["quack:hugr-platform-console.hugr.svc:443", "quack:127.0.0.1:$STAND_CONSOLE_PORT"]
+      scopes: ["quack:hugr-platform-console.hugr.svc:443", "quack:127.0.0.1:$STAND_CONSOLE_PORT"${CONSOLE_HOST:+, "quack:$CONSOLE_HOST:443", "quack:$FRONT_HOST:9494"}]
       grants: [role:platform_admin${DOORS_ROLE:+, "role:$DOORS_ROLE"}]
       allowLoopback: true
   # the run's CA lives 30 days: the doors' certificates are a day's

@@ -48,7 +48,15 @@ esac
 CACHE="${HUGR_DEMO_CACHE:-$HOME/.cache/hugr-platform-demo}"
 WORK="$CACHE/$PROVIDER"
 mkdir -p "$WORK" && chmod 700 "$WORK"
-trap 'stop_forwards' EXIT
+# macOS's bash 3.2 ends with 0 on an unset variable when an EXIT trap is set: only a run that got to its end is good
+FINISHED=
+ended() { # <the exit code> [what else to do]
+	stop_forwards
+	[ -z "${2:-}" ] || "$2"
+	[ -n "$FINISHED" ] || [ "$1" != 0 ] || exit 1
+	exit "$1"
+}
+trap 'ended $?' EXIT
 
 . "$HERE/lib/common.sh"
 . "$HERE/lib/images.sh"
@@ -146,7 +154,7 @@ all)
 		up
 		[ -n "${DONE_ONLY:-}" ] || run_checks
 	else
-		trap 'stop_forwards; provider_down' EXIT
+		trap 'ended $? provider_down' EXIT
 		up
 		[ -n "${DONE_ONLY:-}" ] || run_checks
 	fi
@@ -156,3 +164,4 @@ all)
 	exit 2
 	;;
 esac
+FINISHED=1

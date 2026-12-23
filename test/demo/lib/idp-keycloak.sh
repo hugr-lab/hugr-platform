@@ -41,6 +41,7 @@ HUGR_ROLES_CLAIM=realm_access.roles
 # nodes' issuer names for a password sign-in through the front, which the node runs in the cluster (duckdb-acl spec
 # 064), and for the browser and the device code, which need keycloak.idp.svc reachable from the person's machine
 DEMO_DESKTOP_CLIENT=hugr-desktop
+CONSOLE_CLIENT_ID=hugr-console
 # tresor's exchange client (spec 009): the doors' token tresor mints carries it as its azp - the policy's client tresor
 TRESOR_EXCHANGE_CLIENT=duckdb-secrets
 DOORS_ROLE="" # the administrators use hugr_door
