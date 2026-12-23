@@ -143,7 +143,8 @@ size's limit, the quack seats left, and whether it admits new sessions. Under th
   - **Remove from the policy**: refused while another group serves it or while it is the default group. Every node
     that serves it drains itself.
 - **Sources**: the sources the group's nodes attach (its source set, with its lazy marks), and what the group's roles
-  read that the set leaves out. Nothing changes the set by itself. **Change the set** and **Repair** (`cluster`) run
+  read that the set leaves out. A set can follow the grants (**What its roles are granted**); any other set changes only
+  when you change it. **Change the set** and **Repair** (`cluster`) run
   the node's statement when you ask. See [Node groups and the cluster profile](./node/cluster.md).
 - **Bootstrap**: what a node of the group starts with: the bootstrap document the operator hands it (names and
   addresses, never a credential), then the cluster profile's items for the group, and the boot in its order, scripts

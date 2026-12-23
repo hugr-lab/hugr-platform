@@ -257,7 +257,7 @@ dbt needs every table it reads or made in an earlier run attached before it star
 - a listing never wakes a lazy source ([a lazy source](../node/cluster.md#a-lazy-source)), so a table dbt made in an
   earlier run would be missing from the listing, and the run would fail on "already exists".
 
-There are two ways to have them attached.
+There are three ways to have them attached.
 
 **A lazy set, woken by the plugin: the example's way.** The load test keeps `etl`'s set lazy
 (`CLUSTER SET SOURCES … LAZY`): its nodes start without the sources. It then needs two things:
@@ -277,7 +277,17 @@ CLUSTER SET SOURCES (taxi, northwind, etl_pg) IN GROUP etl;
 
 The nodes then hold every listed source attached for as long as they run.
 
-Writing the set needs the `cluster` bundle. To check that it lists every source the ETL role reaches:
+**A set that follows the grants.** The nodes attach the sources the group's roles are granted when they start, and the
+plugin needs no `attach_lazy_sources`. A new grant adds its source, so there is no list to keep:
+
+```sql
+CLUSTER SET SOURCES GRANTED IN GROUP etl;
+```
+
+It needs hugr-node v0.6.13 or later. A source the role reads by no grant of the policy (a physical function, for example)
+is not in the set: use a list for it.
+
+Writing the set needs the `cluster` bundle. To check that a list has every source the ETL role reaches:
 
 ```sql
 SELECT * FROM platform.group_sources(['etl']);

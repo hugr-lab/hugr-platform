@@ -58,6 +58,8 @@ describe("a group's sources (spec 007 stage 2b)", () => {
     expect(setText({ ...page, set: null })).toBe('No set: the nodes attach every source of the cluster and of the group.')
     expect(setText({ ...page, set: { all: true, names: [], lazy: true, idleSeconds: 0 } }))
       .toBe('Every source, attached on its first read, kept until the node stops (or its own idle time).')
+    expect(setText({ ...page, set: { all: false, granted: true, names: [], lazy: false, idleSeconds: 0 } }))
+      .toBe('The sources the group\'s roles are granted: attached at once.')
     expect(lazyText(false, 0)).toBe('attached at once')
   })
 
@@ -66,6 +68,10 @@ describe("a group's sources (spec 007 stage 2b)", () => {
       .toEqual({ action: 'sources', sources: ['sales', 'crm'], lazy: true, idle: '1 hour', group: 'etl' })
     expect(changeOf('sources', { all: true, sources: ['ignored'], lazy: true }, 'etl'))
       .toEqual({ action: 'sources', all: true, lazy: true, group: 'etl' })
+    expect(changeOf('sources', { granted: true, sources: ['ignored'] }, 'etl'))
+      .toEqual({ action: 'sources', granted: true, group: 'etl' })
+    expect(changeProblem(changeOf('sources', { granted: true }, 'etl'))).toBeUndefined()
+    expect(changeProblem(changeOf('sources', { granted: true, idle: '5 min' }, 'etl'))).toMatch(/mark it lazy/)
     expect(changeProblem(changeOf('sources', { all: true }, 'etl'))).toMatch(/reset the group's set/)
     expect(changeProblem(changeOf('sources', { sources: [] }, 'etl'))).toMatch(/Pick the sources/)
     expect(changeProblem(changeOf('sources', { sources: ['a'], idle: '5 min' }, 'etl'))).toMatch(/mark it lazy/)
@@ -115,6 +121,24 @@ describe("a group's sources (spec 007 stage 2b)", () => {
     await waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0].url).toMatch(/cluster\/profile$/)
     expect(sent[0].body).toEqual({ action: 'sources', sources: ['sales', 'archive'], lazy: true, idle: '30 min', group: 'etl' })
+  })
+
+  it('hands the set to the grants, and reads it back', async () => {
+    const sent = show()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change the set' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Change the set' }))
+    fireEvent.click(screen.getByLabelText(/What its roles are granted/))
+    // nothing to pick, and the lazy mark is the person's: the list's own is taken off
+    expect(screen.queryByLabelText('archive')).toBeNull()
+    fireEvent.click(screen.getByLabelText(/Lazy: each attached/))
+    fireEvent.click(screen.getByRole('button', { name: 'Write', hidden: true }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0].body).toEqual({ action: 'sources', granted: true, group: 'etl' })
+    cleanup()
+    show(rights, { ...page, set: { all: false, granted: true, names: [], lazy: false, idleSeconds: 0 },
+      rows: [{ source: 'sales', roles: ['analyst'], listed: null }] })
+    await waitFor(() => expect(screen.getByText('by the grants')).toBeTruthy())
+    expect(screen.getByText(/The set follows the grants/)).toBeTruthy()
   })
 
   it('is offered with the cluster bundle function only, repairs with the infrastructure right', async () => {

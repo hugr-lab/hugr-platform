@@ -273,6 +273,8 @@ export interface ProfileChange {
   /** a group's source set (hugr-node spec 035): the aliases its nodes attach, or all (lazy only) */
   sources?: string[]
   all?: boolean
+  /** the set is what the group's roles are granted, kept by the nodes (hugr-node spec 071) */
+  granted?: boolean
   setting?: string
   value?: string
   /** a boot script's (hugr-node spec 047, spec 015): its name, place, the source it follows, its SQL (a literal the
@@ -305,6 +307,8 @@ export interface GroupSources {
 
 export interface SourceSet {
   all: boolean
+  /** the sources the group's roles are granted, followed by the nodes; absent from an older console */
+  granted?: boolean
   names: string[]
   lazy: boolean
   /** 0 = never detached for idleness (or the source's own idle time) */
@@ -314,7 +318,7 @@ export interface SourceSet {
 export interface GroupSource {
   source: string
   roles: string[]
-  /** null: the group's set lists none (no set, or all lazy); false: its nodes do not attach it, `repair` what to run */
+  /** null: the group's set lists none (no set, all lazy, or granted); false: its nodes do not attach it, `repair` what to run */
   listed: boolean | null
   /** another group's own source: the profile does not attach it for this group (its repair an ATTACH … IN GROUP) */
   elsewhere?: boolean

@@ -15,6 +15,7 @@ const note = 'rounded-md border border-line px-6 py-4 text-sm'
 export function setText(page: GroupSources): string {
   const set = page.set
   if (!set) return 'No set: the nodes attach every source of the cluster and of the group.'
+  if (set.granted) return `The sources the group's roles are granted: ${lazyText(set.lazy, set.idleSeconds)}.`
   if (set.all) return `Every source, ${lazyText(true, set.idleSeconds)}.`
   return `${set.names.join(', ')}: ${lazyText(set.lazy, set.idleSeconds)}.`
 }
@@ -22,7 +23,7 @@ export function setText(page: GroupSources): string {
 /** a row's place: listed, left out of the set, another group's own source, or a set that lists none */
 function placeOf(row: GroupSource, page: GroupSources) {
   if (row.elsewhere) return <Status mark="off">another group's source</Status>
-  if (row.listed === null) return <span className="text-ink-muted">{page.set?.all ? 'every source, lazy' : 'no set'}</span>
+  if (row.listed === null) return <span className="text-ink-muted">{page.set?.granted ? 'by the grants' : page.set?.all ? 'every source, lazy' : 'no set'}</span>
   return row.listed ? <Status mark="ok">listed</Status> : <Status mark="off">left out</Status>
 }
 
@@ -53,7 +54,7 @@ export function SourcesSection({ group, read }: { group: Group; read?: number })
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 id="sources-h" className="text-[22px] font-semibold leading-[30px]">Sources</h2>
-          <p className="text-sm text-ink-muted">The sources the group's nodes attach, and what its roles read that the set leaves out. Nothing changes the set by itself: a grant's answer names what it leaves out, and a repair runs when you ask for it.</p>
+          <p className="text-sm text-ink-muted">The sources the group's nodes attach, and what its roles read that the set leaves out. {page.data?.set?.granted ? 'The set follows the grants: a new grant adds its source, a revoke lets it go.' : 'Nothing changes the set by itself: a grant\'s answer names what it leaves out, and a repair runs when you ask for it.'}</p>
         </div>
         {rights.infrastructure && page.data && (
           <button type="button" className="btn-outline" onClick={() => setEditing(true)}>Change the set</button>
@@ -160,13 +161,13 @@ export function RepairDialog({ group, row, onDone }: { group: Group; row: GroupS
   )
 }
 
-type Mode = 'every' | 'list' | 'all'
+type Mode = 'every' | 'granted' | 'list' | 'all'
 
-/** the set: every source (no set), the sources listed, or every source lazy - with the lazy marks */
+/** the set: every source (no set), those the roles are granted, the sources listed, or every source lazy - with the lazy marks */
 export function SetDialog({ group, page, onDone }: { group: Group; page: GroupSources; onDone: (changed: boolean) => void }) {
   const { api } = useApp()
   const set = page.set
-  const [mode, setMode] = useState<Mode>(!set ? 'every' : set.all ? 'all' : 'list')
+  const [mode, setMode] = useState<Mode>(!set ? 'every' : set.granted ? 'granted' : set.all ? 'all' : 'list')
   const [picked, setPicked] = useState<string[]>(set?.names ?? [])
   const [lazy, setLazy] = useState(set?.lazy ?? false)
   const [idle, setIdle] = useState(!set || set.idleSeconds <= 0 ? ''
@@ -178,7 +179,8 @@ export function SetDialog({ group, page, onDone }: { group: Group; page: GroupSo
   // the node refuses in this group's set
   const known = onceEach([...(set?.names ?? []), ...page.profile]).sort()
   const change = mode === 'every' ? changeOf('reset-sources', {}, group.resourceGroup)
-    : changeOf('sources', { all: mode === 'all', sources: picked, lazy: mode === 'all' || lazy, idle: (mode === 'all' || lazy) ? idle.trim() : '' }, group.resourceGroup)
+    : changeOf('sources', { all: mode === 'all', granted: mode === 'granted', sources: picked, lazy: mode === 'all' || lazy,
+      idle: (mode === 'all' || lazy) ? idle.trim() : '' }, group.resourceGroup)
   const problem = mode === 'every' && !set ? 'The group has no set: its nodes attach every source already.' : changeProblem(change)
   const send = async () => {
     setBusy(true)
@@ -204,6 +206,7 @@ export function SetDialog({ group, page, onDone }: { group: Group; page: GroupSo
           <fieldset className="flex flex-col gap-3">
             <legend className="sr-only">The set</legend>
             {radio('every', 'Every source', 'No set: the nodes attach every source of the cluster and of the group.')}
+            {radio('granted', 'What its roles are granted', 'The nodes hold the sources the group\'s roles may read and follow the grants. Another source is attached only while something needs it.')}
             {radio('list', 'These sources', 'The nodes attach only the sources listed; a node of the group writes no policy.')}
             {radio('all', 'Every source, lazy', 'Nothing to keep listed: each source is attached on its first read.')}
           </fieldset>
@@ -218,13 +221,15 @@ export function SetDialog({ group, page, onDone }: { group: Group; page: GroupSo
               ))}
               {known.length === 0 && <p className="text-sm text-ink-muted">The profile attaches no source for the group yet.</p>}
               <p role="note" className="text-sm text-ink-muted">A node of a group with a list writes neither the policy nor the profile: the console writes on another group's nodes. When no other group serves you, only <span className="mono">ACL NATIVE</span> changes the set back.</p>
-              <label className="mt-2 flex items-center gap-3 text-sm">
-                <input type="checkbox" className="h-5 w-5" checked={lazy} onChange={(e) => setLazy(e.target.checked)} />
-                Lazy: each attached on its first read
-              </label>
             </div>
           )}
-          {(mode === 'all' || (mode === 'list' && lazy)) && (
+          {(mode === 'list' || mode === 'granted') && (
+            <label className="flex items-center gap-3 text-sm">
+              <input type="checkbox" className="h-5 w-5" checked={lazy} onChange={(e) => setLazy(e.target.checked)} />
+              Lazy: each attached on its first read
+            </label>
+          )}
+          {(mode === 'all' || (mode !== 'every' && lazy)) && (
             <div className="flex flex-col gap-2">
               <label htmlFor="set-idle" className="text-sm font-semibold">Idle time</label>
               <input id="set-idle" className={field} value={idle} onChange={(e) => setIdle(e.target.value)} spellCheck={false} />

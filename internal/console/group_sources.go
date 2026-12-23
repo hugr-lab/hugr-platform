@@ -29,19 +29,20 @@ type GroupSourcesAnswer struct {
 	Profile []string `json:"profile"`
 }
 
-// SourceSet is the group's `sources` item: the aliases it lists, or all; and the lazy marks that replace its sources'
-// own.
+// SourceSet is the group's `sources` item: the aliases it lists, all, or those its roles are granted (hugr-node spec
+// 071); and the lazy marks that replace its sources' own.
 type SourceSet struct {
 	All         bool     `json:"all"`
+	Granted     bool     `json:"granted"`
 	Names       []string `json:"names"`
 	Lazy        bool     `json:"lazy"`
 	IdleSeconds int64    `json:"idleSeconds"`
 }
 
 // GroupSource is one row of the check: a source the group's roles reach or its set lists. Listed is nil when the
-// group's set lists none (no set, or all lazy), false when the group's nodes do not attach it - Repair is then what to
-// run. Elsewhere: another group's own source, which the profile does not attach for this group at all (its repair an
-// ATTACH … IN GROUP).
+// group's set lists none (no set, all lazy, or granted), false when the group's nodes do not attach it - Repair is then
+// what to run. Elsewhere: another group's own source, which the profile does not attach for this group at all (its
+// repair an ATTACH … IN GROUP).
 type GroupSource struct {
 	Source    string   `json:"source"`
 	Roles     []string `json:"roles"`
@@ -135,14 +136,16 @@ func groupSourceRows(result *Result, profile []string) []GroupSource {
 }
 
 // sourceSetOf the profile's items: the group's `sources` item (scope = the group, kind and name `sources`), its spec
-// a MAP of texts ({"names": "[…]"} or {"all": "true"}, plus "lazy" and "idle_seconds"); none when the group has none.
+// a MAP of texts ({"names": "[…]"}, {"all": "true"} or {"granted": "true"}, plus "lazy" and "idle_seconds"); none when
+// the group has none.
 func sourceSetOf(items *Result, group string) *SourceSet {
 	for _, row := range items.Records() {
 		if row["scope"] != group || row["kind"] != "sources" {
 			continue
 		}
 		spec := specMap(row["spec"])
-		set := &SourceSet{All: spec["all"] == "true", Names: []string{}, Lazy: spec["lazy"] == "true"}
+		set := &SourceSet{All: spec["all"] == "true", Granted: spec["granted"] == "true", Names: []string{},
+			Lazy: spec["lazy"] == "true"}
 		if names := spec["names"]; names != "" {
 			_ = json.Unmarshal([]byte(names), &set.Names)
 		}

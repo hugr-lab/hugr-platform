@@ -57,6 +57,9 @@ func TestProfileStatement(t *testing.T) {
 			`CLUSTER SET SOURCES ("sales") LAZY IDLE '1 hour' IN GROUP "etl"`},
 		{ProfileChange{Action: "sources", All: true, Lazy: true, Group: "apps"},
 			`CLUSTER SET SOURCES ALL LAZY IN GROUP "apps"`},
+		{ProfileChange{Action: "sources", Granted: true, Group: "etl"}, `CLUSTER SET SOURCES GRANTED IN GROUP "etl"`},
+		{ProfileChange{Action: "sources", Granted: true, Lazy: true, Idle: "30 min", Group: "etl"},
+			`CLUSTER SET SOURCES GRANTED LAZY IDLE '30 min' IN GROUP "etl"`},
 		{ProfileChange{Action: "reset-sources", Group: "etl"}, `CLUSTER RESET SOURCES IN GROUP "etl"`},
 		// spec 015 (hugr-node spec 047): a boot script - its SQL a literal over lines, a quote doubled, a tab kept
 		{ProfileChange{Action: "add-script", Script: "10_vars", Place: "before_sources",
@@ -120,6 +123,10 @@ func TestProfileStatement(t *testing.T) {
 		"a set of nothing":       {Action: "sources", Group: "etl"},
 		"all, not lazy":          {Action: "sources", All: true, Group: "etl"},
 		"all and a list":         {Action: "sources", All: true, Lazy: true, Sources: []string{"a"}, Group: "etl"},
+		"granted and a list":     {Action: "sources", Granted: true, Sources: []string{"a"}, Group: "etl"},
+		"granted and all":        {Action: "sources", Granted: true, All: true, Lazy: true, Group: "etl"},
+		"granted, no group":      {Action: "sources", Granted: true},
+		"granted, idle alone":    {Action: "sources", Granted: true, Idle: "1 hour", Group: "etl"},
 		"a set's comma":          {Action: "sources", Sources: []string{"a,b"}, Group: "etl"},
 		"a set's idle alone":     {Action: "sources", Sources: []string{"a"}, Idle: "1 hour", Group: "etl"},
 		// spec 015: a script
