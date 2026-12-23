@@ -283,12 +283,18 @@ check_orchestrator_audit() {
 # has the front's spans, the client's children, and the node's record in the one trace
 check_front_telemetry() {
 	step "the front's telemetry (spec 035): its metrics, records and spans on the collector"
-	local trace port code front='r["resource"].get("service.name") == "hugr-front"'
+	local trace port code fronts pod front='r["resource"].get("service.name") == "hugr-front"'
 	otel_has_log "$front"' and r["attrs"].get("hugr.kind") == "front.start"' || fail "no front told its start"
-	port="$(forward hugr "pod/$(front_pod)" 9494)" || fail "the front's quack port"
-	code="$(curl -sS -m 20 --cacert "$WORK/ca.crt" --connect-to "hugr-front.hugr.svc:9494:127.0.0.1:$port" -o /dev/null \
-		-w '%{http_code}' --data-binary 'not a quack message' https://hugr-front.hugr.svc:9494/quack)" || true
-	[ "$code" = 400 ] || fail "a body that is no quack message got $code"
+	# one to each front: the checks go through a forward to one pod, the other may have served no call yet - and a front
+	# with no call has no such metric
+	fronts="$(k -n hugr get pods -l app.kubernetes.io/name=hugr-front --field-selector status.phase=Running -o name)"
+	[ "$(wc -l <<<"$fronts")" -ge 2 ] || fail "not two fronts: $fronts"
+	for pod in $fronts; do
+		port="$(forward hugr "$pod" 9494)" || fail "the quack port of $pod"
+		code="$(curl -sS -m 20 --cacert "$WORK/ca.crt" --connect-to "hugr-front.hugr.svc:9494:127.0.0.1:$port" -o /dev/null \
+			-w '%{http_code}' --data-binary 'not a quack message' https://hugr-front.hugr.svc:9494/quack)" || true
+		[ "$code" = 400 ] || fail "a body that is no quack message got $code from $pod"
+	done
 	eventually 60 "the refused message as a record" otel_has_log \
 		"$front"' and r["attrs"].get("hugr.kind") == "front.call" and r["attrs"].get("hugr.reason_code") == "refused" and r["severity"] == "WARN"'
 	trace="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
@@ -298,7 +304,7 @@ check_front_telemetry() {
 	eventually 90 "the node's record in the client's trace" otel_has_log \
 		'"acl.kind" in r["attrs"] and r["attrs"]["acl.kind"] == "statement" and r["trace"] == "'"$trace"'"'
 	eventually 90 "the fronts' export healthy" otel_metric_ok hugr.front.telemetry.healthy 'v == 1'
-	otel_metric_from hugr.front.calls 2 || fail "the calls of both fronts are not counted at the collector"
+	eventually 90 "the calls of both fronts counted at the collector" otel_metric_from hugr.front.calls 2
 	ok "the front's calls are counted at the collector, a refused one is a record, and a traced statement has the front and the node in the client's trace"
 }
 
