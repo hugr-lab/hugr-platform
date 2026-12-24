@@ -28,6 +28,12 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
+      label: 'Policy',
+      collapsed: false,
+      items: ['policy/policy-as-code'],
+    },
+    {
+      type: 'category',
       label: 'The console',
       collapsed: false,
       items: ['console'],
