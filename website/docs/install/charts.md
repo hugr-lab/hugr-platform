@@ -343,7 +343,9 @@ What happens, in order:
 3. With the umbrella's own parts, `hugr-init --phase secrets` makes their secrets, once.
 4. `hugr-init` runs as a post-install hook: the catalog's database, its secret in tresor, the doors' secret
    ([hugr-init](#hugr-init)).
-5. The first groups are created, and the operator builds their pods.
+5. A short-lived Job, `hugr-webhook-wait`, waits until the operator's webhook judges a group: cert-manager may write
+   the webhook's CA a moment after the operator is ready. Then the first groups are created, and the operator builds
+   their pods.
 6. The nodes start once tresor holds the catalog's login (`hugr_policy_catalog`, granted to the groups' identities).
    Until then they exit and Kubernetes restarts them, and the console shows why.
 7. One node writes the first policy into the empty catalog, and the administrators sign in to the console.

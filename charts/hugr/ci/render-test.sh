@@ -39,6 +39,7 @@ render >"$OUT" || fail "the external parts: the render failed"
 echo "ok: given every part, the umbrella runs none of its own"
 renders "the given tresor is the platform's" '^    host: tresor[.]example[.]net:443$'
 renders "the given channel is the platform's repository" '^    prefix: https://kista[.]example[.]net/hugr/platform$'
+renders "the first groups wait for the operator's webhook" 'command: \[/hugr-init, --phase, webhook, --platform, "hugr"\]'
 renders "hugr-init writes into the given tresor" 'url: "https://tresor[.]example[.]net:443"'
 renders "hugr-init makes the catalog on the given server" 'host: "hugr-pg[.]example[.]net"'
 renders "the given parts' private CAs reach the platform's bundle" 'hugr-private-cas/repository[.]crt'

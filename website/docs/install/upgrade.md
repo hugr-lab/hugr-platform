@@ -133,9 +133,10 @@ The operator compares the catalog's schema, as the nodes report it, with the new
 - **A newer schema inside the old build's window:** the canary's new pod migrates the catalog (`acl_migrate_catalog`)
   with the login it already holds, then serves. No other node migrates. Old nodes keep serving, read-only: their policy
   writes are refused until they move.
-- **A strict step**, past the old nodes' window, waits for `spec.upgrade.allowCatalogDowntime: true`. Once it is
-  applied, the old nodes stop serving at their next check until they move too. It is a stated outage, written in the
-  resource's history, never a surprise.
+- **A strict step**, past the old nodes' window, needs `spec.upgrade.allowCatalogDowntime: true`. Without it the rollout
+  is `Blocked` before any node moves. Set it with the release's values, or on the blocked rollout, and then pause and
+  resume it. Once the catalog is migrated, the old nodes stop serving at their next check until they move too. It is a
+  stated outage, written in the resource's history, never a surprise. An upgrade from the charts' v0.2.0 is such a step.
 
 ### One node prepares the catalog
 
