@@ -237,5 +237,8 @@ The way back is into a new policy, on nodes of the same version. The query runs 
 RESTORE POLICY FROM (SELECT content FROM read_text('s3://backups/policy.jsonl'));
 ```
 
+The nodes take the restored roles, grants and sources by themselves; a setting that needs a restart waits for the groups'
+restart. A policy that already holds objects, grants or profile items of its own refuses a restore.
+
 Both need `passthrough`. Users of the node's own and secrets are in tresor, and are backed up with it. The details are in
 [Backing up and restoring a policy](https://hugr-lab.github.io/duckdb-acl/management-sql/#backing-up-and-restoring-a-policy).
