@@ -177,7 +177,7 @@ SOURCE` to the domain's role, and then the domain's files.
 4. After the merge the pipeline runs `hugr-policy sync`. What removes something needs the plan's id: if the policy or the
    files changed since, it is refused, and the new plan is reviewed.
 
-[`hugr-policy`](https://github.com/hugr-lab/acl-clients/blob/main/docs/policy.md) is a command of the Python package
+[`hugr-policy`](../clients/policy.md) is a command of the Python package
 `hugr-acl`. It reads `hugr-policy.yml` and connects through the front, like any client. The same page has ready pipelines
 for Azure DevOps and Gitea, and how each signs in without a secret.
 
