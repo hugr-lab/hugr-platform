@@ -1,0 +1,85 @@
+{{/* The first groups wait for the operator's webhook. --wait has the operator ready, but cert-manager's cainjector may
+write the webhook's CA into its registration after that, and until then the API server refuses every group (x509:
+certificate signed by unknown authority) and the install fails. So ahead of the groups (their hooks' weights begin at
+0) a Job asks for a group in a dry run until the webhook judges it. The Job and its right - create a group in this
+namespace - exist only while the install runs. */}}
+{{- if .Values.groups }}
+{{- $hook := dict "helm.sh/hook" "post-install" "helm.sh/hook-delete-policy" "before-hook-creation,hook-succeeded" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hugr-webhook-wait
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hugr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: webhook-wait
+  annotations:
+    {{- toYaml $hook | nindent 4 }}
+    helm.sh/hook-weight: "-20"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hugr-webhook-wait
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hugr.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $hook | nindent 4 }}
+    helm.sh/hook-weight: "-20"
+rules:
+  - apiGroups: [platform.hugr.io]
+    resources: [hugrnodegroups]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hugr-webhook-wait
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hugr.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $hook | nindent 4 }}
+    helm.sh/hook-weight: "-20"
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: hugr-webhook-wait}
+subjects:
+  - {kind: ServiceAccount, name: hugr-webhook-wait, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hugr-webhook-wait
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hugr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: webhook-wait
+  annotations:
+    {{- toYaml $hook | nindent 4 }}
+    helm.sh/hook-weight: "-5"
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        {{- include "hugr.labels" . | nindent 8 }}
+        app.kubernetes.io/component: webhook-wait
+    spec:
+      serviceAccountName: hugr-webhook-wait
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: hugr-webhook-wait
+          image: {{ include "hugr.operatorImage" . }}
+          imagePullPolicy: {{ .Values.operator.image.pullPolicy }}
+          command: [/hugr-init, --phase, webhook, --platform, {{ .Values.platform.name | quote }}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            {{- toYaml .Values.hugrInit.resources | nindent 12 }}
+{{- end }}
