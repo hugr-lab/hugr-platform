@@ -115,6 +115,28 @@ are on [the duckdb CLI page](../connect/duckdb-cli.md).
 Every cursor `CONNECT`s the one quack connection the plugin attached. A statement sent on it while another runs
 supersedes the running one on the node. So the profile keeps `threads: 1`, and dbt runs one statement at a time.
 
+### Transactions
+
+`CONNECT` adds no transaction, but dbt does: it sends `BEGIN` before a model and `COMMIT` after it, and both reach the
+node. So on the node a `table` model is one transaction: the `CREATE TABLE … AS` of `<model>__dbt_tmp`, the renames and
+the `COMMIT`. A model that fails is rolled back, and the table of the last run stays.
+
+This matters for a model that reads SQL Server: a transaction has one connection to a source. A join that SQL Server can
+run itself is sent there whole and loses nothing. When the node has to join two tables of that source itself (a function
+SQL Server does not have, for example), it first copies what it reads of each to the node, instead of streaming it. For
+large tables:
+
+- give each a staging model of its own, which selects only the columns and rows the ETL needs, and join the staging
+  tables;
+- do not set `disable_transactions: true` in the profile to avoid it: each statement then commits by itself, and a
+  model that fails between the renames leaves its table missing.
+
+A PostgreSQL source is read in parallel in a transaction too, unless the model also writes to that PostgreSQL (staging
+tables in the same database): then what it reads from there is first copied whole to the node, on one connection.
+
+More on the ways to send a statement:
+[duckdb-acl's quack page](https://hugr-lab.github.io/duckdb-acl/clients/quack/#three-ways-to-send-a-statement).
+
 ## The models, in the platform's names
 
 dbt names a relation `<database>.<schema>.<identifier>`. On the node, acl reads a DDL's name as
