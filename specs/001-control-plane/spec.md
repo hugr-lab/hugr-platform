@@ -156,7 +156,7 @@ The leader reconciles each `HugrNodeGroup` into the following objects, owned by 
     - `HUGR_TEMP_DIRECTORY` and `HUGR_TEMP_SIZE`: the spill volume's mount and its size in bytes.
 
     From these the node sets the engine's defaults before the lock:
-    - `memory_limit` at 80% of the pod's memory, DuckDB's own ratio of the machine;
+    - `memory_limit` at 90% of the pod's memory less 2.5 GiB, between half and 80% of it (hugr-node spec 075);
     - `threads` at the pod's CPU;
     - `max_temp_directory_size` at 90% of the volume.
 
