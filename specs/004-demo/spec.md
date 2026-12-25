@@ -215,9 +215,10 @@ they run once per `up` (`all` does both).
    ConfigMaps and the downward API only, no image pull secret; no node runs a development identity (a key). The
    platform's namespace holds the operator's, the console's and the doors' TLS Secrets and nothing else. With check 1's login to
    tresor, the node's ServiceAccount token is all it logged in with: its IdP client has no secret.
-3. **The engine against the pod.** The node's `memory_limit`, `threads` and `max_temp_directory_size` half of
-   the pod's memory (hugr-node spec 075, for a small pod), its CPU and 90% of the volume. A plain duckdb in the same container, with an empty environment, shows what DuckDB chooses by itself
-   (recorded in spec 001): for the memory 80% of the cgroup's limit. All three values are the node's doing.
+3. **The engine against the pod.** The node's `memory_limit`, `threads` and `max_temp_directory_size` are half of the
+   pod's memory (hugr-node spec 075's rule for a small pod), its CPU and 90% of the volume. A plain duckdb in the same
+   container, with an empty environment, shows what DuckDB chooses by itself (recorded in spec 001): for the memory 80%
+   of the cgroup's limit. All three values are the node's doing.
 4. **A principal on its group's node.**
    - `analyst_a` reads the virtual table through Flight on a node of group `a`.
    - On a node of group `b` it is refused (`UNAVAILABLE`), the message naming `a` (the audit's reason is
