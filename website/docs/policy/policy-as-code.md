@@ -12,7 +12,7 @@ profile's in [Node groups and the cluster profile](../node/cluster.md).
 | --- | --- | --- | --- |
 | Answer for | the platform | what the data is | who reads it |
 | Keep in files | the cluster profile (sources, extensions, settings, node scripts); roles, resource groups, mappings, function grants, the catalogs and their owners, session scripts | tables, views, functions, references and comments of their catalog | grants on the catalog's schemas and objects: columns, masks, row filters |
-| Policy set | `platform`; the profile and the scripts apart | `<domain>_model` | `<domain>_access` |
+| Policy sets | `platform`, `profile`, `scripts` | `<domain>_model` | `<domain>_access` |
 | Do not touch | a domain's tables | grants, roles | roles, tables |
 
 - **The list of roles is the administrators'.** A domain asks for a role, by a pull request to the administrators' files or a
@@ -25,11 +25,12 @@ profile's in [Node groups and the cluster profile](../node/cluster.md).
 ## The repository
 
 ```
+hugr-policy.yml               which folder is of which policy set
 cluster/                      administrators: the cluster profile
   profile.sql
 platform/                     administrators
   groups.sql  roles.sql  domains.sql
-scripts/                      administrators: session scripts, loaded apart
+scripts/                      administrators: session scripts
   analyst.sql
 domains/sales/model/          the owners of the sales data
   orders.sql
@@ -37,7 +38,19 @@ domains/sales/access/         who answers for access to it
   analyst.sql
 ```
 
-It may be one repository, with a required reviewer for each folder, or one for the platform and one for each domain.
+```yaml
+# hugr-policy.yml
+repository: corp/policy
+sets:
+  profile: cluster/**
+  platform: platform/**
+  scripts: scripts/**
+  sales_model: domains/sales/model/**
+  sales_access: domains/sales/access/**
+```
+
+It may be one repository, with a required reviewer for each folder, or one for the platform and one for each domain. One
+repository has an advantage: its sets are synced together, as one version of the policy.
 
 ## What administrators do
 
@@ -47,11 +60,15 @@ the files either, because they decide who may administer. Then the policy sets:
 
 ```sql
 CREATE POLICY SET platform     CONTAINS (all);
+CREATE POLICY SET profile      CONTAINS (bootstrap);
+CREATE POLICY SET scripts      CONTAINS (scripts);
 CREATE POLICY SET sales_model  CONTAINS (objects) IN (CATALOG sales);
 CREATE POLICY SET sales_access CONTAINS (grants)  IN (CATALOG sales);
 ```
 
-**The cluster profile**: what every node attaches and runs at its start. It needs the `cluster` bundle.
+`all` holds neither the cluster profile nor the scripts: both run as the node, so they are named apart.
+
+**The cluster profile**: what every node attaches and runs at its start.
 
 ```sql
 -- cluster/profile.sql
@@ -63,9 +80,6 @@ CLUSTER SET acl_max_result_rows = 1000000 IN GROUP bi;
 
 - A source names its secret in tresor, never a credential.
 - With `SOURCES GRANTED` a group's nodes hold the sources its roles read, so a new grant needs no change here.
-- **The profile is in no policy set yet**: these files are run by an administrator, or a pipeline's step, one statement at a
-  time, and an item that left the files is taken off by hand (`CLUSTER DETACH`, `RESET`, `DROP SCRIPT`). `platform.cluster_items`
-  shows what is there.
 - A new source or extension reaches the running nodes at their next tick; a setting and a node script wait for a restart.
 - **The nodes themselves** are not policy: a resource group says whom to serve and with what limits, and the node group that
   serves it - its size, image and scaling - is made [in the console](../console.md) or as a
@@ -95,18 +109,14 @@ GRANT SOURCE sales_pg TO ROLE sales_owner;
 The last two lines confine the domain: its owners define objects in `sales` only, and only over the source they were granted.
 The catalog is in the administrators' set, so no change in a domain's files can remove it.
 
-**Session scripts** run as the node, and no policy set holds them. Keep them in a folder of their own and load it:
+**Session scripts** run as the node, so they have a set of their own:
 
 ```sql
 -- scripts/analyst.sql
-CREATE ROLE analyst;
 ALTER ROLE analyst SET SESSION SCRIPT $$
   SET VARIABLE region = 'eu';
 $$ ON ERROR CONTINUE;
 ```
-
-`LOAD POLICY` writes it, and a later sync of `platform` leaves the script as it is. A script deleted from the folder stays on
-the role until `ALTER ROLE … DROP SESSION SCRIPT`.
 
 ## What domain owners do
 
@@ -135,8 +145,8 @@ GRANT OBJECT sales.orders_of TO ROLE analyst WITH (select);    -- a table functi
 
 - **Grant objects or schemas, not the whole catalog**, where new tables must be decided on. `GRANT CATALOG sales … WITH
   (select)` opens every table the domain adds later.
-- **Check the role's name in the plan.** A grant to a role nobody defined is accepted, and gives nothing until somebody
-  gets a role of that name.
+- **Check the role's name in the plan.** A grant to a role nobody defined is written, and the plan's note says so: the name
+  may be misspelt.
 
 ## Secrets
 
@@ -162,40 +172,70 @@ SOURCE` to the domain's role, and then the domain's files.
 ## A change, from the file to the node
 
 1. Somebody opens a pull request in their folder.
-2. The pipeline runs `PLAN POLICY SET` and shows the plan: what is created, changed and removed, with before and after.
+2. The pipeline runs `hugr-policy plan` and shows the plan: what is created, changed and removed, with before and after.
 3. The folder's reviewer approves: administrators for `platform`, the domain for its model, the access owner for grants.
-4. After the merge the pipeline runs `SYNC POLICY SET` with the plan's id. If the policy or the files changed since, it is
-   refused, and the new plan is reviewed.
+4. After the merge the pipeline runs `hugr-policy sync`. What removes something needs the plan's id: if the policy or the
+   files changed since, it is refused, and the new plan is reviewed.
 
-The pipeline connects through the front, like any client, with a token of its own. It sends the files as one document, since
-the node does not see them. DuckDB makes it:
+[`hugr-policy`](https://github.com/hugr-lab/acl-clients/blob/main/docs/policy.md) is a command of the Python package
+`hugr-acl`. It reads `hugr-policy.yml` and connects through the front, like any client. The same page has ready pipelines
+for Azure DevOps and Gitea, and how each signs in without a secret.
 
-```sql
-SELECT to_json(list({'kind': 'sql', 'file': filename, 'sql': content} ORDER BY filename))
-FROM read_text('domains/sales/model/**/*.sql');
-```
-
-**The order.** To add: the profile, `platform`, then the model, then the access. To remove a table or a role: the access first,
-then the model, `platform`, and the profile last - a sync that would take another
-set's grant with it is refused and names the grant. A domain with one set for both has no such order.
+**The order.** The sets of one repository are one plan and one transaction, so a table and the grants on it come and go
+together. Repositories apart are synced apart. To add: the profile, `platform`, the model, the access. To remove: the other
+way round, since a sync that would take another set's grant with it is refused and names the grant.
 
 **A change by hand**, to close access in a hurry, say, is not forbidden. The next plan shows it, and a sync puts the files'
 state back, so bring the change into the files.
 
+**A policy that is there already** becomes files by `hugr-policy export --set <set>`. The first sync then adopts what it
+finds and changes nothing. What a file cannot say, a role that administers for one, is listed and stays as it is.
+
 ## Whose rights the pipeline has
 
-Each line of a sync needs the right its single statement needs.
+A role is given one set, and needs no administration bundle:
 
-| Set | The pipeline's role needs |
-| --- | --- |
-| `<domain>_model` | `manage` on the catalog and `GRANT SOURCE`: the domain's own role is enough |
-| the cluster profile | the `cluster` bundle |
-| `platform`, `<domain>_access`, session scripts | the `policy` bundle: a catalog's `manage` does not include handing it out |
+```sql
+CREATE ROLE sales_check;
+CREATE ROLE sales_sync;
+GRANT PLAN ON POLICY SET sales_model  TO ROLE sales_check;    -- a pull request
+GRANT PLAN ON POLICY SET sales_access TO ROLE sales_check;
+GRANT SYNC ON POLICY SET sales_model  TO ROLE sales_sync;     -- the protected branch
+GRANT SYNC ON POLICY SET sales_access TO ROLE sales_sync;
+GRANT SOURCE sales_pg TO ROLE sales_check;
+GRANT SOURCE sales_pg TO ROLE sales_sync;
+```
 
-:::warning The `policy` bundle is the whole policy
-A pipeline that holds it can write any grant and any script, and the `cluster` bundle runs SQL as
-the node. The set's scope stops a mistake in the files, not somebody who holds the pipeline's credential. Keep that credential with the administrators, run it only from the protected branch,
-and let the review of the folder be the access owner's approval. A right to sync one set alone is planned.
+- **Two identities, not one.** A pull request edits the pipeline's own file, so its job may only `PLAN`, and the identity
+  that may `SYNC` is out of its reach.
+- These roles are written by hand, not in the files: a role with a right to a set administers. For the same reason a
+  client's token reaches one by `MAP … FROM CLIENT` alone, never as `ROLES CONSTANT`.
+- **Two sets need a bundle too**: `profile` the `cluster` one, and `platform` the `policy` one, since it hands out `manage`,
+  which the right to a set does not include.
+
+:::warning The right is as wide as the set
+Whoever syncs a set of `grants` may open its catalogs to any role, and `scripts` and `bootstrap` run SQL as the node. The
+review of the folder is the approval, so protect the branch, and keep the pipelines of `platform`, `profile` and `scripts`
+with the administrators.
 :::
 
-Give the pipeline's own role by hand: a role that holds an administration bundle is refused in the files.
+What the right leaves out is in duckdb-acl's
+[The right to a set](https://hugr-lab.github.io/duckdb-acl/management-sql/#the-right-to-a-set).
+
+## A backup
+
+Files hold what people decided. They do not hold the issuers, the clients, the administrators and what nobody put in a set.
+The whole policy, the cluster profile included, is one statement through the front, and any client keeps its lines in a file:
+
+```sql
+BACKUP POLICY;
+```
+
+The way back is into a new policy, on nodes of the same version. The query runs as the node, with the node's secrets:
+
+```sql
+RESTORE POLICY FROM (SELECT content FROM read_text('s3://backups/policy.jsonl'));
+```
+
+Both need `passthrough`. Users of the node's own and secrets are in tresor, and are backed up with it. The details are in
+[Backing up and restoring a policy](https://hugr-lab.github.io/duckdb-acl/management-sql/#backing-up-and-restoring-a-policy).
