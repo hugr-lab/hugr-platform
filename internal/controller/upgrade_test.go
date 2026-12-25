@@ -141,6 +141,20 @@ func TestStoreCheck(t *testing.T) {
 	if missing, err := StoreCheck(p)(); err != nil || missing != "" {
 		t.Errorf("a filled set: %q %v", missing, err)
 	}
+	// the spec changed (a new release): the target is still the set of the one before
+	p.Generation = 2
+	p.Status.Extensions.ObservedGeneration = 1
+	if missing, err := StoreCheck(p)(); err == nil || missing != "" || !strings.Contains(err.Error(), "has not made the set") {
+		t.Errorf("a set made for the spec before holds the rollout: %q %v", missing, err)
+	}
+	p.Status.Extensions.Reason = "tresor: down"
+	if _, err := StoreCheck(p)(); err == nil || !strings.Contains(err.Error(), "tresor: down") {
+		t.Errorf("the wait says why the store is behind: %v", err)
+	}
+	p.Status.Extensions.ObservedGeneration = 2
+	if missing, err := StoreCheck(p)(); err != nil || missing != "" {
+		t.Errorf("the spec's own set: %q %v", missing, err)
+	}
 }
 
 // spec 021: before the store's first set nothing is decided - a fresh install takes the image and the set together

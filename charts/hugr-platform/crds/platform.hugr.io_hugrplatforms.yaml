@@ -1966,6 +1966,12 @@ spec:
                     items:
                       type: string
                     type: array
+                  observedGeneration:
+                    description: |-
+                      ObservedGeneration is the platform's generation the target was made for: until it is the spec's own, an upgrade
+                      waits - the target is the set of the spec before.
+                    format: int64
+                    type: integer
                   reason:
                     description: Reason the store is not kept (tresor down, no signing
                       key), the store's last word.

@@ -218,3 +218,47 @@ func TestCatalogMigrationHoldsTheNewBuild(t *testing.T) {
 		t.Errorf("after the migration: %d migrate=%v %s", code, doc.Catalog.Migrate, said)
 	}
 }
+
+// a rollout whose target changed under its canary (the store made the release's set after the image had begun to roll):
+// the first canary serves an older build that never reports the release's schema, and it must not hold the new one
+func TestCatalogSupersededPreparer(t *testing.T) {
+	w := catalogWorld(t)
+	ctx := context.Background()
+	image := func(name, image string) {
+		var pod corev1.Pod
+		if err := w.client.Get(ctx, types.NamespacedName{Namespace: "hugr", Name: name}, &pod); err != nil {
+			t.Fatal(err)
+		}
+		pod.Spec.Containers = []corev1.Container{{Name: build.NodeName, Image: image}}
+		if err := w.client.Update(ctx, &pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roll := func(image, group string) {
+		w.platform(t, func(p *v1alpha1.HugrPlatform) {
+			p.Spec.Node.Image, p.Spec.Node.CatalogSchema = image, 34
+			p.Status.Upgrade = &v1alpha1.UpgradeStatus{From: "img", To: upgrade.TargetRelease(p),
+				Phase: upgrade.PhaseCanary, Group: group, Migrate: true}
+		})
+	}
+	roll("img2", "etl")
+	image(etlPod, "img2")
+	w.beatWith(t, etlToken, etlPod, 33)
+	if code, doc, said, _ := w.bootstrapOf(t, etlToken); code != http.StatusOK || !doc.Catalog.Migrate {
+		t.Fatalf("the first canary: %d migrate=%v %s", code, doc.Catalog.Migrate, said)
+	}
+	// it serves, at the older schema: still the preparer while the rollout is to its release
+	w.beatWith(t, etlToken, etlPod, 33)
+	if lease := w.catalogLease(t); released(lease) {
+		t.Fatal("the preparer of the release being rolled out keeps its turn")
+	}
+	roll("img3", "bi")
+	image(biPod, "img3")
+	if code, _, said, _ := w.bootstrapOf(t, biToken); code != http.StatusServiceUnavailable || !strings.Contains(said, etlPod) {
+		t.Fatalf("the new canary before the first is heard: %d %s", code, said)
+	}
+	w.beatWith(t, etlToken, etlPod, 33)
+	if code, doc, said, _ := w.bootstrapOf(t, biToken); code != http.StatusOK || !doc.Catalog.Migrate {
+		t.Fatalf("the new canary: %d migrate=%v %s", code, doc.Catalog.Migrate, said)
+	}
+}
