@@ -132,7 +132,9 @@ kista, the extension repository, is optional. `hugr_node` comes from hugr-node's
 
 - **The nodes.** A size (`platform.spec.sizes.<name>`) sets each node's container resources, and the node sizes its
   engine from them:
-  - **memory:** DuckDB's `memory_limit` is 80% of the container's memory limit;
+  - **memory:** DuckDB's `memory_limit` is 90% of the container's memory limit less 2.5 GiB, for what a node holds
+    outside DuckDB's pool: 4.7 GiB of 8, 6.5 of 10, 11.9 of 16. It is never under half of the limit, nor over 80% (from
+    25 GiB up). Give a node with a large catalog at least 8 GiB;
   - **threads:** the CPU request in whole cores, or the size's `threads` (1 to 1024). A node waits on its sources more
     than it computes, so a size may give it more threads than cores;
   - **no CPU limit:** a size sets none, since a limit would only throttle;
