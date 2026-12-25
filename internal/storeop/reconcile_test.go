@@ -499,3 +499,24 @@ func TestAForgedStagedUpdateIsDropped(t *testing.T) {
 		t.Error("the forged update stays pending")
 	}
 }
+
+// the status says which spec the target is of: an upgrade waits for the set of its own (a set made for the spec before
+// would roll the new image with the old hugr_node)
+func TestTheTargetsGeneration(t *testing.T) {
+	r := newRig(t)
+	generation := func(n int64, version string) {
+		p := r.platform()
+		p.Generation, p.Spec.Node.Extension.Version = n, version
+		if err := r.client.Update(context.Background(), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	generation(3, r.platform().Spec.Node.Extension.Version)
+	if st := r.reconcile().Status.Extensions; st.ObservedGeneration != 3 || st.Reason != "" {
+		t.Fatalf("the first set: %+v", st)
+	}
+	generation(4, "9.9.9") // no source serves it
+	if st := r.reconcile().Status.Extensions; st.ObservedGeneration != 3 || st.Reason == "" {
+		t.Errorf("a set that could not be made is not the spec's: %+v", st)
+	}
+}

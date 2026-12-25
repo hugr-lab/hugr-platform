@@ -80,8 +80,9 @@ does not move every group at once. It records where it stands in the `HugrPlatfo
 through these phases:
 
 1. **Preconditions.** The target extension set is filled: httpfs, `hugr_node` and the catalog's extensions for the new
-   DuckDB, fetched, verified and re-signed for every configured platform (`status.extensions.missing` is empty). A
-   failure stops here, and no node moves.
+   DuckDB, fetched, verified and re-signed for every configured platform (`status.extensions.missing` is empty). The
+   set must be of the spec as it stands: a release changes the image and `hugr_node`'s version at once, and the rollout
+   waits until the store has made that set. A failure stops here, and no node moves.
 2. **Canary.** The first group in order gets the new image. Its first new pod has to become ready before an old one
    drains. When the catalog needs it, this pod migrates the catalog ([The catalog](#the-catalog)).
 3. **Groups.** The groups follow one after another, in order. Each group's roll waits for the previous one's to be
@@ -149,7 +150,8 @@ an upgrade. Every other node waits for it before it opens the catalog.
   not exit; after that it exits. A pod of the new build outside the canary group - a scale-up, the autoscaler, a
   restart - waits for the canary the same way.
 - **The end.** When the preparer reports the catalog made, or at the release's schema, the Lease is released, and the
-  next bootstrap of every other pod is served.
+  next bootstrap of every other pod is served. It is released too when the rollout moves to another release under a
+  preparer that already serves.
 - **A preparer that dies** stops renewing the Lease. After it lapses (180 s), the next pod that asks takes it over. acl's
   initialization and migration are idempotent, so a second preparer finishes what the first left.
 

@@ -98,6 +98,14 @@ func StoreCheck(platform *v1alpha1.HugrPlatform) upgrade.Check {
 		switch {
 		case ext == nil || ext.Target == "":
 			return "", errors.New("the extension store has no set yet")
+		case ext.ObservedGeneration != platform.Generation:
+			// a new release changes the image and hugr_node's version at once, and the store makes the set after: the
+			// image must not roll with the set of the release before
+			reason := "the extension store has not made the set of the platform's spec yet"
+			if ext.Reason != "" {
+				reason += ": " + ext.Reason
+			}
+			return "", errors.New(reason)
 		case len(ext.Missing) > 0:
 			return "", errors.New("the extension store's set " + ext.Target + " lacks " + strings.Join(ext.Missing, ", "))
 		}

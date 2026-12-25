@@ -60,7 +60,8 @@ start, "сначала что бы стартанула одна нода (ка�
   misconfiguration, refused for all as before) and carried only by the pod named to initialize.
 - **The end.** The holder's heartbeat reports the catalog made (or at the release's schema). The Lease is released -
   updated to no holder, not deleted: the operator deletes no Lease - and the next bootstrap of every other pod is
-  served.
+  served. A heartbeat of a holder told to migrate for a release no longer rolled out releases it as well: it serves,
+  so its bootstrap is over, and its build may never report the schema the new target asks for.
 - **A preparer that dies** stops renewing the Lease through its heartbeat. A node heartbeats only once it serves, so the
   Lease's duration (180 s, `CatalogLeaseSeconds`) covers the preparer's whole bootstrap; its heartbeats renew it. After
   it lapses the next pod that asks takes it. acl's init and migration are idempotent: init never touches a catalog that has its schema,
