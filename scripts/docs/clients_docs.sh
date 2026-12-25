@@ -60,7 +60,8 @@ for f in $order $(cd "$work/acl-clients/docs" && ls -1 *.md | grep -vxF "$(tr ' 
 		printf 'sidebar_position: %d\n' "$position"
 		printf 'custom_edit_url: https://github.com/hugr-lab/acl-clients/blob/%s/docs/%s\n' "$tag" "$f"
 		printf -- '---\n\n'
-		cat "$src"
+		# a file of the repository beside docs/ (an example) is no page: its link is GitHub's, at the tag
+		sed "s#](\.\./#](https://github.com/hugr-lab/acl-clients/tree/$tag/#g" "$src"
 	} > "$out/$f"
 	position=$((position + 10))
 done
