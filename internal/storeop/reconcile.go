@@ -95,6 +95,9 @@ func (r *Reconciler) keep(ctx context.Context, p *v1alpha1.HugrPlatform, status 
 	}
 	env.Signer = &signer{svc: s, tresor: tc, platform: p, key: status.Signing}
 	why := r.target(ctx, p, env, status, duckdb, inUse)
+	if why == "" {
+		status.ObservedGeneration = p.Generation
+	}
 	// the sources' state after the fetches, so their last fetch is this look's
 	r.sources(ctx, p, tc, status)
 	if why != "" {

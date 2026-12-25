@@ -22,7 +22,6 @@ import (
 	"github.com/hugr-lab/hugr-platform/internal/build"
 	"github.com/hugr-lab/hugr-platform/internal/notices"
 	"github.com/hugr-lab/hugr-platform/internal/storeop"
-	"github.com/hugr-lab/hugr-platform/internal/upgrade"
 	"github.com/hugr-lab/hugr-platform/pkg/nodeproto"
 )
 
@@ -118,7 +117,7 @@ func (s *Server) bootstrap(w http.ResponseWriter, r *http.Request) {
 		}
 		groups = list.Items
 	}
-	release := upgrade.Release(build.NodeImage(&node.Pod.Spec), node.Pod.Annotations[build.AnnotationExtensionSet])
+	release := podRelease(node.Pod)
 	// spec 026: one pod prepares the catalog; another that would open it waits for it (hugr-node spec 059 retries)
 	turn, err := s.catalogTurn(r.Context(), node, release)
 	if err != nil {

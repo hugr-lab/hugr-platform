@@ -6,6 +6,7 @@ import (
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -51,6 +52,11 @@ func StaticTurn(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, 
 		return CatalogTurn{Migrate: platform.Status.Upgrade.Group == group.Name}
 	}
 	return CatalogTurn{Initialize: platform.Spec.FirstPolicy != nil}
+}
+
+// podRelease is the release a pod runs: its node image and the set it mounts
+func podRelease(pod *corev1.Pod) string {
+	return upgrade.Release(build.NodeImage(&pod.Spec), pod.Annotations[build.AnnotationExtensionSet])
 }
 
 // migrating: the rollout's canary phase migrates the catalog, and a pod of this release is of the new build
@@ -200,9 +206,10 @@ func (s *Server) takeCatalog(ctx context.Context, node *Node, turn CatalogTurn) 
 	return CatalogTurn{}, fmt.Errorf("the catalog's Lease kept changing")
 }
 
-// catalogHeard: the preparer's heartbeat renews its Lease until it reports the catalog ready, which ends its turn
+// catalogHeard: the preparer's heartbeat renews its Lease until it reports the catalog ready, which ends its turn - as
+// the rollout leaving its release does
 func (s *Server) catalogHeard(ctx context.Context, node *Node, summary nodeproto.Summary) {
-	platform := node.Platform
+	platform, release := node.Platform, podRelease(node.Pod)
 	key := types.NamespacedName{Namespace: platform.Namespace, Name: CatalogLeaseName(platform.Name)}
 	var lease coordinationv1.Lease
 	if err := s.Leases.Get(ctx, key, &lease); err != nil {
@@ -214,17 +221,25 @@ func (s *Server) catalogHeard(ctx context.Context, node *Node, summary nodeproto
 	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != node.Pod.Name {
 		return
 	}
-	ready := summary.CatalogSchema > 0
+	ready, superseded := summary.CatalogSchema > 0, false
 	if lease.Annotations[AnnotationCatalogPrepare] == "migrate" {
 		ready = platform.Spec.Node.CatalogSchema > 0 && summary.CatalogSchema >= platform.Spec.Node.CatalogSchema
+		// the rollout moved to another release (or ended) after this pod was named: it serves, so its bootstrap is
+		// over, and its build may never report the schema - holding on, it would keep the new canary waiting for good
+		superseded = !ready && !migrating(platform, release)
 	}
-	if ready {
+	if ready || superseded {
 		// the turn is over - released, not deleted (the operator updates Leases, it deletes none): held by nobody, it
 		// names nobody to wait for, and a catalog that needs preparing again is taken anew
 		lease.Spec.HolderIdentity, lease.Spec.RenewTime = nil, nil
 		delete(lease.Annotations, AnnotationCatalogPrepare)
 		if err := s.Leases.Update(ctx, &lease); err != nil && !apierrors.IsConflict(err) {
 			s.Log.Error(err, "the catalog's Lease not released", "pod", node.Pod.Name)
+			return
+		}
+		if superseded {
+			s.Log.Info("the catalog's preparer is of a release no longer rolled out: its turn is over", "pod",
+				node.Pod.Name, "schema", summary.CatalogSchema)
 			return
 		}
 		s.Log.Info("the catalog is ready", "pod", node.Pod.Name, "schema", summary.CatalogSchema)

@@ -606,6 +606,10 @@ type ExtensionsStatus struct {
 	// Target is the newest set: what the groups move to.
 	// +optional
 	Target string `json:"target,omitempty"`
+	// ObservedGeneration is the platform's generation the target was made for: until it is the spec's own, an upgrade
+	// waits - the target is the set of the spec before.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// Missing is what the target lacks of its boot and catalog entries: the upgrade waits for it.
 	// +optional
 	Missing []string `json:"missing,omitempty"`
