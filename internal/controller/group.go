@@ -738,7 +738,8 @@ func ScalingOf(spec *v1alpha1.ScalingSpec) autoscale.Scaling {
 		ScaleDownLoad: autoscale.DefaultScaleDownLoad, ScaleDownFor: autoscale.DefaultScaleDownFor,
 		SurplusIdle: autoscale.DefaultSurplusIdle,
 		TempUsed:    autoscale.DefaultTempUsed, SessionsUsed: autoscale.DefaultSessionsUsed,
-		SeatsUsed: autoscale.DefaultSeatsUsed, StreamsWaiting: autoscale.DefaultStreamsWaiting}
+		SeatsUsed: autoscale.DefaultSeatsUsed, MemoryAsked: autoscale.DefaultMemoryAsked,
+		StreamsWaiting: autoscale.DefaultStreamsWaiting}
 	duration := func(d *metav1.Duration, into *time.Duration) {
 		if d != nil && d.Duration > 0 {
 			*into = d.Duration
@@ -756,6 +757,7 @@ func ScalingOf(spec *v1alpha1.ScalingSpec) autoscale.Scaling {
 	percent(spec.ScaleUp.TempUsed, &s.TempUsed)
 	percent(spec.ScaleUp.SessionsUsed, &s.SessionsUsed)
 	percent(spec.ScaleUp.SeatsUsed, &s.SeatsUsed)
+	percent(spec.ScaleUp.MemoryAsked, &s.MemoryAsked)
 	if spec.ScaleUp.StreamsWaiting > 0 {
 		s.StreamsWaiting = int64(spec.ScaleUp.StreamsWaiting)
 	}
@@ -769,7 +771,7 @@ func ScalingOf(spec *v1alpha1.ScalingSpec) autoscale.Scaling {
 func nodeOf(state NodeState) autoscale.Node {
 	n := autoscale.Node{Name: state.Name, Lost: state.Lost, Draining: state.Summary.Draining,
 		Sessions: state.Summary.Sessions, SessionsMax: state.Summary.SessionsMax, MemoryUsed: state.Summary.MemoryUsed,
-		TempUsed: state.Summary.TempUsed, SeatsUsed: state.Summary.SeatsUsed,
+		TempUsed: state.Summary.TempUsed, SeatsUsed: state.Summary.SeatsUsed, MemoryAsked: state.Summary.MemoryAsked,
 		StreamsWaiting: state.Summary.StreamsWaiting, Default: state.Summary.GroupDefault, Started: state.Started}
 	if state.Summary.IdleSince > 0 {
 		n.IdleSince = time.Unix(state.Summary.IdleSince, 0)

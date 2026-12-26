@@ -83,9 +83,12 @@ type Load struct {
 			SeatsLeft int64 `json:"seats_left"`
 		} `json:"doors"`
 	} `json:"quack"`
-	// Streams is the quack doors' stream budget (duckdb-acl spec 080): how many streams wait for room
+	// Streams is the line a stream waits in for room (duckdb-acl spec 080)
 	Streams *struct {
 		Queued int64 `json:"queued"`
+		// Demand is the memory its reads were promised and the waiting ones ask, averaged over 30 s (duckdb-acl spec
+		// 246; nil: an older node)
+		Demand *int64 `json:"demand_bytes"`
 	} `json:"streams"`
 	Admit struct {
 		NewSession bool `json:"new_session"`
@@ -143,6 +146,7 @@ type Summary struct {
 	MemoryUsed     float64 // working memory / memory_limit
 	TempUsed       float64 // spilled / max_temp_directory_size
 	SeatsUsed      float64 // quack seats seated / seats
+	MemoryAsked    float64 // the memory the reads were promised and the waiting ones ask / memory_limit; may pass 1
 	StreamsWaiting int64
 	IdleSince      int64
 	// What the node is (spec 008, hugr-node spec 017): its build, its DuckDB release and platform, and the catalog as
@@ -195,6 +199,7 @@ func SummaryOf(report Report, load Load) Summary {
 		MemoryUsed:            -1,
 		TempUsed:              -1,
 		SeatsUsed:             -1,
+		MemoryAsked:           -1,
 		Target:                report.Config.Target,
 		Applied:               report.Config.Applied,
 		NeedsRestart:          report.Config.NeedsRestart,
@@ -228,6 +233,9 @@ func SummaryOf(report Report, load Load) Summary {
 	}
 	if load.Streams != nil {
 		s.StreamsWaiting = load.Streams.Queued
+		if load.Streams.Demand != nil && load.Memory != nil {
+			s.MemoryAsked = share(*load.Streams.Demand, load.Memory.Limit)
+		}
 	}
 	if report.Catalog.Schema != nil {
 		s.CatalogSchema = *report.Catalog.Schema
@@ -280,6 +288,7 @@ const (
 	AnnotationMemoryUsed     = "platform.hugr.io/memory-used"
 	AnnotationTempUsed       = "platform.hugr.io/temp-used"
 	AnnotationSeatsUsed      = "platform.hugr.io/seats-used"
+	AnnotationMemoryAsked    = "platform.hugr.io/memory-asked"
 	AnnotationStreamsWaiting = "platform.hugr.io/streams-waiting"
 	AnnotationIdleSince      = "platform.hugr.io/idle-since"
 	// spec 008: what the node is
@@ -312,7 +321,7 @@ func (s Summary) Annotations() map[string]string {
 		out[AnnotationGroupKnown] = strconv.FormatBool(*s.GroupKnown)
 	}
 	for key, value := range map[string]float64{AnnotationMemoryUsed: s.MemoryUsed, AnnotationTempUsed: s.TempUsed,
-		AnnotationSeatsUsed: s.SeatsUsed} {
+		AnnotationSeatsUsed: s.SeatsUsed, AnnotationMemoryAsked: s.MemoryAsked} {
 		if value >= 0 {
 			out[key] = strconv.FormatFloat(value, 'f', 3, 64)
 		}
@@ -347,7 +356,7 @@ func (s Summary) Annotations() map[string]string {
 // ReportedKeys are the annotations a heartbeat may leave out (an older node's): the Lease drops what the report no
 // longer says, so a key never outlives the build that wrote it.
 var ReportedKeys = []string{AnnotationGroupKnown, AnnotationSessionsMax, AnnotationMemoryUsed, AnnotationTempUsed,
-	AnnotationSeatsUsed, AnnotationStreamsWaiting, AnnotationIdleSince, AnnotationBuild, AnnotationDuckDBVersion, AnnotationPlatform,
+	AnnotationSeatsUsed, AnnotationMemoryAsked, AnnotationStreamsWaiting, AnnotationIdleSince, AnnotationBuild, AnnotationDuckDBVersion, AnnotationPlatform,
 	AnnotationCatalogExtension, AnnotationCatalogBuild, AnnotationCatalogBuildMinReader, AnnotationCatalogSchema,
 	AnnotationCatalogMinReader, AnnotationFailing}
 
@@ -392,6 +401,7 @@ func ParseSummary(annotations map[string]string) Summary {
 		return -1
 	}
 	s.MemoryUsed, s.TempUsed, s.SeatsUsed = ratio(AnnotationMemoryUsed), ratio(AnnotationTempUsed), ratio(AnnotationSeatsUsed)
+	s.MemoryAsked = ratio(AnnotationMemoryAsked)
 	if v, ok := annotations[AnnotationSeatsLeft]; ok {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
 			s.SeatsLeft = n

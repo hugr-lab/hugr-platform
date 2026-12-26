@@ -73,8 +73,8 @@ type ScalingSpec struct {
 // one node is drained - it takes no new connection, its sessions end by themselves - and it goes once it has had no
 // session for `idle`; the load back resumes it.
 type ScaleDownSpec struct {
-	// Load: the group's load on one node fewer, in percent - the worst of its working memory, spill, sessions and quack
-	// seats against their limits (default 60).
+	// Load: the group's load on one node fewer, in percent - the worst of its working memory, spill, sessions, quack
+	// seats and the memory its reads ask against their limits (default 60).
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=100
 	// +optional
@@ -110,6 +110,12 @@ type ScaleUpSpec struct {
 	// +kubebuilder:validation:Maximum=100
 	// +optional
 	SeatsUsed int32 `json:"seatsUsed,omitempty"`
+	// MemoryAsked: the memory the reads were promised and the waiting ones ask (their role's operator_memory_limit),
+	// averaged over 30 s, percent of memory_limit (default 90). 0 on a node whose roles state no limit.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=100
+	// +optional
+	MemoryAsked int32 `json:"memoryAsked,omitempty"`
 	// StreamsWaiting: this many streams wait for the stream budget (default 1).
 	// +kubebuilder:validation:Minimum=1
 	// +optional

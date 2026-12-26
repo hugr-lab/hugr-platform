@@ -202,6 +202,7 @@ spec:
 | `scaling.scaleUp.tempUsed` | percent | Spill against `max_temp_directory_size`. Default 80. |
 | `scaling.scaleUp.sessionsUsed` | percent | Live sessions against the node's `acl_max_sessions`. Default 90. |
 | `scaling.scaleUp.seatsUsed` | percent | quack seats seated. Default 90. |
+| `scaling.scaleUp.memoryAsked` | percent | Memory the reads are promised and ask (their role's `operator_memory_limit`), averaged over 30 seconds, against `memory_limit`. Default 90. |
 | `scaling.scaleUp.streamsWaiting` | integer | Streams waiting for the stream budget. Default 1. |
 | `scaling.scaleUp.for` | duration | How long every node must be past a threshold before a node is added. Default 60s. |
 | `scaling.scaleDown.load` | percent | The group's load on one node fewer below which a node is drained. Below every `scaleUp` share. Default 60. |

@@ -441,6 +441,18 @@ The owner asked for autoscaling to be checked under load on different resource g
   - `idle` drains any node with no session, whatever the load. With sessions held on one node, the empty node beside
     it would go and come back, so the check leaves `idle` at its default and judges the load-based drain.
 
+## Addendum: the memory the reads ask (2026-12-26)
+
+`streams-waiting` is a look at one moment: a line that comes and goes between two heartbeats is missed, and one look
+without it starts `for` again. duckdb-acl spec 246 reports `streams.demand_bytes`: what the running reads were promised
+by their role's `operator_memory_limit` plus what the waiting ones ask, averaged over 30 seconds.
+
+- The Lease carries it as `memory-asked`, a share of `memory_limit` that may pass 1. A node that does not report it (an
+  older one, or no memory limit) has no such signal.
+- `scaleUp.memoryAsked` (default 90) is a threshold beside the others, and the group's load counts the nodes' mean.
+- A node whose roles state no limit reports 0, so nothing changes for it.
+- A Flight result a client left open keeps its promise while nobody waits, so it counts too.
+
 ## Decisions (owner, 2026-11-16)
 
 1. `idle` defaults to 30 minutes; no per-group wait - the client's own timeout decides.
