@@ -215,10 +215,10 @@ they run once per `up` (`all` does both).
    ConfigMaps and the downward API only, no image pull secret; no node runs a development identity (a key). The
    platform's namespace holds the operator's, the console's and the doors' TLS Secrets and nothing else. With check 1's login to
    tresor, the node's ServiceAccount token is all it logged in with: its IdP client has no secret.
-3. **The engine against the pod.** The node's `memory_limit`, `threads` and `max_temp_directory_size` are the pod's
-   80% / CPU / 90%. A plain duckdb in the same container, with an empty environment, shows what DuckDB chooses by itself
-   (recorded in spec 001). The threads and the spill are the node's doing; the memory is DuckDB's own choice as well
-   (80% of the cgroup's limit), so that part of the check cannot tell the two apart.
+3. **The engine against the pod.** The node's `memory_limit`, `threads` and `max_temp_directory_size` are half of the
+   pod's memory (hugr-node spec 075's rule for a small pod), its CPU and 90% of the volume. A plain duckdb in the same
+   container, with an empty environment, shows what DuckDB chooses by itself (recorded in spec 001): for the memory 80%
+   of the cgroup's limit. All three values are the node's doing.
 4. **A principal on its group's node.**
    - `analyst_a` reads the virtual table through Flight on a node of group `a`.
    - On a node of group `b` it is refused (`UNAVAILABLE`), the message naming `a` (the audit's reason is
@@ -369,7 +369,7 @@ From the minikube run (2026-10-18), recorded in spec 001's "Still to verify":
 - **Keycloak federates Kubernetes ServiceAccount tokens** (26.6): an identity provider of type `kubernetes` and a
   `federated-jwt` client named by the token's subject. A node logs in to tresor with no secret anywhere.
 - **The cgroup.** Plain DuckDB at our pin, in the 2 GiB-limit, 1-CPU-request container, chooses `memory_limit` 1.5 GiB
-  (80% of the cgroup's limit, the node's own value) and `threads` 12 (the host's cores). A CPU request sets no quota,
+  (80% of the cgroup's limit) and `threads` 12 (the host's cores). A CPU request sets no quota,
   so there is nothing for DuckDB to read; the node's `HUGR_POD_CPU` is what makes it 1. A CPU limit (a quota) was not
   tried.
 

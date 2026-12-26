@@ -195,18 +195,19 @@ check_engine() {
 	pod="$(first_pod a)"
 	got="$(as breakglass "$pod" "ACL NATIVE SELECT current_setting('memory_limit'), current_setting('threads'), current_setting('max_temp_directory_size')")" ||
 		fail "the node's settings on $pod"
-	# what duckdb shows for the values the node sets: 80% and 90% of 2 GiB in whole MiB
-	want_memory="$(plain_duckdb "$pod" "SET memory_limit='1638MiB'; SELECT current_setting('memory_limit')")"
+	# what duckdb shows for the values the node sets, in whole MiB of 2 GiB: half for the memory (90% less 2.5 GiB is
+	# under it: hugr-node spec 075), 90% of the volume for the spill
+	want_memory="$(plain_duckdb "$pod" "SET memory_limit='1024MiB'; SELECT current_setting('memory_limit')")"
 	want_temp="$(plain_duckdb "$pod" "SET max_temp_directory_size='1843MiB'; SELECT current_setting('max_temp_directory_size')")"
 	local want_threads="${NODE_THREADS:-1}"
 	[ "$got" = "$(printf '%s\t%s\t%s' "$want_memory" "$want_threads" "$want_temp")" ] ||
 		fail "the node's engine: $got (want $want_memory, $want_threads, $want_temp)"
 	local threads_from="the CPU"
 	[ -z "${NODE_THREADS:-}" ] || threads_from="the threads of the size"
-	ok "the node runs memory_limit $want_memory, threads $want_threads, max_temp_directory_size $want_temp: 80% / $threads_from / 90%"
+	ok "the node runs memory_limit $want_memory, threads $want_threads, max_temp_directory_size $want_temp: half / $threads_from / 90%"
 	got="$(plain_duckdb "$pod" "SELECT current_setting('memory_limit') || ' / ' || current_setting('threads') || ' / ' || current_setting('max_temp_directory_size')")"
 	CGROUP_FINDING="plain duckdb in the 2 GiB-limit container with a CPU request of $NODE_CPU chooses memory_limit / threads / max_temp_directory_size = $got"
-	ok "$CGROUP_FINDING: the threads and the spill are the node's doing, the memory DuckDB's own choice too"
+	ok "$CGROUP_FINDING: all three are the node's doing"
 }
 
 check_placement() {
@@ -545,10 +546,10 @@ check_hot() {
 }
 
 check_restart() {
-	step "6. a restart item, rolled: memory_limit 1GiB IN GROUP a, then the group's restartedAt"
+	step "6. a restart item, rolled: memory_limit 900MiB IN GROUP a, then the group's restartedAt"
 	local writer pod got want old
 	writer="$(first_pod a)"
-	as admin "$writer" "ACL CLUSTER SET memory_limit = '1GiB' IN GROUP a" >/dev/null || fail "the SET was refused"
+	as admin "$writer" "ACL CLUSTER SET memory_limit = '900MiB' IN GROUP a" >/dev/null || fail "the SET was refused"
 	eventually 60 "group a lists both nodes as needing a restart" restarts_needed a 2
 	ok "group a's status lists its 2 nodes in needsRestart"
 	# one at a time: a new pod up before an old one goes
@@ -558,7 +559,7 @@ check_restart() {
 	restart_group a
 	for pod in $old; do eventually 120 "the old node $pod drained and went" went_drained "$pod"; done
 	eventually 120 "after the roll nobody needs a restart" restarts_needed a 0
-	want="$(plain_duckdb "$(first_pod a)" "SET memory_limit='1GiB'; SELECT current_setting('memory_limit')")"
+	want="$(plain_duckdb "$(first_pod a)" "SET memory_limit='900MiB'; SELECT current_setting('memory_limit')")"
 	for pod in $(pods a); do
 		got="$(as breakglass "$pod" "ACL NATIVE SELECT current_setting('memory_limit')")" || fail "the node's settings on $pod"
 		[ "$got" = "$want" ] || fail "after the roll $pod runs memory_limit $got, want $want"
