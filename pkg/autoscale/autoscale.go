@@ -70,7 +70,7 @@ type Node struct {
 	MemoryUsed     float64
 	TempUsed       float64
 	SeatsUsed      float64
-	// MemoryAsked: what its reads were promised and the waiting ones ask, over its memory_limit; above 1 they wait
+	// MemoryAsked: the room its statements hold and ask over the room they have; above 1 they wait
 	MemoryAsked    float64
 	StreamsWaiting int64
 	// IdleSince is since when the node has had no live session; zero while it has one (or did not say).
@@ -369,7 +369,7 @@ func SurplusGoes(n Node, st State, idle time.Duration, now time.Time) bool {
 }
 
 // groupLoad is the worst share of the nodes' load: working memory and spill (the mean share - a group's nodes share
-// one size), sessions (their sum against the sum of the limits), quack seats and the memory the reads ask (the mean
+// one size), sessions (their sum against the sum of the limits), quack seats and the memory statements ask (the mean
 // share); known when any is.
 func groupLoad(nodes []Node) (float64, bool) {
 	worst, known := 0.0, false
@@ -412,7 +412,7 @@ func (s Scaling) pressure(n Node) string {
 	case n.SeatsUsed >= 0 && n.SeatsUsed >= s.SeatsUsed:
 		return fmt.Sprintf("%.0f%% of its quack seats", s.SeatsUsed*100)
 	case s.MemoryAsked > 0 && n.MemoryAsked >= s.MemoryAsked:
-		return fmt.Sprintf("%.0f%% of its memory asked by reads", s.MemoryAsked*100)
+		return fmt.Sprintf("%.0f%% of its room for statements asked", s.MemoryAsked*100)
 	case s.StreamsWaiting > 0 && n.StreamsWaiting >= s.StreamsWaiting:
 		return fmt.Sprintf("%d streams waiting", s.StreamsWaiting)
 	}

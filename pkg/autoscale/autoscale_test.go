@@ -152,7 +152,7 @@ func TestEverySignal(t *testing.T) {
 	}
 }
 
-// what the reads ask holds a node up as its working memory does: a group does not shrink under it
+// what its statements ask holds a node up as its working memory does: a group does not shrink under it
 func TestTheMemoryAskedIsLoad(t *testing.T) {
 	quiet := []Node{{MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, MemoryAsked: -1},
 		{MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, MemoryAsked: -1}}

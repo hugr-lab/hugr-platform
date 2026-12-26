@@ -86,9 +86,9 @@ type Load struct {
 	// Streams is the line a stream waits in for room (duckdb-acl spec 080)
 	Streams *struct {
 		Queued int64 `json:"queued"`
-		// Demand is the memory its reads were promised and the waiting ones ask, averaged over 30 s (duckdb-acl spec
-		// 246; nil: an older node)
-		Demand *int64 `json:"demand_bytes"`
+		// Demand is how much of the room for its statements they hold and ask, percent, averaged over 30 s (duckdb-acl
+		// spec 247; nil: an older node)
+		Demand *int64 `json:"demand_percent"`
 	} `json:"streams"`
 	Admit struct {
 		NewSession bool `json:"new_session"`
@@ -146,7 +146,7 @@ type Summary struct {
 	MemoryUsed     float64 // working memory / memory_limit
 	TempUsed       float64 // spilled / max_temp_directory_size
 	SeatsUsed      float64 // quack seats seated / seats
-	MemoryAsked    float64 // the memory the reads were promised and the waiting ones ask / memory_limit; may pass 1
+	MemoryAsked    float64 // the room its statements hold and ask / the room they have; above 1 they wait
 	StreamsWaiting int64
 	IdleSince      int64
 	// What the node is (spec 008, hugr-node spec 017): its build, its DuckDB release and platform, and the catalog as
@@ -233,8 +233,8 @@ func SummaryOf(report Report, load Load) Summary {
 	}
 	if load.Streams != nil {
 		s.StreamsWaiting = load.Streams.Queued
-		if load.Streams.Demand != nil && load.Memory != nil {
-			s.MemoryAsked = share(*load.Streams.Demand, load.Memory.Limit)
+		if load.Streams.Demand != nil {
+			s.MemoryAsked = float64(*load.Streams.Demand) / 100
 		}
 	}
 	if report.Catalog.Schema != nil {

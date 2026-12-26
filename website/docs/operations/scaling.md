@@ -51,7 +51,7 @@ spec:
       tempUsed: 80      #   spill, percent of max_temp_directory_size
       sessionsUsed: 90  #   live sessions, percent of the node's acl_max_sessions
       seatsUsed: 90     #   quack seats seated, percent
-      memoryAsked: 90   #   memory the reads are promised and ask, percent of memory_limit
+      memoryAsked: 90   #   room for statements held and asked, percent
       streamsWaiting: 1 #   streams waiting for the stream budget
       for: 60s
     scaleDown:          # a node is drained when the load fits in one node fewer
@@ -72,10 +72,12 @@ still starting counts as capacity on its way: no second step while one is starti
 CPU is no signal: DuckDB takes every thread it is given, so a busy node always reads as saturated. Memory is, in two
 parts: the working memory against `memory_limit`, and the spill against `max_temp_directory_size`.
 
-`memoryAsked` looks ahead of both. A role's session script may set `operator_memory_limit`; a node then starts a read
-only when the limits of all its reads fit `memory_limit`, and the next one waits. The signal is what the running reads
-were promised plus what the waiting ones ask, averaged over about 30 seconds, so a queue that comes and goes between two
-heartbeats still counts. Above 100% reads wait. It stays at 0 while no role sets the limit.
+`memoryAsked` looks ahead of both. A node gives its reads a share of `memory_limit` (`acl_read_max_percent`, 25 by
+default) and lets the next one wait when they fill it; computations wait only when the `operator_memory_limit` of their
+sessions together pass `memory_limit`. The signal is how much of that room the running statements hold and the waiting
+ones ask, averaged over about 30 seconds, so a queue that comes and goes between two heartbeats still counts. Above
+100% statements wait. A result its client stopped reading does not count. A read on a small node can fill the share by
+itself: raise `acl_read_max_percent` in the group's session script if the group mostly serves reads.
 
 A node past 95% of either (the node setting `acl_node_admit_memory`) takes no new session or stream. The front seats
 a new client on another node of the group, and the queries already running keep what is left.
@@ -84,10 +86,11 @@ a new client on another node of the group, and the queries already running keep 
 
 A busy node is never stopped to shrink a group. Scaling ends no session.
 
-- **By load.** The group's load is the worst of its working memory, spill, sessions, quack seats and the memory its reads ask, taken as if one
-  node fewer carried it. When it has stayed below `scaleDown.load` for `scaleDown.for`, one node is drained: the one
-  with the fewest sessions. It takes no new connection, and its sessions keep working until they end by themselves.
-  Once it has had no session for `scaleDown.idle`, it goes. If the load comes back first, it is resumed.
+- **By load.** The group's load is the worst of its working memory, spill, sessions, quack seats and the memory its
+  statements ask, taken as if one node fewer carried it. When it has stayed below `scaleDown.load` for `scaleDown.for`,
+  one node is drained: the one with the fewest sessions. It takes no new connection, and its sessions keep working
+  until they end by themselves. Once it has had no session for `scaleDown.idle`, it goes. If the load comes back first,
+  it is resumed.
 - **By idleness.** A node with no session for `idle` stops, while the group is above `min`.
 
 ### Down to zero

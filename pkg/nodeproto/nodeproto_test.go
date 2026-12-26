@@ -232,7 +232,7 @@ func TestSummaryScalingLoad(t *testing.T) {
 	const loaded = `{"node_id": "n", "load": {"sessions": {"live": 0, "max": 1000, "idle_since": 1763546400},
 	  "memory": {"used": 900, "working": 400, "limit": 1000, "temp_used": 50, "temp_limit": null, "critical": false},
 	  "quack": {"seats": 16, "doors": [{"seated": 4, "seats_left": 12}, {"seated": 12, "seats_left": 4}]},
-	  "streams": {"queued": 2, "demand_bytes": 1500}}}`
+	  "streams": {"queued": 2, "demand_percent": 150}}}`
 	r, load, err := ReadReport(strings.NewReader(loaded), "n")
 	if err != nil {
 		t.Fatal(err)

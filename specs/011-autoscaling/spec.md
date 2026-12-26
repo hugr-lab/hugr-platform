@@ -441,17 +441,19 @@ The owner asked for autoscaling to be checked under load on different resource g
   - `idle` drains any node with no session, whatever the load. With sessions held on one node, the empty node beside
     it would go and come back, so the check leaves `idle` at its default and judges the load-based drain.
 
-## Addendum: the memory the reads ask (2026-12-26)
+## Addendum: the memory statements ask (2026-12-26)
 
 `streams-waiting` is a look at one moment: a line that comes and goes between two heartbeats is missed, and one look
-without it starts `for` again. duckdb-acl spec 246 reports `streams.demand_bytes`: what the running reads were promised
-by their role's `operator_memory_limit` plus what the waiting ones ask, averaged over 30 seconds.
+without it starts `for` again. duckdb-acl spec 247 reports `streams.demand_percent`: how much of the room for statements
+the running ones hold and the waiting ones ask, averaged over 30 seconds. A read counts against its session's share of
+the pool, a computation's `operator_memory_limit` against the pool. One statement counts 100 at most.
 
-- The Lease carries it as `memory-asked`, a share of `memory_limit` that may pass 1. A node that does not report it (an
-  older one, or no memory limit) has no such signal.
+- The Lease carries it as `memory-asked`, a ratio that may pass 1. An older node has no such signal.
 - `scaleUp.memoryAsked` (default 90) is a threshold beside the others, and the group's load counts the nodes' mean.
-- A node whose roles state no limit reports 0, so nothing changes for it.
-- A Flight result a client left open keeps its promise while nobody waits, so it counts too.
+- A result its client stopped reading does not count.
+- **On a small node one read fills the share** (2 GB, 4 threads: the default share is one read), so a client that reads
+  without a pause for longer than `for` adds a node. The next read would wait there, so that is meant; a group that
+  mostly serves reads raises `acl_read_max_percent` in its session script.
 
 ## Decisions (owner, 2026-11-16)
 

@@ -74,7 +74,7 @@ type ScalingSpec struct {
 // session for `idle`; the load back resumes it.
 type ScaleDownSpec struct {
 	// Load: the group's load on one node fewer, in percent - the worst of its working memory, spill, sessions, quack
-	// seats and the memory its reads ask against their limits (default 60).
+	// seats and the memory its statements ask against their limits (default 60).
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=100
 	// +optional
@@ -110,8 +110,8 @@ type ScaleUpSpec struct {
 	// +kubebuilder:validation:Maximum=100
 	// +optional
 	SeatsUsed int32 `json:"seatsUsed,omitempty"`
-	// MemoryAsked: the memory the reads were promised and the waiting ones ask (their role's operator_memory_limit),
-	// averaged over 30 s, percent of memory_limit (default 90). 0 on a node whose roles state no limit.
+	// MemoryAsked: how much of a node's room for statements they hold and ask, percent, averaged over 30 s (default 90).
+	// A read counts against its session's share of memory_limit, a computation's operator_memory_limit against the whole.
 	// +kubebuilder:validation:Minimum=1
 	// +kubebuilder:validation:Maximum=100
 	// +optional
