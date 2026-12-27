@@ -76,8 +76,9 @@ parts: the working memory against `memory_limit`, and the spill against `max_tem
 default) and lets the next one wait when they fill it; computations wait only when the `operator_memory_limit` of their
 sessions together pass `memory_limit`. The signal is how much of that room the running statements hold and the waiting
 ones ask, averaged over about 30 seconds, so a queue that comes and goes between two heartbeats still counts. Above
-100% statements wait. A result its client stopped reading does not count. A read on a small node can fill the share by
-itself: raise `acl_read_max_percent` in the group's session script if the group mostly serves reads.
+100% statements wait. A read counts for what it asks during its first seconds (`acl_read_warmup`, 5 by default), then for
+what it holds; a result its client stopped reading does not count. On a small node one starting read can ask for the
+whole share: raise `acl_read_max_percent` in the group's session script if the group mostly serves reads.
 
 A node past 95% of either (the node setting `acl_node_admit_memory`) takes no new session or stream. The front seats
 a new client on another node of the group, and the queries already running keep what is left.

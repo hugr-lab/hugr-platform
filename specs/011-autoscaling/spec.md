@@ -446,14 +446,15 @@ The owner asked for autoscaling to be checked under load on different resource g
 `streams-waiting` is a look at one moment: a line that comes and goes between two heartbeats is missed, and one look
 without it starts `for` again. duckdb-acl spec 247 reports `streams.demand_percent`: how much of the room for statements
 the running ones hold and the waiting ones ask, averaged over 30 seconds. A read counts against its session's share of
-the pool, a computation's `operator_memory_limit` against the pool. One statement counts 100 at most.
+the pool: for what it asks while it starts (`acl_read_warmup`, 5 seconds), then for what it holds (duckdb-acl spec 248,
+hugr-node v0.6.20). A computation's `operator_memory_limit` counts against the pool. One statement counts 100 at most.
 
 - The Lease carries it as `memory-asked`, a ratio that may pass 1. An older node has no such signal.
 - `scaleUp.memoryAsked` (default 90) is a threshold beside the others, and the group's load counts the nodes' mean.
 - A result its client stopped reading does not count.
-- **On a small node one read fills the share** (2 GB, 4 threads: the default share is one read), so a client that reads
-  without a pause for longer than `for` adds a node. The next read would wait there, so that is meant; a group that
-  mostly serves reads raises `acl_read_max_percent` in its session script.
+- **On a small node one read asks the whole share** (2 GB, 4 threads: the default share is one read). It counts so for
+  its first seconds alone, so one long read adds no node; many short ones in a row may. Such a group mostly serves reads:
+  it raises `acl_read_max_percent` in its session script.
 
 ## Decisions (owner, 2026-11-16)
 
