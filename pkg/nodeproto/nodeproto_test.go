@@ -232,33 +232,38 @@ func TestSummaryScalingLoad(t *testing.T) {
 	const loaded = `{"node_id": "n", "load": {"sessions": {"live": 0, "max": 1000, "idle_since": 1763546400},
 	  "memory": {"used": 900, "working": 400, "limit": 1000, "temp_used": 50, "temp_limit": null, "critical": false},
 	  "quack": {"seats": 16, "doors": [{"seated": 4, "seats_left": 12}, {"seated": 12, "seats_left": 4}]},
-	  "streams": {"queued": 2, "demand_percent": 150}}}`
+	  "streams": {"queued": 2, "demand_percent": 150}, "cpu": {"wait_percent": 37}}}`
 	r, load, err := ReadReport(strings.NewReader(loaded), "n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := SummaryOf(r, load)
-	if s.MemoryUsed != 0.4 || s.TempUsed != -1 || s.SeatsUsed != 0.5 || s.StreamsWaiting != 2 || s.MemoryAsked != 1.5 ||
+	if s.MemoryUsed != 0.4 || s.TempUsed != -1 || s.SeatsUsed != 0.5 || s.StreamsWaiting != 2 || s.MemoryAsked != 1.5 || s.CPUWaited != 0.37 ||
 		s.IdleSince != 1763546400 || s.SessionsMax != 1000 {
 		t.Errorf("working memory against the limit, no spill limit no share, seats over both doors: %+v", s)
 	}
 	back := ParseSummary(s.Annotations())
-	if back.MemoryUsed != 0.4 || back.TempUsed != -1 || back.SeatsUsed != 0.5 || back.StreamsWaiting != 2 || back.MemoryAsked != 1.5 ||
+	if back.MemoryUsed != 0.4 || back.TempUsed != -1 || back.SeatsUsed != 0.5 || back.StreamsWaiting != 2 || back.MemoryAsked != 1.5 || back.CPUWaited != 0.37 ||
 		back.IdleSince != 1763546400 || back.SessionsMax != 1000 {
 		t.Errorf("the load does not survive the Lease: %+v", back)
 	}
 	if _, kept := s.Annotations()[AnnotationTempUsed]; kept {
 		t.Error("a share with no limit is not written")
 	}
+	// a kernel that keeps no wait
+	if _, silent, err := ReadReport(strings.NewReader(`{"node_id": "n", "load": {"cpu": {"wait_percent": null}}}`), "n"); err != nil ||
+		SummaryOf(Report{}, silent).CPUWaited != -1 {
+		t.Errorf("a null wait is none: %v", err)
+	}
 	// a live node, and a node of an older pin: nothing to read
 	old := SummaryOf(Report{}, Load{})
-	if old.MemoryUsed != -1 || old.TempUsed != -1 || old.SeatsUsed != -1 || old.MemoryAsked != -1 || old.IdleSince != 0 {
+	if old.MemoryUsed != -1 || old.TempUsed != -1 || old.SeatsUsed != -1 || old.MemoryAsked != -1 || old.CPUWaited != -1 || old.IdleSince != 0 {
 		t.Errorf("an older node's report says nothing of its load: %+v", old)
 	}
-	if none := ParseSummary(nil); none.MemoryUsed != -1 || none.IdleSince != 0 || none.SeatsUsed != -1 || none.MemoryAsked != -1 {
+	if none := ParseSummary(nil); none.MemoryUsed != -1 || none.IdleSince != 0 || none.SeatsUsed != -1 || none.MemoryAsked != -1 || none.CPUWaited != -1 {
 		t.Errorf("a Lease without the keys: %+v", none)
 	}
-	for _, key := range []string{AnnotationMemoryUsed, AnnotationIdleSince, AnnotationSeatsUsed, AnnotationMemoryAsked} {
+	for _, key := range []string{AnnotationMemoryUsed, AnnotationIdleSince, AnnotationSeatsUsed, AnnotationMemoryAsked, AnnotationCPUWaited} {
 		if !slices.Contains(ReportedKeys, key) {
 			t.Errorf("%s is dropped from the Lease once a report no longer says it", key)
 		}

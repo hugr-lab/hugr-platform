@@ -18,6 +18,7 @@ const (
 	DefaultSessionsUsed   = 0.9
 	DefaultSeatsUsed      = 0.9
 	DefaultMemoryAsked    = 0.9
+	DefaultCPUWaited      = 0.5
 	DefaultStreamsWaiting = 1
 	// the scale-down (the owner, 2026-11-19): a group whose load fits in one node fewer drains one, which goes once
 	// its sessions have ended
@@ -42,8 +43,8 @@ type Scaling struct {
 	For      time.Duration
 	Cooldown time.Duration
 	// the shares (0..1) and the count past which a node is under pressure
-	MemoryUsed, TempUsed, SessionsUsed, SeatsUsed, MemoryAsked float64
-	StreamsWaiting                                             int64
+	MemoryUsed, TempUsed, SessionsUsed, SeatsUsed, MemoryAsked, CPUWaited float64
+	StreamsWaiting                                                        int64
 	// WakeOnDemand: something wakes a group at 0 (the front's demand, stage 2). Without it a group keeps one node.
 	WakeOnDemand bool
 	// ScaleDownLoad: the group's load, on one node fewer, below which a node is drained for the scale-down, after
@@ -71,7 +72,9 @@ type Node struct {
 	TempUsed       float64
 	SeatsUsed      float64
 	// MemoryAsked: the room its statements hold and ask over the room they have; above 1 they wait
-	MemoryAsked    float64
+	MemoryAsked float64
+	// CPUWaited: the share of the last minute in which a thread of the node waited for a CPU
+	CPUWaited      float64
 	StreamsWaiting int64
 	// IdleSince is since when the node has had no live session; zero while it has one (or did not say).
 	IdleSince time.Time
@@ -313,7 +316,7 @@ func (s Scaling) scaleDown(in Input, floor int32, grows bool, state *State) (res
 			pressured = pressured || s.pressure(n) != ""
 		}
 	}
-	load, known := groupLoad(serving)
+	load, known := s.groupLoad(serving)
 	onFewer := 2.0 // with one node serving, none fewer
 	if len(serving) >= 2 {
 		onFewer = load * float64(len(serving)) / float64(len(serving)-1)
@@ -370,8 +373,9 @@ func SurplusGoes(n Node, st State, idle time.Duration, now time.Time) bool {
 
 // groupLoad is the worst share of the nodes' load: working memory and spill (the mean share - a group's nodes share
 // one size), sessions (their sum against the sum of the limits), quack seats and the memory statements ask (the mean
-// share); known when any is.
-func groupLoad(nodes []Node) (float64, bool) {
+// share), and the wait for a CPU as a part of the wait that grows the group (the mean: 1 is the threshold - a wait is
+// no share of a capacity, so it is not put beside the others as it is); known when any is.
+func (s Scaling) groupLoad(nodes []Node) (float64, bool) {
 	worst, known := 0.0, false
 	mean := func(share func(Node) float64) {
 		sum, count := 0.0, 0
@@ -388,6 +392,9 @@ func groupLoad(nodes []Node) (float64, bool) {
 	mean(func(n Node) float64 { return n.TempUsed })
 	mean(func(n Node) float64 { return n.SeatsUsed })
 	mean(func(n Node) float64 { return n.MemoryAsked })
+	if s.CPUWaited > 0 {
+		mean(func(n Node) float64 { return n.CPUWaited / s.CPUWaited })
+	}
 	var sessions, limit int64
 	for _, n := range nodes {
 		if n.SessionsMax > 0 {
@@ -413,6 +420,8 @@ func (s Scaling) pressure(n Node) string {
 		return fmt.Sprintf("%.0f%% of its quack seats", s.SeatsUsed*100)
 	case s.MemoryAsked > 0 && n.MemoryAsked >= s.MemoryAsked:
 		return fmt.Sprintf("%.0f%% of its room for statements asked", s.MemoryAsked*100)
+	case s.CPUWaited > 0 && n.CPUWaited >= s.CPUWaited:
+		return fmt.Sprintf("%.0f%% of the time waiting for a CPU", s.CPUWaited*100)
 	case s.StreamsWaiting > 0 && n.StreamsWaiting >= s.StreamsWaiting:
 		return fmt.Sprintf("%d streams waiting", s.StreamsWaiting)
 	}

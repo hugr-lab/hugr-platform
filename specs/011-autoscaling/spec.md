@@ -65,8 +65,8 @@ A duration is written as Kubernetes writes one (`60s`, `30m`); a share is a perc
 Unset is the default shown. There is no per-group wait (the owner): the front holds
 a client of a group at 0 while a node is starting - the client's own timeout decides how long it waits.
 
-CPU is no signal (the owner): duckdb takes every thread it is given, so a busy node always reads as saturated. Memory
-is, in its two parts (the owner, 2026-11-18):
+The CPU's use is no signal (the owner; the wait for it is, see the addendum of 2026-12-27): duckdb takes every thread
+it is given, so a busy node always reads as saturated. Memory is, in its two parts (the owner, 2026-11-18):
 
 - **RAM**: the buffer manager's **working** memory against `memory_limit` - its memory in use less the cache it drops
   whenever it needs room (a persistent table's blocks it read, the file cache of remote reads; the owner, 2026-11-19:
@@ -456,10 +456,29 @@ hugr-node v0.6.20). A computation's `operator_memory_limit` counts against the p
   its first seconds alone, so one long read adds no node; many short ones in a row may. Such a group mostly serves reads:
   it raises `acl_read_max_percent` in its session script.
 
+## Addendum: the wait for a CPU (2026-12-27)
+
+The owner: the scaler counts how long threads wait for a CPU, not how much of it they use. On the runs in Azure the
+nodes ran out of CPU while no other signal said so. duckdb-acl spec 258 reports `cpu.wait_percent`: the share of the
+last minute in which a thread of the container was ready to run and had no CPU, as the kernel's `cpu.pressure` keeps
+it.
+
+- The Lease carries it as `cpu-waited`, a ratio. An older node, or one whose kernel does not say, has no such signal.
+- `scaleUp.cpuWaited` is a threshold beside the others. Default 50: on 4 cores with 4 threads that was 8 clients with
+  heavy aggregations or joins at once, each statement taking 8 times as long as alone; one such client waited 0.2% (the
+  table is in spec 258).
+- The group's load counts the nodes' mean wait **over the threshold**: 25% of 50 is a load of 50. A wait is no share of
+  a capacity, so it is not compared with `scaleDown.load` as it is, and the webhook does not check one against the
+  other.
+- **More threads than cores** wait with one heavy statement already (8 threads on 4 cores: 39%). Such a group raises
+  the threshold, else one long statement can hold it from shrinking.
+- A new node takes new sessions only: what waits already is not moved.
+
 ## Decisions (owner, 2026-11-16)
 
 1. `idle` defaults to 30 minutes; no per-group wait - the client's own timeout decides.
-2. Memory is the main signal to grow (duckdb takes every thread, so CPU always reads saturated), with the node's session
+2. Memory is the main signal to grow (duckdb takes every thread, so the CPU's use always reads saturated; the wait for it is
+   a signal since 2026-12-27), with the node's session
    limit, the seats and the stream queue beside it. Memory is RAM and the spill to `temp_directory` alike (2026-11-18),
    and a node past 95% of either takes no new session or stream.
 4. An administrator's role belongs to a group whose nodes attach every source (hugr-node spec 035).
