@@ -23,6 +23,7 @@ const (
 	FrontCADir      = "/etc/hugr-front/ca"
 	FrontCAFileName = "ca.crt"
 	FrontInternal   = 8081
+	FrontTDS        = TDSPort
 	// spec 035: the platform's CA bundle when the front verifies the nodes by another, and its token for tresor
 	FrontPlatformCADir = "/etc/hugr-front/platform-ca"
 	FrontTresorDir     = "/var/run/secrets/hugr-front/tresor"
@@ -100,6 +101,19 @@ func FrontDeployment(platform *v1alpha1.HugrPlatform, settings Settings) (*appsv
 		"--heartbeat=" + strconv.Itoa(int(platform.EffectiveHeartbeatSeconds())) + "s",
 		"--no-node-wait=" + strconv.Itoa(int(front.EffectiveNoNodeWaitSeconds())) + "s",
 	}
+	ports := []corev1.ContainerPort{
+		{Name: "flight", ContainerPort: flight, Protocol: corev1.ProtocolTCP},
+		{Name: "quack", ContainerPort: quack, Protocol: corev1.ProtocolTCP},
+		{Name: "internal", ContainerPort: FrontInternal, Protocol: corev1.ProtocolTCP},
+	}
+	drain := int32(FrontDrain)
+	if platform.TDS() {
+		hold, tdsDrain := front.EffectiveTDSSeconds()
+		drain = max(drain, tdsDrain)
+		args = append(args, "--tds-address=:"+strconv.Itoa(FrontTDS),
+			"--tds-hold="+strconv.Itoa(int(hold))+"s", "--tds-drain="+strconv.Itoa(int(tdsDrain))+"s")
+		ports = append(ports, corev1.ContainerPort{Name: "tds", ContainerPort: FrontTDS, Protocol: corev1.ProtocolTCP})
+	}
 	probe := func(path string) *corev1.Probe {
 		return &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: path,
 			Port: intstr.FromString("internal")}}, PeriodSeconds: 5}
@@ -112,11 +126,7 @@ func FrontDeployment(platform *v1alpha1.HugrPlatform, settings Settings) (*appsv
 			// the holder of the demand Leases it writes (spec 011 stage 2)
 			{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{
 				FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}}},
-		Ports: []corev1.ContainerPort{
-			{Name: "flight", ContainerPort: flight, Protocol: corev1.ProtocolTCP},
-			{Name: "quack", ContainerPort: quack, Protocol: corev1.ProtocolTCP},
-			{Name: "internal", ContainerPort: FrontInternal, Protocol: corev1.ProtocolTCP},
-		},
+		Ports:          ports,
 		Resources:      front.Resources,
 		ReadinessProbe: probe("/readyz"),
 		LivenessProbe:  probe("/healthz"),
@@ -146,7 +156,7 @@ func FrontDeployment(platform *v1alpha1.HugrPlatform, settings Settings) (*appsv
 			ObjectMeta: metav1.ObjectMeta{Labels: meta.Labels},
 			Spec: corev1.PodSpec{
 				ServiceAccountName:            FrontName,
-				TerminationGracePeriodSeconds: ptr(int64(FrontDrain + FrontUnready + 5)),
+				TerminationGracePeriodSeconds: ptr(int64(drain) + FrontUnready + 5),
 				SecurityContext: &corev1.PodSecurityContext{RunAsUser: ptr(int64(FrontUID)), RunAsNonRoot: ptr(true),
 					SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
 				Containers: []corev1.Container{container},
@@ -206,19 +216,23 @@ func frontTelemetry(platform *v1alpha1.HugrPlatform, settings Settings, nodesCA 
 	return nil
 }
 
-// FrontService of the clients: the two doors, of the platform's service type. The internal port is not in it.
+// FrontService of the clients: its doors, of the platform's service type. The internal port is not in it.
 func FrontService(platform *v1alpha1.HugrPlatform) *corev1.Service {
 	flight, quack := platform.Spec.Front.EffectivePorts()
 	serviceType := platform.Spec.Front.ServiceType
 	if serviceType == "" {
 		serviceType = corev1.ServiceTypeClusterIP
 	}
+	ports := []corev1.ServicePort{
+		{Name: "flight", Port: flight, TargetPort: intstr.FromString("flight"), Protocol: corev1.ProtocolTCP},
+		{Name: "quack", Port: quack, TargetPort: intstr.FromString("quack"), Protocol: corev1.ProtocolTCP},
+	}
+	if platform.TDS() {
+		ports = append(ports, corev1.ServicePort{Name: "tds", Port: platform.Spec.Front.TDSPort,
+			TargetPort: intstr.FromString("tds"), Protocol: corev1.ProtocolTCP})
+	}
 	return &corev1.Service{ObjectMeta: frontMeta(platform), Spec: corev1.ServiceSpec{
-		Type: serviceType, Selector: FrontSelectorLabels(platform),
-		Ports: []corev1.ServicePort{
-			{Name: "flight", Port: flight, TargetPort: intstr.FromString("flight"), Protocol: corev1.ProtocolTCP},
-			{Name: "quack", Port: quack, TargetPort: intstr.FromString("quack"), Protocol: corev1.ProtocolTCP},
-		}}}
+		Type: serviceType, Selector: FrontSelectorLabels(platform), Ports: ports}}
 }
 
 // FrontPodDisruptionBudget keeps one replica up.

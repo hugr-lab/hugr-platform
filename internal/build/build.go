@@ -42,6 +42,7 @@ const (
 const (
 	FlightPort       = 32010
 	QuackPort        = 9494
+	TDSPort          = 1433
 	TokensDir        = "/var/run/secrets/hugr/tokens"
 	OrchestratorFile = "orchestrator"
 	IdentityFile     = "identity"
@@ -165,6 +166,13 @@ func Deployment(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup, 
 			corev1.EnvVar{Name: "HUGR_QUACK_CERT", Value: TLSDir + "/tls.crt"},
 			corev1.EnvVar{Name: "HUGR_QUACK_KEY", Value: TLSDir + "/tls.key"})
 		ports = append(ports, corev1.ContainerPort{Name: "quack", ContainerPort: QuackPort, Protocol: corev1.ProtocolTCP})
+	}
+	if platform.TDS() {
+		env = append(env,
+			corev1.EnvVar{Name: "HUGR_TDS", Value: "tds://0.0.0.0:" + strconv.Itoa(TDSPort)},
+			corev1.EnvVar{Name: "HUGR_TDS_CERT", Value: TLSDir + "/tls.crt"},
+			corev1.EnvVar{Name: "HUGR_TDS_KEY", Value: TLSDir + "/tls.key"})
+		ports = append(ports, corev1.ContainerPort{Name: "tds", ContainerPort: TDSPort, Protocol: corev1.ProtocolTCP})
 	}
 	env = append(env, corev1.EnvVar{Name: "HUGR_DRAIN_DEADLINE", Value: strconv.Itoa(int(drain))})
 	if platform.Spec.CABundle != nil {
@@ -330,10 +338,13 @@ func DoorsCertificate(group *v1alpha1.HugrNodeGroup) (corev1.VolumeSource, error
 }
 
 // Service is the group's headless Service: its EndpointSlice is the front's node list (spec 002).
-func Service(group *v1alpha1.HugrNodeGroup) *corev1.Service {
+func Service(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup) *corev1.Service {
 	ports := []corev1.ServicePort{{Name: "flight", Port: FlightPort, TargetPort: intstr.FromString("flight"), Protocol: corev1.ProtocolTCP}}
 	if group.Spec.Doors.Quack {
 		ports = append(ports, corev1.ServicePort{Name: "quack", Port: QuackPort, TargetPort: intstr.FromString("quack"), Protocol: corev1.ProtocolTCP})
+	}
+	if platform.TDS() {
+		ports = append(ports, corev1.ServicePort{Name: "tds", Port: TDSPort, TargetPort: intstr.FromString("tds"), Protocol: corev1.ProtocolTCP})
 	}
 	return &corev1.Service{ObjectMeta: meta(group), Spec: corev1.ServiceSpec{
 		ClusterIP: corev1.ClusterIPNone, Selector: SelectorLabels(group), Ports: ports}}
@@ -348,11 +359,14 @@ func PodDisruptionBudget(group *v1alpha1.HugrNodeGroup) *policyv1.PodDisruptionB
 
 // NetworkPolicy opens the doors to the front and the operator only; egress stays open (the sources, the repository,
 // tresor and the IdP).
-func NetworkPolicy(group *v1alpha1.HugrNodeGroup) *networkingv1.NetworkPolicy {
+func NetworkPolicy(platform *v1alpha1.HugrPlatform, group *v1alpha1.HugrNodeGroup) *networkingv1.NetworkPolicy {
 	tcp := corev1.ProtocolTCP
 	ports := []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: ptr(intstr.FromInt32(FlightPort))}}
 	if group.Spec.Doors.Quack {
 		ports = append(ports, networkingv1.NetworkPolicyPort{Protocol: &tcp, Port: ptr(intstr.FromInt32(QuackPort))})
+	}
+	if platform.TDS() {
+		ports = append(ports, networkingv1.NetworkPolicyPort{Protocol: &tcp, Port: ptr(intstr.FromInt32(TDSPort))})
 	}
 	peers := []networkingv1.NetworkPolicyPeer{{PodSelector: &metav1.LabelSelector{
 		MatchLabels: map[string]string{LabelPartOf: ManagedBy},

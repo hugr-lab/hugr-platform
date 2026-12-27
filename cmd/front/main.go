@@ -1,4 +1,4 @@
-// The hugr platform's front (spec 002): the clients' one address for the nodes' two doors, Flight SQL and quack. It
+// The hugr platform's front (spec 002): the clients' one address for the nodes' doors, Flight SQL, quack and TDS. It
 // terminates TLS, seats a new connection on a node that may take it, and sends every later call of the connection to
 // that node by the label the node wrote into it. It keeps no table of sessions: any replica routes any call.
 package main
@@ -39,6 +39,7 @@ import (
 	"github.com/hugr-lab/hugr-platform/internal/front/metrics"
 	"github.com/hugr-lab/hugr-platform/internal/front/quackproxy"
 	"github.com/hugr-lab/hugr-platform/internal/front/report"
+	"github.com/hugr-lab/hugr-platform/internal/front/tdsproxy"
 	"github.com/hugr-lab/hugr-platform/internal/front/watch"
 )
 
@@ -56,12 +57,17 @@ func main() {
 		namespace, certDir, caFile, flightAddr, quackAddr, internalAddr string
 		heartbeat, noNodeWait, demandHold                               time.Duration
 		maxConns                                                        int
+		tds                                                             tdsDoor
 	)
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "the platform's namespace")
 	flag.StringVar(&certDir, "cert-dir", "/etc/hugr-front/tls", "the public certificate (tls.crt, tls.key)")
 	flag.StringVar(&caFile, "ca-file", "/etc/hugr-front/ca/ca.crt", "the cluster CA bundle the nodes' certificates are verified by")
 	flag.StringVar(&flightAddr, "flight-address", ":32010", "where the Flight SQL door listens")
 	flag.StringVar(&quackAddr, "quack-address", ":9494", "where the quack door listens")
+	flag.StringVar(&tds.address, "tds-address", "", "where the TDS door for SQL Server's clients listens (empty: no such door)")
+	flag.DurationVar(&tds.hold, "tds-hold", tdsproxy.DefaultHold, "how long a TDS client is held for a starting node, "+
+		"then it hears that the database is not available now")
+	flag.DurationVar(&tds.drain, "tds-drain", Drain, "how long the open TDS connections go on once the front stops")
 	flag.StringVar(&internalAddr, "internal-address", ":8081", "where /metrics, /healthz and /readyz listen")
 	flag.DurationVar(&heartbeat, "heartbeat", 15*time.Second, "the nodes' heartbeat interval: a watch lost for 3 makes the front not ready")
 	flag.DurationVar(&noNodeWait, "no-node-wait", 5*time.Second, "how long a new connection waits for a node of its group")
@@ -71,14 +77,20 @@ func main() {
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if err := run(log, namespace, certDir, caFile, flightAddr, quackAddr, internalAddr, heartbeat, noNodeWait,
-		demandHold, maxConns); err != nil {
+		demandHold, maxConns, tds); err != nil {
 		log.Error("the front stopped", "error", err.Error())
 		os.Exit(1)
 	}
 }
 
+// tdsDoor is what is set of the door for SQL Server's clients (spec 037).
+type tdsDoor struct {
+	address     string // empty: none
+	hold, drain time.Duration
+}
+
 func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, internalAddr string, heartbeat,
-	noNodeWait, demandHold time.Duration, maxConns int) error {
+	noNodeWait, demandHold time.Duration, maxConns int, tds tdsDoor) error {
 	if namespace == "" {
 		return errors.New("--namespace is required")
 	}
@@ -153,11 +165,13 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 		Demand: wake, Report: said}
 	quack := &quackproxy.Proxy{Fleet: nodes, Namespace: namespace, Roots: roots, NoNodeWait: noNodeWait,
 		Demand: wake, Report: said}
+	sqlServer := &tdsproxy.Proxy{Fleet: nodes, Namespace: namespace, Roots: roots, Certificate: certs.GetCertificate,
+		NoNodeWait: noNodeWait, Hold: tds.hold, Demand: wake, Report: said}
 	go follow(run, nodes, flight)
 
 	public := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
 	grpcServer := flight.Server(credentials.NewTLS(public))
-	// both doors read before anyone judged the caller: the connections they hold at once are bounded
+	// the doors read before anyone judged the caller: the connections they hold at once are bounded
 	flightListener, err := net.Listen("tcp", flightAddr)
 	if err != nil {
 		return err
@@ -188,11 +202,18 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 	})
 	internalServer := &http.Server{Addr: internalAddr, Handler: internal, ReadHeaderTimeout: 10 * time.Second}
 
-	failed := make(chan error, 3)
+	failed := make(chan error, 4)
+	if tds.address != "" {
+		listener, err := net.Listen("tcp", tds.address)
+		if err != nil {
+			return err
+		}
+		go func() { failed <- sqlServer.Serve(netutil.LimitListener(listener, maxConns)) }()
+	}
 	go func() { failed <- grpcServer.Serve(flightListener) }()
 	go func() { failed <- quackServer.ServeTLS(quackListener, "", "") }()
 	go func() { failed <- internalServer.ListenAndServe() }()
-	log.Info("serving", "flight", flightAddr, "quack", quackAddr, "internal", internalAddr)
+	log.Info("serving", "flight", flightAddr, "quack", quackAddr, "tds", tds.address, "internal", internalAddr)
 
 	select {
 	case err := <-failed:
@@ -208,6 +229,14 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 		grpcServer.GracefulStop()
 		close(drained)
 	}()
+	ended := make(chan struct{})
+	go func() {
+		// a connection's work cannot go to another front: it has its own time to end
+		wait, done := context.WithTimeout(context.Background(), tds.drain)
+		defer done()
+		_ = sqlServer.Shutdown(wait)
+		close(ended)
+	}()
 	shutdown, done := context.WithTimeout(context.Background(), Drain)
 	defer done()
 	if quackServer.Shutdown(shutdown) != nil {
@@ -220,6 +249,7 @@ func run(log *slog.Logger, namespace, certDir, caFile, flightAddr, quackAddr, in
 		said.Cut()
 		grpcServer.Stop()
 	}
+	<-ended
 	said.Ended(500 * time.Millisecond)
 	said.Audit.Emit(run, audit.Event{Kind: "front.stop", Actor: audit.Front})
 	_ = internalServer.Close()

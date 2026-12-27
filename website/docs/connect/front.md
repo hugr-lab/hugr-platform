@@ -1,7 +1,7 @@
 # The front: the clients' address
 
-The front is the one address people and tools connect to. It proxies the nodes' two doors, Flight SQL and quack,
-puts each new connection on a node that may take it, and sends every later call of that connection to the same node.
+The front is the one address people and tools connect to. It proxies the nodes' doors - Flight SQL, quack and,
+where it is on, TDS for SQL Server's clients - puts each new connection on a node that may take it, and sends every later call of that connection to the same node.
 This page says where the front is, how it places a connection, and what a client sees when placement fails.
 
 ## The address
@@ -14,6 +14,7 @@ front's objects. The front is a Deployment and a Service, both named `hugr-front
 | --- | --- | --- |
 | Flight SQL (gRPC over TLS) | 32010 | [DBeaver](./dbeaver.md), [the JDBC driver](./jdbc.md), [ADBC in Python](./python.md#adbc-flight-sql) |
 | quack (HTTP over TLS) | 9494 | [the duckdb CLI](./duckdb-cli.md), [duckdb in Python](./python.md#duckdb-with-quack), [dbt](../etl/dbt.md) |
+| TDS (SQL Server's protocol, encrypted) | off; `tdsPort`, usually 1433 | [SQL Server's clients](./sql-server.md) |
 
 `spec.front` takes:
 
@@ -21,6 +22,8 @@ front's objects. The front is a Deployment and a Service, both named `hugr-front
 - `serviceType`: `ClusterIP` (the default) reaches the front from inside the cluster only. `LoadBalancer` is for
   clients outside the cluster (a cloud's L4 balancer, such as Azure's or an NLB).
 - `flightPort` and `quackPort`: 32010 and 9494 by default.
+- `tdsPort`: absent by default, and then neither the front nor the nodes have the TDS door. `tdsHoldSeconds` (8) and
+  `tdsDrainSeconds` (30) are in [SQL Server's clients](./sql-server.md).
 - `noNodeWaitSeconds`: how long a new connection waits for a node of its group, 5 by default (0 to 300). See
   [No node to take the connection](#no-node-to-take-the-connection).
 - `certificate.secretName`: the Secret with the public certificate, `hugr-front` by default (the name is `hugr-front`
@@ -112,8 +115,10 @@ The label is the node's pod name, so it names the group. Do not name a group aft
   what.
 - **A node that is gone**, on quack: the call reaches a node that answers `acl: this connection is not known on this
   node - connect again`. The client attaches again and is seated anew.
+- **A node that is gone**, on TDS: the client's connection ends, and the client signs in again.
 - **A front replica that stops** tells its gRPC clients to move (HTTP/2 GOAWAY): they move to another replica between
   calls. Streams in flight get up to 30 seconds to end. A quack client opens a request per call and needs nothing.
+  Open TDS connections go on for `tdsDrainSeconds` and are cut then.
 
 ## No node to take the connection
 
@@ -127,6 +132,7 @@ When the principal's group has no placeable node:
 A group the autoscaler stopped at 0 nodes is woken by its first client. The front holds the client while the operator
 starts a node and seats it once that node admits sessions. The hold ends at the front's limit (5 minutes by default) or
 at the client's own timeout, whichever comes first; quack's HTTP client gives up after 30 seconds and connects again.
+A TDS client is held for `tdsHoldSeconds` only and then [told to try again](./sql-server.md#a-group-that-is-asleep).
 A group the operator cannot start is answered with the same "no node" refusal. See [Scaling](../operations/scaling.md).
 
 ## A service's pool: statements as its users
@@ -163,6 +169,8 @@ Every other error a client sees comes from the node.
 Limits the front sets before anyone is verified:
 
 - A gRPC message at most 256 MiB, and the first one within 30 seconds.
+- A TDS client's PRELOGIN at most 4 KiB, its login and its token at most 128 KiB, each within 30 seconds (a token
+  within 5 minutes: a person signs in).
 - No compressed gRPC message: a client's `grpc-encoding` is refused.
 
 ## What the front does not do

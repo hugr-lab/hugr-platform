@@ -65,7 +65,7 @@ front:
   # spec 030: where the clients reach the front, which the platform cannot know - the console's "Connect from DBeaver"
   # shows it: host (a DNS name or an IP address), and the ports when an outside load balancer's differ from the
   # front's Service's. Empty: the console shows no address.
-  address: {} # {host: hugr.example.org, flightPort: 443, quackPort: 8443}
+  address: {} # {host: hugr.example.org, flightPort: 443, quackPort: 8443, tdsPort: 1433}
 
 # spec 001, Security: the ValidatingAdmissionPolicies that let a group's pods come only from the operator's chain
 # (Kubernetes 1.30+)

@@ -146,7 +146,7 @@ func View(slices, leases []any) *fleet.View {
 		if !strings.HasPrefix(service, ServicePrefix) {
 			continue
 		}
-		var flight, quack int32
+		var flight, quack, tds int32
 		for _, p := range s.Ports {
 			if p.Name == nil || p.Port == nil {
 				continue
@@ -156,6 +156,8 @@ func View(slices, leases []any) *fleet.View {
 				flight = *p.Port
 			case "quack":
 				quack = *p.Port
+			case "tds":
+				tds = *p.Port
 			}
 		}
 		for _, e := range s.Endpoints {
@@ -169,7 +171,7 @@ func View(slices, leases []any) *fleet.View {
 				serving = *e.Conditions.Serving
 			}
 			n := fleet.Node{Label: e.TargetRef.Name, Service: service, Address: e.Addresses[0], FlightPort: flight,
-				QuackPort: quack, Ready: ready, Serving: serving}
+				QuackPort: quack, TDSPort: tds, Ready: ready, Serving: serving}
 			if l := byName[e.TargetRef.Name]; l != nil && l.Spec.RenewTime != nil && l.Spec.LeaseDurationSeconds != nil {
 				n.Lease = &fleet.Lease{
 					Renewed: l.Spec.RenewTime.Time,

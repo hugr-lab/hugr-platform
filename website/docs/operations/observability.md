@@ -204,7 +204,8 @@ The outcomes of a call:
 | --- | --- | --- |
 | `routed`, `seated`, `re-seated` | a node answered, whatever it answered | |
 | `client_gone` | the client left before its answer ended | |
-| `front_stopped` | the front was stopped and cut the call after its drain of 30 s | ERROR |
+| `node_closed` | the node ended a TDS client's connection: its session ended, or the node went | |
+| `front_stopped` | the front was stopped and cut the call after its drain (30 s; `tdsDrainSeconds` for TDS) | ERROR |
 | `answer_cut` | the node's answer broke off after it began | ERROR |
 | `upstream_error` | the node did not answer | ERROR |
 | `unknown_label` | a quack call names a node that is not in the fleet, as after the loss of a node with clients on it: the client has to connect again. `hugr.node` is the node that answered it so | WARN |
@@ -220,7 +221,7 @@ connection id, statement text or a client's address.
 **Traces.** A Flight call whose client sends a sampled `traceparent` gets a span, `hugr.front flight <method>`, as the
 child of the client's. The node is sent the front's `traceparent`, so the client, the front and the node share one
 trace. Without a `traceparent` the front starts none. quack's client sends no trace, so its calls have metrics and
-records alone.
+records alone, as TDS's do: a connection is two calls there, its `login` and the `session` after it.
 
 ## Links from the console
 

@@ -148,13 +148,14 @@ func TestFrontWatch(t *testing.T) {
 	go w.Run(ctx)
 	eventually(t, 10*time.Second, "the front is ready once the fleet is read", func() bool { return w.Ready() == nil })
 
-	ready, port, flightPort := true, int32(9494), int32(32010)
-	quack, flight := "quack", "flight"
+	ready, port, flightPort, tdsPort := true, int32(9494), int32(32010), int32(1433)
+	quack, flight, tds := "quack", "flight", "tds"
 	slice := &discoveryv1.EndpointSlice{
 		ObjectMeta: metav1.ObjectMeta{Name: "hugr-node-etl-x1", Namespace: ns,
 			Labels: map[string]string{discoveryv1.LabelServiceName: "hugr-node-etl"}},
 		AddressType: discoveryv1.AddressTypeIPv4,
-		Ports:       []discoveryv1.EndpointPort{{Name: &flight, Port: &flightPort}, {Name: &quack, Port: &port}},
+		Ports: []discoveryv1.EndpointPort{{Name: &flight, Port: &flightPort}, {Name: &quack, Port: &port},
+			{Name: &tds, Port: &tdsPort}},
 		Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"10.0.0.7"}, Conditions: discoveryv1.EndpointConditions{Ready: &ready},
 			TargetRef: &corev1.ObjectReference{Kind: "Pod", Name: "hugr-node-etl-abc", Namespace: ns}}},
 	}
@@ -172,7 +173,7 @@ func TestFrontWatch(t *testing.T) {
 	eventually(t, 10*time.Second, "the endpoint is a node, not placeable without a Lease", func() bool {
 		v, _ := nodes.View()
 		n := v.Routable("hugr-node-etl-abc", fleet.Quack)
-		return n != nil && n.Address == "10.0.0.7" && n.Service == "hugr-node-etl" && pick(v) == nil &&
+		return n != nil && n.Address == "10.0.0.7" && n.Service == "hugr-node-etl" && n.TDSPort == 1433 && pick(v) == nil &&
 			v.Routable("web-abc", fleet.Quack) == nil
 	})
 

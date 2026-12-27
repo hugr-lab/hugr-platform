@@ -313,7 +313,8 @@ type HeartbeatSpec struct {
 	IntervalSeconds int32 `json:"intervalSeconds,omitempty"`
 }
 
-// FrontSpec is the front (spec 002): a stateless proxy for the nodes' Flight SQL and quack doors.
+// FrontSpec is the front (spec 002): a stateless proxy for the nodes' doors: Flight SQL, quack, and
+// TDS where it is on.
 type FrontSpec struct {
 	// Replicas of the front. Default 2.
 	// +kubebuilder:validation:Minimum=1
@@ -346,6 +347,24 @@ type FrontSpec struct {
 	// +kubebuilder:validation:Maximum=65535
 	// +optional
 	QuackPort int32 `json:"quackPort,omitempty"`
+	// TDSPort of the Service (spec 037): the door for SQL Server's clients, 1433 as they expect it. Absent: the nodes
+	// and the front have no such door. Setting or removing it rolls every group's nodes; the policy says which roles
+	// may use it.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	TDSPort int32 `json:"tdsPort,omitempty"`
+	// TDSHoldSeconds is how long a TDS client is held while a node of its group starts; then it hears that the
+	// database is not available now (40613), and drivers sign in again. Below the drivers' own login timeout. Default 8.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=300
+	// +optional
+	TDSHoldSeconds int32 `json:"tdsHoldSeconds,omitempty"`
+	// TDSDrainSeconds is how long a stopping front keeps its open TDS connections before it cuts them. Default 30.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=86400
+	// +optional
+	TDSDrainSeconds int32 `json:"tdsDrainSeconds,omitempty"`
 	// NoNodeWaitSeconds is how long a new connection waits for a node of its group before it is refused. Default 5.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=300
@@ -386,6 +405,11 @@ type FrontAddress struct {
 	// +kubebuilder:validation:Maximum=65535
 	// +optional
 	QuackPort int32 `json:"quackPort,omitempty"`
+	// TDSPort the clients reach the TDS door on. Default: the front's tdsPort.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	TDSPort int32 `json:"tdsPort,omitempty"`
 }
 
 // ConsoleSpec is the web console's sign-in (spec 003). The browser signs the person in at spec.idp.issuer with PKCE;

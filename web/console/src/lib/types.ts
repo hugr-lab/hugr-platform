@@ -21,7 +21,7 @@ export interface Config {
   mounts: Record<string, Mount>
   links: Link[]
   /** where the clients reach the front (spec 030), when the installer gave it */
-  front?: { host: string; flightPort: number; quackPort: number; internalCA: boolean }
+  front?: { host: string; flightPort: number; quackPort: number; tdsPort?: number; internalCA: boolean }
 }
 
 export interface Rights {

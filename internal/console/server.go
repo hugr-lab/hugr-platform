@@ -410,6 +410,7 @@ type FrontAnswer struct {
 	Host       string `json:"host"`
 	FlightPort int32  `json:"flightPort"`
 	QuackPort  int32  `json:"quackPort"`
+	TDSPort    int32  `json:"tdsPort,omitempty"` // 0: no such door
 	InternalCA bool   `json:"internalCA"`
 }
 
@@ -439,12 +440,15 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	if f := platform.Spec.Front; f != nil && f.Address != nil {
 		flight, quack := f.EffectivePorts()
 		out.Front = &FrontAnswer{Host: f.Address.Host, FlightPort: flight, QuackPort: quack,
-			InternalCA: f.Certificate.InternalCA && s.InternalCAFile != ""}
+			TDSPort: f.TDSPort, InternalCA: f.Certificate.InternalCA && s.InternalCAFile != ""}
 		if f.Address.FlightPort != 0 {
 			out.Front.FlightPort = f.Address.FlightPort
 		}
 		if f.Address.QuackPort != 0 {
 			out.Front.QuackPort = f.Address.QuackPort
+		}
+		if f.TDSPort != 0 && f.Address.TDSPort != 0 {
+			out.Front.TDSPort = f.Address.TDSPort
 		}
 	}
 	answer(w, out)

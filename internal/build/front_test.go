@@ -52,6 +52,42 @@ func TestFrontObjects(t *testing.T) {
 	}
 }
 
+// TestFrontTDS: the door for SQL Server's clients is there when its port is, and a longer drain has the pod's time.
+func TestFrontTDS(t *testing.T) {
+	platform := &v1alpha1.HugrPlatform{}
+	platform.Name, platform.Namespace = "hugr", "hugr"
+	platform.Spec.Front = &v1alpha1.FrontSpec{}
+	platform.Spec.CABundle = &v1alpha1.CABundleSpec{ConfigMapRef: v1alpha1.ConfigMapKeyRef{Name: "hugr-ca", Key: "ca.crt"}}
+	built := func() (string, []corev1.ServicePort, int64) {
+		t.Helper()
+		d, err := FrontDeployment(platform, Settings{FrontImage: "img"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pod := d.Spec.Template.Spec
+		return strings.Join(pod.Containers[0].Args, " "), FrontService(platform).Spec.Ports, *pod.TerminationGracePeriodSeconds
+	}
+	if args, ports, _ := built(); strings.Contains(args, "tds") || len(ports) != 2 {
+		t.Errorf("a TDS door nobody asked for: %s %+v", args, ports)
+	}
+	platform.Spec.Front.TDSPort = 11433
+	args, ports, grace := built()
+	if !strings.HasSuffix(args, "--tds-address=:1433 --tds-hold=8s --tds-drain=30s") || grace != 40 {
+		t.Errorf("the defaults: %s, grace %d", args, grace)
+	}
+	if len(ports) != 3 || ports[2].Port != 11433 || ports[2].TargetPort.StrVal != "tds" {
+		t.Errorf("the Service: %+v", ports)
+	}
+	platform.Spec.Front.TDSHoldSeconds, platform.Spec.Front.TDSDrainSeconds = 20, 600
+	if args, _, grace = built(); !strings.HasSuffix(args, "--tds-hold=20s --tds-drain=600s") || grace != 610 {
+		t.Errorf("as written: %s, grace %d", args, grace)
+	}
+	platform.Spec.Front.TDSDrainSeconds = 5
+	if _, _, grace = built(); grace != 40 {
+		t.Errorf("the other doors keep their time: %d", grace)
+	}
+}
+
 // TestFrontTelemetry: the platform's destination reaches the front with a token of its own for tresor, never a secret.
 func TestFrontTelemetry(t *testing.T) {
 	platform := &v1alpha1.HugrPlatform{}

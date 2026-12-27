@@ -118,8 +118,8 @@ func (r *GroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	// one object that cannot be applied stops none of the rest, and the status still says what happens
 	var applyErr error
-	for _, obj := range []client.Object{build.ServiceAccount(&group), build.Service(&group),
-		build.PodDisruptionBudget(&group), build.NetworkPolicy(&group)} {
+	for _, obj := range []client.Object{build.ServiceAccount(&group), build.Service(&platform, &group),
+		build.PodDisruptionBudget(&group), build.NetworkPolicy(&platform, &group)} {
 		if err := r.apply(ctx, &group, obj); err != nil && applyErr == nil {
 			applyErr = err
 		}

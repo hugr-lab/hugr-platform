@@ -44,7 +44,7 @@ the node has no room, and a group without a node is woken.
 - **A node that does not answer** is passed over, as in spec 002, unless it had received the whole LOGIN7.
 - Every other refusal, a wrong password among them, goes to the client as it was.
 - **No node in the group**: the demand Lease is written and the operator starts one (spec 011). The front holds the client
-  for `tdsHold` (8 s), which is enough for a node about to be ready, and then answers **40613**, "not currently
+  for `tdsHoldSeconds` (8), which is enough for a node about to be ready, and then answers **40613**, "not currently
   available", as Azure SQL does for a serverless database that sleeps. That is the error drivers know as passing: JDBC,
   SqlClient and duckdb's mssql try the login again. Holding longer would end in the driver's own timeout, which they do not
   try again. The node goes on starting between the tries: the Lease outlives the client by up to 30 s, and an idle
@@ -59,7 +59,7 @@ the node has no room, and a group without a node is woken.
 
 - A node that is gone closes the connection. Nothing moves: a client signs in again, and a pool does so by itself.
 - A node that drains gets no new clients by its Lease; those it has go on until the operator ends them.
-- **The front stops** (SIGTERM): no new connections, the open ones go on for `tdsDrain` (30 s, as spec 002) and
+- **The front stops** (SIGTERM): no new connections, the open ones go on for `tdsDrainSeconds` (30, as spec 002) and
   are cut then. Unlike quack, whose every call is a request of its own, an open transaction is lost.
 - TCP keepalive on both sides, so a balancer does not drop a quiet pool.
 
@@ -69,10 +69,10 @@ the node has no room, and a group without a node is woken.
   it on the front's Service and starts the door on the nodes: `HUGR_TDS`, `HUGR_TDS_CERT`, `HUGR_TDS_KEY` (hugr-node's own
   spec), the pair of the other doors. It adds the port to the groups' Services and to the NetworkPolicies. The change
   rolls the nodes.
-- `spec.front.tdsHold` (8 s) and `spec.front.tdsDrain` (30 s; the pod's grace period follows it): longer for loads that run
+- `spec.front.tdsHoldSeconds` (8) and `spec.front.tdsDrainSeconds` (30; the pod's grace period follows it): longer for loads that run
   long over one connection.
 - `spec.front.address.tdsPort`: the port clients see, for the console, beside the other two.
-- An endpoint without the port (a node of an older image) is not seated for TDS.
+- An endpoint without the port (a pod from before the change) is not seated for TDS.
 - Which roles may use the door stays the policy's: `ALTER ROLE … SET DOORS (…, tds)` (duckdb-acl spec 251).
 
 ### Code
@@ -82,7 +82,8 @@ protocol) and `internal/front/tdsproxy`. Written for this: the Go drivers are cl
 
 ### What it reports
 
-`hugr_front_calls`, `_reseats`, `_streams_open` and `_bytes` with `protocol="tds"`; a connection's log line has its node
+A connection is two calls: its `login`, and the `session` after it, which ends `routed` when the client leaves and
+`node_closed` when the node ends it. `hugr_front_calls`, `_reseats`, `_streams_open` and `_bytes` with `protocol="tds"`; a connection's log line has its node
 and outcome, never a login's name, password or token.
 
 ## Security
