@@ -49,6 +49,8 @@ the node has no room, and a group without a node is woken.
   SqlClient and duckdb's mssql try the login again. Holding longer would end in the driver's own timeout, which they do not
   try again. The node goes on starting between the tries: the Lease outlives the client by up to 30 s, and an idle
   node is stopped only after the group's `idle`.
+- `sqlcmd`, go-mssqldb, FreeTDS and a linked server did not try a login again after 40501 (duckdb-tsql's test), so for them
+  40613 is an error for a person or a job to repeat.
 - How often a driver tries is its own setting, and the defaults are short for a node that takes a minute. The user docs
   give the settings that Microsoft gives for a sleeping database (JDBC: `loginTimeout=120;connectRetryCount=5;
   connectRetryInterval=15`), and say to keep `min: 1` for a group behind a linked server.
