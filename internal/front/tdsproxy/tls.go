@@ -55,14 +55,17 @@ func (c *insidePrelogin) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// A packet for the client is one TLS record, neither split nor with another: a linked server of SQL Server 2022 hangs up on a
+// record with two. The nodes send them so, pump keeps their records, and these configurations do not size them anew.
+
 // first is the TLS of TDS 8, before everything else and with its own ALPN; inside the one of TDS 7.x, which is TLS 1.2:
 // 1.3 has a message after the handshake, when the packets are over.
 func (p *Proxy) first() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{tdswire.ALPN},
-		GetCertificate: p.Certificate, SessionTicketsDisabled: true}
+		GetCertificate: p.Certificate, SessionTicketsDisabled: true, DynamicRecordSizingDisabled: true}
 }
 
 func (p *Proxy) inside() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12,
-		GetCertificate: p.Certificate, SessionTicketsDisabled: true}
+		GetCertificate: p.Certificate, SessionTicketsDisabled: true, DynamicRecordSizingDisabled: true}
 }

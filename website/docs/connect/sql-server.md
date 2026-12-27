@@ -40,7 +40,7 @@ encrypted; a client that cannot encrypt is refused.
 
 ```sql
 EXEC sp_addlinkedserver @server = 'hugr', @srvproduct = '', @provider = 'MSOLEDBSQL', @datasrc = '<front-host>,1433',
-    @provstr = 'Encrypt=Mandatory';
+    @provstr = 'Encrypt=yes'; -- SQL Server 2022 and 2025
 EXEC sp_addlinkedsrvlogin 'hugr', 'false', NULL, 'reports', '<password>';
 SELECT * FROM OPENQUERY(hugr, 'SELECT region, sum(amount) AS amount FROM orders GROUP BY region');
 ```

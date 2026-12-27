@@ -103,7 +103,8 @@ and outcome, never a login's name, password or token.
   ones; a fuzz target. The packet size lowered.
 - **The proxy against a toy node**: TDS 7.x and 8; both re-seats and their limits; every other refusal unchanged; a token
   replayed at the second node; a client that leaves while it is held; a node that dies before and after LOGIN7; a renewed
-  public certificate; SIGTERM.
+  public certificate; SIGTERM; each packet for the client in a TLS record of its own (MSOLEDBSQL of SQL Server 2022 hangs up
+  on two in one, found 2026-12-27; a node does the same from duckdb-tsql 4f2fb07 on).
 - **Operator**: the golden files with and without `tdsPort`.
 - **Two real nodes** (`test/front/tds.sh`): ODBC, FreeTDS and go-mssqldb, a node of another group, 3 million rows beside
   a direct connection.

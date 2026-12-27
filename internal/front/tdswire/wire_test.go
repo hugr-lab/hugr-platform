@@ -156,3 +156,17 @@ func FuzzRead(f *testing.F) {
 		}
 	})
 }
+
+func TestFirstPacket(t *testing.T) {
+	var two bytes.Buffer
+	_ = WriteMessage(&two, Response, make([]byte, PacketSize))
+	all := two.Bytes()
+	for _, c := range []struct {
+		packets []byte
+		want    int
+	}{{nil, 0}, {all, PacketSize}, {all[PacketSize:], 16}, {all[:100], 100}, {all[:3], 3}, {make([]byte, 20), 20}} {
+		if got := FirstPacket(c.packets); got != c.want {
+			t.Errorf("the first packet of %d bytes: %d, want %d", len(c.packets), got, c.want)
+		}
+	}
+}

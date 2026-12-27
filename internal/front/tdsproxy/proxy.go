@@ -302,10 +302,17 @@ func (c *client) read(t tdswire.Type, wait time.Duration) ([]byte, error) {
 	return tdswire.ReadMessage(c, t, tdswire.MaxLogin)
 }
 
+// write whole packets to the client, each in a TLS record of its own.
 func (c *client) write(raw []byte) error {
 	_ = c.SetWriteDeadline(time.Now().Add(stepWait))
-	_, err := c.Conn.Write(raw)
-	return err
+	for len(raw) > 0 {
+		size := tdswire.FirstPacket(raw)
+		if _, err := c.Conn.Write(raw[:size]); err != nil {
+			return err
+		}
+		raw = raw[size:]
+	}
+	return nil
 }
 
 func (c *client) unavailable() {
@@ -568,7 +575,8 @@ func (p *Proxy) dial(ctx context.Context, n *fleet.Node, asks tdswire.PreloginMe
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
 	conn := tls.Client(raw, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.Roots, NextProtos: []string{tdswire.ALPN},
-		ServerName: n.Service + "." + p.Namespace + ".svc", InsecureSkipVerify: p.Insecure})
+		ServerName: n.Service + "." + p.Namespace + ".svc", InsecureSkipVerify: p.Insecure,
+		DynamicRecordSizingDisabled: true})
 	_ = conn.SetDeadline(time.Now().Add(dialWait))
 	says, err := func() (tdswire.PreloginMessage, error) {
 		if err := conn.Handshake(); err != nil {

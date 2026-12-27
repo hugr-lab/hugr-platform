@@ -98,6 +98,17 @@ func ReadPacket(r io.Reader, want Type) ([]byte, error) {
 	return body, err
 }
 
+// FirstPacket is the size of the first of these packets; all there is, when they are not whole ones.
+func FirstPacket(packets []byte) int {
+	if len(packets) < headerSize {
+		return len(packets)
+	}
+	if size := int(binary.BigEndian.Uint16(packets[2:])); size >= headerSize && size < len(packets) {
+		return size
+	}
+	return len(packets)
+}
+
 // WriteMessage in packets of the default size, in one write.
 func WriteMessage(w io.Writer, t Type, body []byte) error {
 	const payload = PacketSize - headerSize

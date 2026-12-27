@@ -90,7 +90,8 @@ type toy struct {
 }
 
 func newToy(t *testing.T, cert tls.Certificate, label string, answers func(turn int) []byte) *toy {
-	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{tdswire.ALPN}})
+	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{tdswire.ALPN},
+		DynamicRecordSizingDisabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,7 @@ func (n *toy) serve(conn net.Conn) {
 			return
 		}
 		_ = tdswire.WriteMessage(conn, tdswire.Response, answer)
-		if answer[0] == 0xAD {
+		if parsed, _ := tdswire.ParseAnswer(answer); parsed.SignedIn {
 			break
 		}
 		want = tdswire.Token
@@ -293,6 +294,86 @@ func TestSignIn(t *testing.T) {
 		if _, err := io.ReadAll(conn); err != nil && !strings.Contains(err.Error(), "reset") {
 			t.Errorf("the end: %v", err)
 		}
+	}
+}
+
+// records counts the TLS records of data that come over a connection, and their sizes without what TLS adds.
+type records struct {
+	net.Conn
+	mu    sync.Mutex
+	seen  []byte
+	since int
+}
+
+func (r *records) Read(b []byte) (int, error) {
+	n, err := r.Conn.Read(b)
+	r.mu.Lock()
+	r.seen = append(r.seen, b[:n]...)
+	r.mu.Unlock()
+	return n, err
+}
+
+func (r *records) sizes() (out []int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	const header, added = 5, 8 + 16 // of TLS 1.2 with AES-GCM; ChaCha20 adds 16
+	for at := r.since; at+header <= len(r.seen); {
+		size := int(binary.BigEndian.Uint16(r.seen[at+3:]))
+		if r.seen[at] == 0x17 {
+			out = append(out, size-added)
+		}
+		at += header + size
+		r.since = at
+	}
+	return out
+}
+
+// TestPacketsAndRecords: a client of TDS 7.x gets each packet in one TLS record, of a long answer to its login and of a
+// node's stream alike - MSOLEDBSQL of SQL Server 2022 hangs up otherwise.
+func TestPacketsAndRecords(t *testing.T) {
+	cert, roots := pair(t, nodeName)
+	long := slices.Concat(number(5701, 0, strings.Repeat("x", 3000)), welcome("a")) // 6 KB: two packets
+	n := newToy(t, cert, "a", always(long))
+	f := start(t, roots, n.member("a", true))
+	raw, err := net.Dial("tcp", f.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	_ = raw.SetDeadline(time.Now().Add(20 * time.Second))
+	if err := tdswire.WriteMessage(raw, tdswire.Prelogin, tdswire.PreloginMessage{}.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tdswire.ReadMessage(raw, tdswire.Response, tdswire.MaxPrelogin); err != nil {
+		t.Fatal(err)
+	}
+	inside := &insidePrelogin{Conn: raw}
+	conn := tls.Client(inside, &tls.Config{RootCAs: f.public, ServerName: "front", DynamicRecordSizingDisabled: true,
+		CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256}})
+	if err := conn.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	inside.over = true
+	seen := &records{Conn: raw}
+	inside.Conn = seen
+	if answer := ask(t, conn, tdswire.Login, login()); len(answer) != len(long) {
+		t.Fatalf("the answer to the login: %d bytes", len(answer))
+	}
+	if got, want := seen.sizes(), []int{4096, len(long) + 2*8 - 4096}; !slices.Equal(got, want) {
+		t.Errorf("the login's records %v, want %v", got, want)
+	}
+	const packets = 50
+	buffer := make([]byte, 4096)
+	for range packets { // the toy answers each write with one of the same size
+		if _, err := conn.Write(buffer); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(conn, buffer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := seen.sizes(); len(got) != packets || slices.Min(got) != 4096 || slices.Max(got) != 4096 {
+		t.Errorf("%d packets came in the records %v", packets, got)
 	}
 }
 
