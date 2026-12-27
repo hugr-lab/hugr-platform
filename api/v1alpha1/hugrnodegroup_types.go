@@ -116,6 +116,12 @@ type ScaleUpSpec struct {
 	// +kubebuilder:validation:Maximum=100
 	// +optional
 	MemoryAsked int32 `json:"memoryAsked,omitempty"`
+	// CPUWaited: the share of the last minute in which a thread of the node was ready to run and had no CPU, percent
+	// (default 50). A node with more threads than CPUs waits with one heavy statement already: set it higher there.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=100
+	// +optional
+	CPUWaited int32 `json:"cpuWaited,omitempty"`
 	// StreamsWaiting: this many streams wait for the stream budget (default 1).
 	// +kubebuilder:validation:Minimum=1
 	// +optional

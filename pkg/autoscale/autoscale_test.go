@@ -11,7 +11,7 @@ var now = time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 // scaling wakes from 0 (stage 2's demand): a min-0 group may stop
 var scaling = Scaling{Min: 0, Max: 4, Idle: DefaultIdle, For: DefaultFor, Cooldown: DefaultCooldown,
 	MemoryUsed: DefaultMemoryUsed, TempUsed: DefaultTempUsed, SessionsUsed: DefaultSessionsUsed,
-	SeatsUsed: DefaultSeatsUsed, MemoryAsked: DefaultMemoryAsked, StreamsWaiting: DefaultStreamsWaiting, WakeOnDemand: true,
+	SeatsUsed: DefaultSeatsUsed, MemoryAsked: DefaultMemoryAsked, CPUWaited: DefaultCPUWaited, StreamsWaiting: DefaultStreamsWaiting, WakeOnDemand: true,
 	ScaleDownLoad: DefaultScaleDownLoad, ScaleDownFor: DefaultScaleDownFor, SurplusIdle: DefaultSurplusIdle}
 
 // busy is a node with a session and room to spare
@@ -139,6 +139,7 @@ func TestEverySignal(t *testing.T) {
 		"sessions": {Name: "a", Sessions: 950, SessionsMax: 1000, MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1},
 		"seats":    {Name: "a", Sessions: 1, MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: 0.95},
 		"asked":    {Name: "a", Sessions: 1, MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, MemoryAsked: 1.4},
+		"cpu":      {Name: "a", Sessions: 1, MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, CPUWaited: 0.55},
 		"streams":  {Name: "a", Sessions: 1, MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, StreamsWaiting: 1},
 	} {
 		if d := Decide(scaling, look(1, n).with(under(time.Hour))); d.Replicas != 2 {
@@ -156,12 +157,35 @@ func TestEverySignal(t *testing.T) {
 func TestTheMemoryAskedIsLoad(t *testing.T) {
 	quiet := []Node{{MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, MemoryAsked: -1},
 		{MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, MemoryAsked: -1}}
-	if load, known := groupLoad(quiet); !known || load != 0.1 {
+	if load, known := scaling.groupLoad(quiet); !known || load != 0.1 {
 		t.Errorf("a node that does not report it: %v %v", load, known)
 	}
 	quiet[0].MemoryAsked, quiet[1].MemoryAsked = 1.0, 0.5
-	if load, _ := groupLoad(quiet); load != 0.75 {
+	if load, _ := scaling.groupLoad(quiet); load != 0.75 {
 		t.Errorf("the mean of what is asked: %v", load)
+	}
+}
+
+// the wait for a CPU counts as a part of the wait that grows the group: half of it is half a load
+func TestTheCPUWaitedIsLoad(t *testing.T) {
+	node := func(name string, waited float64) Node {
+		n := busy(name)
+		n.MemoryUsed, n.TempUsed, n.SeatsUsed, n.CPUWaited = 0.1, -1, -1, waited
+		return n
+	}
+	if load, known := scaling.groupLoad([]Node{node("a", -1), node("b", -1)}); !known || load != 0.1 {
+		t.Errorf("a node that does not report it: %v %v", load, known)
+	}
+	if load, _ := scaling.groupLoad([]Node{node("a", 0.3), node("b", 0.2)}); load != 0.5 {
+		t.Errorf("the mean over the threshold: %v", load)
+	}
+	// two nodes that wait a fifth of the time: one alone would be near the threshold, so none is drained; at a tenth one is
+	long := func(in *Input) { in.State.UnderloadSince = in.Now.Add(-time.Hour) }
+	if d := Decide(scaling, look(2, node("a", 0.2), node("b", 0.2)).with(long)); d.State.Surplus != "" {
+		t.Errorf("drained into pressure: %+v", d)
+	}
+	if d := Decide(scaling, look(2, node("a", 0.1), node("b", 0.1)).with(long)); d.State.Surplus == "" {
+		t.Errorf("a light wait holds the group: %+v", d)
 	}
 }
 

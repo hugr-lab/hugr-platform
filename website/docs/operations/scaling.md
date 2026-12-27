@@ -52,6 +52,7 @@ spec:
       sessionsUsed: 90  #   live sessions, percent of the node's acl_max_sessions
       seatsUsed: 90     #   quack seats seated, percent
       memoryAsked: 90   #   room for statements held and asked, percent
+      cpuWaited: 50     #   time a thread waited for a CPU, percent of the last minute
       streamsWaiting: 1 #   streams waiting for the stream budget
       for: 60s
     scaleDown:          # a node is drained when the load fits in one node fewer
@@ -61,7 +62,8 @@ spec:
 ```
 
 The values shown are the defaults. The webhook refuses `min` above `max`, a `max` below 1, a `cooldown` under 30
-seconds, an `idle` outside 1 minute to 24 hours, and a `scaleDown.load` at or above the lowest `scaleUp` share.
+seconds, an `idle` outside 1 minute to 24 hours, and a `scaleDown.load` at or above the lowest `scaleUp` share
+(`cpuWaited` aside).
 
 ### Growing
 
@@ -69,8 +71,15 @@ The leader looks at each auto group every 5 seconds. When every placeable node o
 `scaleUp` threshold for `for`, the group grows by one node, up to `max`, and then waits `cooldown`. A node that is
 still starting counts as capacity on its way: no second step while one is starting.
 
-CPU is no signal: DuckDB takes every thread it is given, so a busy node always reads as saturated. Memory is, in two
-parts: the working memory against `memory_limit`, and the spill against `max_temp_directory_size`.
+Memory counts in two parts: the working memory against `memory_limit`, and the spill against `max_temp_directory_size`.
+
+The CPU's use is no signal: DuckDB takes every thread it is given, so one big query fills a node. `cpuWaited` is the
+wait instead: the share of the last minute in which a thread of the node was ready to run and had no CPU. One heavy
+query waits for almost nothing; several aggregations or joins at once wait for each other. On a node of 4 cores 8 such
+clients waited about 55% of the time, and each query took 8 times as long as alone. A node that runs more threads than
+it has cores (`threads` in the group's script) waits with a single heavy query already, about 40% with twice as many:
+raise the threshold there. The signal needs a node with duckdb-acl spec 258 and a kernel with cgroup v2 and pressure
+accounting; without them it is left out.
 
 `memoryAsked` looks ahead of both. A node gives its reads a share of `memory_limit` (`acl_read_max_percent`, 25 by
 default) and lets the next one wait when they fill it; computations wait only when the `operator_memory_limit` of their
@@ -87,8 +96,9 @@ a new client on another node of the group, and the queries already running keep 
 
 A busy node is never stopped to shrink a group. Scaling ends no session.
 
-- **By load.** The group's load is the worst of its working memory, spill, sessions, quack seats and the memory its
-  statements ask, taken as if one node fewer carried it. When it has stayed below `scaleDown.load` for `scaleDown.for`,
+- **By load.** The group's load is the worst of its working memory, spill, sessions, quack seats, the memory its
+  statements ask and the wait for a CPU (as a part of `cpuWaited`: half of the threshold is a load of 50%), taken as if one
+  node fewer carried it. When it has stayed below `scaleDown.load` for `scaleDown.for`,
   one node is drained: the one with the fewest sessions. It takes no new connection, and its sessions keep working
   until they end by themselves. Once it has had no session for `scaleDown.idle`, it goes. If the load comes back first,
   it is resumed.
