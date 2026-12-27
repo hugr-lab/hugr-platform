@@ -43,17 +43,22 @@ the node has no room, and a group without a node is woken.
 - **No room**: a 40501 that says so. Another node of the group, at most twice.
 - **A node that does not answer** is passed over, as in spec 002, unless it had received the whole LOGIN7.
 - Every other refusal, a wrong password among them, goes to the client as it was.
-- **No node in the group**: the demand Lease is written and the client held while the operator starts one (spec 011).
-  TDS cannot tell a client that waits, so the login timeout of its driver decides, often 15 s. One that gave up signs in
-  again, and the node goes on starting. Nobody starts one: error 40613, which drivers try again by themselves, with the
-  words of the other doors.
+- **No node in the group**: the demand Lease is written and the operator starts one (spec 011). The front holds the client
+  for `tdsHold` (8 s), which is enough for a node about to be ready, and then answers **40613**, "not currently
+  available", as Azure SQL does for a serverless database that sleeps. That is the error drivers know as passing: JDBC,
+  SqlClient and duckdb's mssql try the login again. Holding longer would end in the driver's own timeout, which they do not
+  try again. The node goes on starting between the tries: the Lease outlives the client by up to 30 s, and an idle
+  node is stopped only after the group's `idle`.
+- How often a driver tries is its own setting, and the defaults are short for a node that takes a minute. The user docs
+  give the settings that Microsoft gives for a sleeping database (JDBC: `loginTimeout=120;connectRetryCount=5;
+  connectRetryInterval=15`), and say to keep `min: 1` for a group behind a linked server.
 
 ### When something ends
 
 - A node that is gone closes the connection. Nothing moves: a client signs in again, and a pool does so by itself.
 - A node that drains gets no new clients by its Lease; those it has go on until the operator ends them.
-- **The front stops** (SIGTERM): no new connections, the open ones go on for the grace period of spec 002 and are cut
-  then. Unlike quack, whose every call is a request of its own, an open transaction is lost.
+- **The front stops** (SIGTERM): no new connections, the open ones go on for `tdsDrain` (30 s, as spec 002) and
+  are cut then. Unlike quack, whose every call is a request of its own, an open transaction is lost.
 - TCP keepalive on both sides, so a balancer does not drop a quiet pool.
 
 ### Configuration
@@ -62,6 +67,8 @@ the node has no room, and a group without a node is woken.
   it on the front's Service and starts the door on the nodes: `HUGR_TDS`, `HUGR_TDS_CERT`, `HUGR_TDS_KEY` (hugr-node's own
   spec), the pair of the other doors. It adds the port to the groups' Services and to the NetworkPolicies. The change
   rolls the nodes.
+- `spec.front.tdsHold` (8 s) and `spec.front.tdsDrain` (30 s; the pod's grace period follows it): longer for loads that run
+  long over one connection.
 - `spec.front.address.tdsPort`: the port clients see, for the console, beside the other two.
 - An endpoint without the port (a node of an older image) is not seated for TDS.
 - Which roles may use the door stays the policy's: `ALTER ROLE … SET DOORS (…, tds)` (duckdb-acl spec 251).
@@ -95,12 +102,14 @@ and outcome, never a login's name, password or token.
   replayed at the second node; a client that leaves while it is held; a node that dies before and after LOGIN7; a renewed
   public certificate; SIGTERM.
 - **Operator**: the golden files with and without `tdsPort`.
-- **The demo** (spec 004): a client of the second group lands there; a group at 0 starts for a client with a long login
-  timeout; a full node; a linked server of a real SQL Server.
+- **The demo** (spec 004): a client of the second group lands there; a group at 0 starts for a client that tries
+  again on 40613; a full node; a linked server of a real SQL Server.
 - **By hand**: throughput beside a direct connection to the node.
 
 ## Alternatives considered
 
+- **Hold the client until the node is there**, as at quack: its login timeout would end the wait, and drivers do not try
+  that error again.
 - **A balancer on TCP alone**: it knows neither the group nor a node with no room.
 - **TDS's own routing answer** (the client is sent to another address): the nodes would have to be reachable by clients.
 - **The front proves itself to the nodes** (mTLS): needed only to hand on the client's address, which no door does today.
