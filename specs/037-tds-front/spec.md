@@ -1,6 +1,6 @@
 # Spec 037: SQL Server's clients through the front
 
-- **Status**: draft
+- **Status**: accepted (the owner, 2026-12-27)
 - **Date**: 2026-12-27
 - **Follows**: spec 002 (the front), spec 011 (waking a group at 0), duckdb-acl spec 250 (the TDS door)
 
