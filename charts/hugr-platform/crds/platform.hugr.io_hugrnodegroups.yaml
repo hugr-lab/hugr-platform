@@ -145,8 +145,8 @@ spec:
                         type: string
                       load:
                         description: |-
-                          Load: the group's load on one node fewer, in percent - the worst of its working memory, spill, sessions and quack
-                          seats against their limits (default 60).
+                          Load: the group's load on one node fewer, in percent - the worst of its working memory, spill, sessions, quack
+                          seats and the memory its statements ask against their limits (default 60).
                         format: int32
                         maximum: 100
                         minimum: 1
@@ -159,6 +159,14 @@ spec:
                         description: 'For: how long every node must be past a threshold.
                           Default 60s.'
                         type: string
+                      memoryAsked:
+                        description: |-
+                          MemoryAsked: how much of a node's room for statements they hold and ask, percent, averaged over 30 s (default 90).
+                          A read counts against its session's share of memory_limit, a computation's operator_memory_limit against the whole.
+                        format: int32
+                        maximum: 100
+                        minimum: 1
+                        type: integer
                       memoryUsed:
                         description: 'MemoryUsed: the engine''s working memory, percent
                           of memory_limit (default 80) - the main signal.'

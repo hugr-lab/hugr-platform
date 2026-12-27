@@ -161,7 +161,8 @@ func CheckScaling(scaling *v1alpha1.ScalingSpec) error {
 		return fallback
 	}
 	up := min(share(scaling.ScaleUp.MemoryUsed, 80), share(scaling.ScaleUp.TempUsed, 80),
-		share(scaling.ScaleUp.SessionsUsed, 90), share(scaling.ScaleUp.SeatsUsed, 90))
+		share(scaling.ScaleUp.SessionsUsed, 90), share(scaling.ScaleUp.SeatsUsed, 90),
+		share(scaling.ScaleUp.MemoryAsked, 90))
 	if down := share(scaling.ScaleDown.Load, 60); down >= up {
 		return fmt.Errorf("scaling.scaleDown.load (%d%%) must be below every scaleUp share (the lowest is %d%%)", down, up)
 	}

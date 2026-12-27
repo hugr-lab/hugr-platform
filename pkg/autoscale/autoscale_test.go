@@ -11,7 +11,7 @@ var now = time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 // scaling wakes from 0 (stage 2's demand): a min-0 group may stop
 var scaling = Scaling{Min: 0, Max: 4, Idle: DefaultIdle, For: DefaultFor, Cooldown: DefaultCooldown,
 	MemoryUsed: DefaultMemoryUsed, TempUsed: DefaultTempUsed, SessionsUsed: DefaultSessionsUsed,
-	SeatsUsed: DefaultSeatsUsed, StreamsWaiting: DefaultStreamsWaiting, WakeOnDemand: true,
+	SeatsUsed: DefaultSeatsUsed, MemoryAsked: DefaultMemoryAsked, StreamsWaiting: DefaultStreamsWaiting, WakeOnDemand: true,
 	ScaleDownLoad: DefaultScaleDownLoad, ScaleDownFor: DefaultScaleDownFor, SurplusIdle: DefaultSurplusIdle}
 
 // busy is a node with a session and room to spare
@@ -138,6 +138,7 @@ func TestEverySignal(t *testing.T) {
 		"spill":    {Name: "a", MemoryUsed: 0.1, TempUsed: 0.9, SeatsUsed: -1},
 		"sessions": {Name: "a", Sessions: 950, SessionsMax: 1000, MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1},
 		"seats":    {Name: "a", Sessions: 1, MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: 0.95},
+		"asked":    {Name: "a", Sessions: 1, MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, MemoryAsked: 1.4},
 		"streams":  {Name: "a", Sessions: 1, MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, StreamsWaiting: 1},
 	} {
 		if d := Decide(scaling, look(1, n).with(under(time.Hour))); d.Replicas != 2 {
@@ -148,6 +149,19 @@ func TestEverySignal(t *testing.T) {
 	unknown := Node{Name: "a", Sessions: 1, MemoryUsed: -1, TempUsed: -1, SeatsUsed: -1}
 	if d := Decide(scaling, look(1, unknown).with(under(time.Hour))); d.Replicas != 1 {
 		t.Errorf("an unreported load: %+v", d)
+	}
+}
+
+// what its statements ask holds a node up as its working memory does: a group does not shrink under it
+func TestTheMemoryAskedIsLoad(t *testing.T) {
+	quiet := []Node{{MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, MemoryAsked: -1},
+		{MemoryUsed: 0.1, TempUsed: -1, SeatsUsed: -1, MemoryAsked: -1}}
+	if load, known := groupLoad(quiet); !known || load != 0.1 {
+		t.Errorf("a node that does not report it: %v %v", load, known)
+	}
+	quiet[0].MemoryAsked, quiet[1].MemoryAsked = 1.0, 0.5
+	if load, _ := groupLoad(quiet); load != 0.75 {
+		t.Errorf("the mean of what is asked: %v", load)
 	}
 }
 
