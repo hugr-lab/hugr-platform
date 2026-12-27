@@ -34,7 +34,8 @@ encrypted; a client that cannot encrypt is refused.
 
 - **Server**: `<front-host>,1433`. With the platform's internal CA the client's machine has to trust that CA
   (see [the front](./front.md#what-clients-need-from-you)).
-- **A login and a password** of a native user of the policy, or an **access token** of its issuer (Entra).
+- **A login and a password** of a native user of the policy, or an **access token** of its issuer (Entra). Every node
+  knows a new user half a minute after it was created.
 - **Database**: a catalog the principal holds; without one it is the main catalog.
 
 ```sql

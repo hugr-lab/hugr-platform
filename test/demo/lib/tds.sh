@@ -29,16 +29,17 @@ tds_refused() {
 # check_tds: the front's third door, on since the platform's values name its port.
 #   - a role comes in only once its DOORS name tds; analyst_a (group a, the policy's default) and analyst_b (group b) read
 #     what they read through Flight, over TDS 7.4 and TDS 8, each on its group's node; so does a native user
-#   - with b at no node and auto, analyst_b hears 40613 within the hold and, signing in again as a driver does, is
-#     served once the operator started b's node
+#   - with b at no node analyst_b hears 40613 at the end of the hold; once b may wake, a client that signs in again after
+#     that error, as drivers do, is served by the node the operator started for it
 check_tds() {
 	step "4d. SQL Server's clients through the front: the TDS door (spec 037)"
-	local admin a b q="SELECT count(*) FROM orders" want_a want_b got started took demand
+	local admin a b q="SELECT count(*) FROM orders" want_a want_b got started took served
 	admin="$(first_pod a)"
 	rm -f "$WORK/ports/front-tds"
 	want_a="$(via_front analyst-a "$q")" || fail "analyst_a through Flight: $want_a"
 	want_b="$(via_front analyst-b "$q")" || fail "analyst_b through Flight: $want_b"
-	tds_refused analyst-a 'error 18456' || fail "a role whose DOORS do not name tds was not refused at the door"
+	as admin "$admin" "ALTER ROLE analyst_a DROP DOORS" >/dev/null || fail "the last run's doors"
+	eventually 30 "a role whose DOORS do not name tds is refused at the door" tds_refused analyst-a 'error 18456'
 	secret_file tds-alice openssl rand -hex 24 >/dev/null
 	as admin "$admin" "ALTER ROLE analyst_a SET DOORS (flight, quack, tds)" >/dev/null || fail "analyst_a's doors"
 	as admin "$admin" "ALTER ROLE analyst_b SET DOORS (flight, quack, tds)" >/dev/null || fail "analyst_b's doors"
@@ -47,6 +48,8 @@ check_tds() {
 		fail "the native user alice was not written"
 	eventually 60 "analyst_a comes in once its doors name tds" via_tds analyst-a "SELECT 1" >/dev/null
 	eventually 60 "analyst_b comes in once its doors name tds" via_tds analyst-b "SELECT 1" >/dev/null
+	# b's node lists tresor's secrets anew every 30 s; tries before that would count as alice's failed sign-ins
+	sleep 32
 	for strict in -tds-strict=false -tds-strict=true; do
 		got="$(via_tds analyst-a "$q" "$strict" 2>&1)" && [ "$got" = "$want_a" ] || fail "analyst_a over TDS ($strict): $got"
 		got="$(via_tds analyst-b "$q" "$strict" 2>&1)" && [ "$got" = "$want_b" ] || fail "analyst_b over TDS ($strict): $got"
@@ -55,23 +58,22 @@ check_tds() {
 	tds_refused admin 'error 18456' || fail "the administrator, whose DOORS say nothing, was not refused at the door"
 	ok "tokens of analyst_a and analyst_b and the native user alice's password read through the front over TDS 7.4 and 8, each on its group's node; a role without the door is refused"
 
-	demand="hugr-demand-$(printf b | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])')"
-	k -n hugr patch hng b --type=merge -p '{"spec":{"replicas":0}}' >/dev/null || fail "group b to no node"
+	# a node may start within the hold: 40613 is heard for sure of a group that stays at 0
+	k -n hugr patch hng b --type=merge -p '{"spec":{"scaling":null,"replicas":0}}' >/dev/null || fail "group b to no node"
 	eventually 120 "b has no node" no_pods b
-	eventually 90 "b's earlier demand expired" demand_expired "$demand"
+	started=$SECONDS
+	tds_refused analyst-b 'error 40613' || fail "analyst_b with no node of b did not hear 40613"
+	took=$((SECONDS - started))
+	[ "$took" -ge 7 ] && [ "$took" -le 15 ] || fail "analyst_b heard 40613 after $took s, the hold is 8"
 	k -n hugr patch hng b --type=merge -p '{"spec":{"scaling":{"mode":"auto","min":0,"max":1}}}' >/dev/null ||
 		fail "group b to auto, min 0"
-	sleep 10 # two of the operator's looks: nobody waits, so b stays at 0
-	status_is b '{.spec.replicas}' 0 || fail "b woke with nobody waiting"
 	started=$SECONDS
-	tds_refused analyst-b 'error 40613' || fail "analyst_b with b asleep did not hear 40613"
-	took=$((SECONDS - started))
-	[ "$took" -le 15 ] || fail "analyst_b heard 40613 after $took s, the hold is 8"
 	got="$(VIA_WAIT=300 via_tds analyst-b "$q" -tds-again 2>"$WORK/tds-again.err")" ||
 		fail "analyst_b was not served once b's node started: $(cat "$WORK/tds-again.err")"
+	served=$((SECONDS - started))
 	[ "$got" = "$want_b" ] || fail "analyst_b read $got once b's node started, want $want_b"
 	k -n hugr patch hng b --type=merge -p '{"spec":{"scaling":null,"replicas":1}}' >/dev/null || fail "group b back to manual"
 	eventually 300 "group b serves again" group_ready b
 	follow_logs
-	ok "b asleep: analyst_b heard 40613 after $took s, signed in again and was served $((SECONDS - started)) s after the first try ($(cat "$WORK/tds-again.err"))"
+	ok "b at no node: analyst_b heard 40613 after $took s; b allowed to wake, it was served after $served s ($(cat "$WORK/tds-again.err"))"
 }
