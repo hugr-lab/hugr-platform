@@ -105,9 +105,12 @@ and outcome, never a login's name, password or token.
   replayed at the second node; a client that leaves while it is held; a node that dies before and after LOGIN7; a renewed
   public certificate; SIGTERM.
 - **Operator**: the golden files with and without `tdsPort`.
-- **The demo** (spec 004): a client of the second group lands there; a group at 0 starts for a client that tries
-  again on 40613; a full node; a linked server of a real SQL Server.
-- **By hand**: throughput beside a direct connection to the node.
+- **Two real nodes** (`test/front/tds.sh`): ODBC, FreeTDS and go-mssqldb, a node of another group, 3 million rows beside
+  a direct connection.
+- **The demo** (`check_tds`): tokens and a native user on each one's group over TDS 7.4 and 8; a role without the door; a
+  group at 0 answers 40613 and serves the client that tries again.
+- **By hand**: duckdb-acl's whole TDS suite through the front, a full node and a linked server of a real SQL Server
+  among it.
 
 ## Alternatives considered
 

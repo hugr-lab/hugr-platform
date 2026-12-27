@@ -129,7 +129,8 @@ hugr-platform:
         platforms: [linux_$ARCH]
         sources:
 $(node_sources "          ")
-      front: {replicas: 2}
+      # spec 037: the door for SQL Server's clients (check_tds)
+      front: {replicas: 2, tdsPort: 1433}
       # the orchestrator's audit (spec 022): platform A's records and counters go to the collector (spec 018), whose
       # certificate the run's CA in the platform's bundle verifies
       telemetry: {endpoint: "$OTEL_ENDPOINT", protocol: http/protobuf}

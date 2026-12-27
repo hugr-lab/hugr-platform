@@ -89,6 +89,17 @@ done
 
 "$PYTHON" "$HERE/tds_client.py" "$BASE" "$((BASE + 1))" "$WORK" || fail "a check of the clients did not hold"
 
+# Go's driver, the demo's checker (test/demo/lib/tds.sh): a token over TDS 7.4 and 8, the certificate verified
+(cd "$HERE/../demo/check" && GOWORK=off go build -o "$WORK/check" .) || fail "the demo's checker does not build"
+for strict in false true; do
+	for who in "near node-1" "far node-2"; do
+		got="$("$WORK/check" -tds "127.0.0.1:$BASE" -token-file "$WORK/${who% *}" -server-name localhost -ca "$WORK/cert.pem" \
+			-tds-strict=$strict -sql "SELECT v FROM t" 2>&1)" || fail "Go, strict $strict, ${who% *}: $got"
+		[ "$got" = "${who#* }" ] || fail "Go, strict $strict, ${who% *} is served by $got"
+	done
+done
+echo "ok   Go's driver over TDS 7.4 and TDS 8, the certificate verified"
+
 grep -q '"msg":"re-seat".*"node":"node-1","reason":"wrong_resource_group"' "$WORK/front.log" || fail "no re-seat in the log"
 if grep -Eq 'eyJ|"(near|far)"|no-such-user' "$WORK/front.log"; then fail "the front logged a login"; fi
 echo "PASS: SQL Server's clients through the front"

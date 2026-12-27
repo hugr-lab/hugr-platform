@@ -1323,6 +1323,7 @@ run_checks() {
 	check_engine
 	check_placement
 	check_front
+	check_tds
 	[ "$IDP_NAME" != Keycloak ] || check_session_delegation
 	check_console
 	check_hot

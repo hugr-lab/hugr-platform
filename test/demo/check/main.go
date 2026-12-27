@@ -4,7 +4,8 @@
 // with exit code 1. The token is never printed. With -hold the call keeps the node's cookie and leaves its session
 // open, as a driver's connection does; with -console it calls the console's API (spec 003) instead. With -steps it is a
 // service's pool (duckdb-acl spec 223): one session of the principal's runs each step's statement as the step names -
-// itself, or a user of -act whose token it sends as x-acl-act-as - and prints one line per step.
+// itself, or a user of -act whose token it sends as x-acl-act-as - and prints one line per step. With -tds the statement
+// goes through the TDS door (spec 037) instead of Flight.
 //
 //	check -token-url https://127.0.0.1:<port>/realms/hugr/protocol/openid-connect/token -token-host keycloak.idp.svc \
 //	      -client demo-analyst-a -secret-file <file> -node 127.0.0.1:<port> -server-name hugr-node-a.hugr.svc \
@@ -64,7 +65,12 @@ func main() {
 		traceFile = flag.String("trace-file", "", "with -console: where the answer's traceresponse goes (spec 022)")
 		stepsFile = flag.String("steps", "", "instead of -sql: a file of steps, `<who>\\t<sql>` a line (who: pool, or a "+
 			"user of -act), or `wait\\t<path>` - the next step waits for the file")
-		users = actors{}
+		tds     = flag.String("tds", "", "instead of -node: a TDS door's address (spec 037), reached through a port-forward")
+		tdsUser = flag.String("tds-user", "", "with -tds: a native user's login, its password in -secret-file; empty: the "+
+			"principal's token")
+		tdsStrict = flag.Bool("tds-strict", false, "with -tds: TDS 8, the TLS first")
+		tdsAgain  = flag.Bool("tds-again", false, "with -tds: sign in again while the answer is 40613 (not available now)")
+		users     = actors{}
 	)
 	flag.Var(users, "act", "with -steps: a user the pool acts for, `name=client:secret-file`, or name=:token-file with "+
 		"the user's own token (repeated)")
@@ -77,6 +83,8 @@ func main() {
 		err = doorThroughTresor(idp, *consoleURL, *door, *serverName, *caFile)
 	case *consoleURL != "":
 		err = console(idp, *consoleURL, *method, *body, *serverName, *caFile, *traceFile)
+	case *tds != "":
+		err = tdsRun(idp, *tds, *serverName, *caFile, *sql, *tdsUser, *tdsStrict, *tdsAgain, *wait)
 	case *stepsFile != "":
 		err = steps(idp, users, *node, *serverName, *caFile, *stepsFile, *wait)
 	default:
