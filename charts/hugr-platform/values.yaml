@@ -87,8 +87,8 @@ platform:
       # https://hugr-lab.github.io/hugr-node/repository (spec 024; the umbrella names both); an optional version (none:
       # the source's newest build for duckdbVersion)
       extension: {}
-      catalogSchema: 37
-      catalogMinReader: 34
+      catalogSchema: 38
+      catalogMinReader: 38
     idp:
       issuer: "" # required
     tresor:
