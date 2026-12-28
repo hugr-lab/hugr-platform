@@ -38,7 +38,8 @@ check_tds() {
 	rm -f "$WORK/ports/front-tds"
 	want_a="$(via_front analyst-a "$q")" || fail "analyst_a through Flight: $want_a"
 	want_b="$(via_front analyst-b "$q")" || fail "analyst_b through Flight: $want_b"
-	as admin "$admin" "ALTER ROLE analyst_a DROP DOORS" >/dev/null || fail "the last run's doors"
+	# stated, not dropped: a first run has no doors to drop, a later one has tds from the last
+	as admin "$admin" "ALTER ROLE analyst_a SET DOORS (flight, quack)" >/dev/null || fail "analyst_a's doors without tds"
 	eventually 30 "a role whose DOORS do not name tds is refused at the door" tds_refused analyst-a 'error 18456'
 	secret_file tds-alice openssl rand -hex 24 >/dev/null
 	as admin "$admin" "ALTER ROLE analyst_a SET DOORS (flight, quack, tds)" >/dev/null || fail "analyst_a's doors"
