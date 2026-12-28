@@ -29,9 +29,9 @@ platform uses it for. [Install with the charts](./charts.md) installs the platfo
 - **ReadWriteMany storage** for the extension store: NFS, CephFS, EFS, Azure Files or Filestore. The operator writes the
   volume, and every node pod mounts its group's set of it read-only. A cluster without ReadWriteMany is not served.
 - **Egress for the operator** to the extension sources it fetches from. By default these are duckdb's `core` and
-  `community` repositories, and with the umbrella chart `hugr` also hugr-node's repository on GitHub Pages
-  (`https://hugr-lab.github.io/hugr-node/repository`).
-  The nodes need no egress and no credential for extensions. An air-gapped cluster mirrors the Pages site, or runs its
+  `community` repositories, and with the umbrella chart `hugr` also hugr-lab's extension repository
+  (`https://extensions.hugr-lab.com/stable`).
+  The nodes need no egress and no credential for extensions. An air-gapped cluster mirrors that repository, or runs its
   own kista, and names that source instead.
 
 ## cert-manager and its csi-driver
@@ -118,7 +118,7 @@ and [its configuration](https://hugr-lab.github.io/tresor-server/configuration/)
 
 ## kista (optional)
 
-kista, the extension repository, is optional. `hugr_node` comes from hugr-node's repository on GitHub Pages, and
+kista, the extension repository, is optional. `hugr_node` comes from hugr-lab's extension repository, and
 `core` and `community` from duckdb's.
 
 - **With a kista of your own**, its channel is one more extension source for the orchestrator, and the console mounts

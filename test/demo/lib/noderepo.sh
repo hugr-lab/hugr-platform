@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# hugr_node's source (spec 024). A release node's hugr_node comes from hugr-node's repository on GitHub Pages (hugr-node
-# spec 058), the umbrella's default. A commit's dist (HUGR_NODE_DIST) has no release there: the run builds the same
+# hugr_node's source (spec 024). A release node's hugr_node comes from hugr-lab's extension repository, the
+# umbrella's default. A commit's dist (HUGR_NODE_DIST) has no release there: the run builds the same
 # static repository from it with hugr-node's scripts/extension_repository.py - signed with a key made for the run and
 # dropped after signing - and serves it over https (the run's CA, in the platform's bundle) from a pod in hugr-repo.
 
 REPO_NS=hugr-repo
-PAGES_REPO_URL=https://hugr-lab.github.io/hugr-node/repository
+RELEASE_REPO_URL=https://extensions.hugr-lab.com/stable
 
 # node_repository: HUGR_REPO_URL (the source hugr) and NODE_EXT_VERSION (hugr_node's version) for the platform's
 # values; with a dist, its repository built and served first
 node_repository() {
 	if [ -z "${HUGR_NODE_DIST:-}" ]; then
-		HUGR_REPO_URL="$PAGES_REPO_URL" NODE_EXT_VERSION="$NODE_VERSION"
-		ok "hugr_node from hugr-node's repository at $PAGES_REPO_URL, release $NODE_VERSION"
+		HUGR_REPO_URL="$RELEASE_REPO_URL" NODE_EXT_VERSION="$NODE_VERSION"
+		ok "hugr_node from hugr-lab's extension repository at $RELEASE_REPO_URL, release $NODE_VERSION"
 		return
 	fi
 	step "hugr_node's repository from the dist (spec 024): signed with a run key, served in $REPO_NS"

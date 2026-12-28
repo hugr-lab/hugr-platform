@@ -111,7 +111,7 @@ hugr-platform:
         # schema (catalogSchema, catalogMinReader) is hugr-platform's value of the same release
         image: ghcr.io/hugr-lab/hugr-node:v0.6.22
         duckdbVersion: "{{ .Values.global.duckdbVersion }}"
-        # spec 024: hugr_node from hugr-node's repository (GitHub Pages, hugr-node spec 058), the image's release
+        # spec 024: hugr_node from hugr-lab's extension repository, the image's release
         extension: {source: hugr, version: v0.6.22}
       idp:
         issuer: "{{ .Values.global.idp.issuer }}"
@@ -135,8 +135,8 @@ hugr-platform:
         sources:
           - {name: core}
           - {name: community}
-          # spec 024: hugr_node from hugr-node's releases, signed, its keys by discovery (hugr-node spec 058)
-          - {name: hugr, url: "https://hugr-lab.github.io/hugr-node/repository"}
+          # spec 024: hugr-lab's extension repository - its extensions' releases, signed, the keys by discovery
+          - {name: hugr, url: "https://extensions.hugr-lab.com/stable"}
           - name: kista
             url: >-
               {{ if or .Values.global.repository.own .Values.global.repository.prefix }}{{ default (printf "https://%s-kista.%s.svc/hugr/platform" .Release.Name .Values.global.namespaces.kista) .Values.global.repository.prefix }}{{ end }}

@@ -84,7 +84,7 @@ platform:
       # the catalog's migration by them; change them with the image.
       duckdbVersion: v2.0.1
       # hugr_node: from a source that signs it - required, e.g. {source: hugr, version: v0.6.22} with a source hugr at
-      # https://hugr-lab.github.io/hugr-node/repository (spec 024; the umbrella names both); an optional version (none:
+      # https://extensions.hugr-lab.com/stable (spec 024; the umbrella names both); an optional version (none:
       # the source's newest build for duckdbVersion)
       extension: {}
       catalogSchema: 38

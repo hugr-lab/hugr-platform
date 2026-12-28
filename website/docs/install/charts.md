@@ -284,7 +284,7 @@ that the umbrella fills from `global`:
           - {name: kista, url: https://kista.kista.svc/hugr/prod}
   ```
 
-  Without a kista, name hugr-node's repository on GitHub Pages as the umbrella does (`charts/hugr/values.yaml`):
+  Without a kista, name hugr-lab's extension repository as the umbrella does (`charts/hugr/values.yaml`):
 
   ```yaml
   platform:
@@ -296,7 +296,7 @@ that the umbrella fills from `global`:
         sources:
           - {name: core}
           - {name: community}
-          - {name: hugr, url: "https://hugr-lab.github.io/hugr-node/repository"}
+          - {name: hugr, url: "https://extensions.hugr-lab.com/stable"}
   ```
 
 ### The CA bundle
@@ -480,7 +480,7 @@ The extension store is what every node loads its extensions from, and the only p
   `existingClaim`). The operator writes it, and each node pod mounts its group's set of it read-only as its only
   extension directory.
 - **Sources.** `platform.spec.extensions.sources` lists where the orchestrator fetches from: `core` and `community` by
-  name, hugr-node's repository, a kista channel, a mirror. It verifies each file as duckdb's `INSTALL` does, against
+  name, hugr-lab's repository, a kista channel, a mirror. It verifies each file as duckdb's `INSTALL` does, against
   the source's keys, re-signs it with the platform's key and writes it. The nodes need no egress and no credential for
   extensions; the operator needs egress to its sources.
 - **A protected source.**
