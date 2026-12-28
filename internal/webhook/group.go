@@ -153,7 +153,8 @@ func CheckScaling(scaling *v1alpha1.ScalingSpec) error {
 		return fmt.Errorf("scaling.idle is 1m to 24h")
 	}
 	// the scale-down drains to a size its load fits: below every share that grows the group, or it would drain into
-	// pressure - grow, drain, remove, grow (the review)
+	// pressure - grow, drain, remove, grow (the review). cpuWaited is not among them: the load counts the wait as a
+	// part of its own threshold, so it is below it by construction
 	share := func(p, fallback int32) int32 {
 		if p > 0 {
 			return p

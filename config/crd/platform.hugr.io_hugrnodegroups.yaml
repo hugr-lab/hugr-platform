@@ -155,6 +155,14 @@ spec:
                   scaleUp:
                     description: ScaleUp is when a node is added.
                     properties:
+                      cpuWaited:
+                        description: |-
+                          CPUWaited: the share of the last minute in which a thread of the node was ready to run and had no CPU, percent
+                          (default 50). A node with more threads than CPUs waits with one heavy statement already: set it higher there.
+                        format: int32
+                        maximum: 100
+                        minimum: 1
+                        type: integer
                       for:
                         description: 'For: how long every node must be past a threshold.
                           Default 60s.'
