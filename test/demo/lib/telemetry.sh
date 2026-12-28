@@ -237,7 +237,8 @@ check_telemetry() {
 	# spec 019: the IdP exchanges a session's token for every node, so no session goes without its delegation grant -
 	# a refusal is one session_grant error record of tresor's per session (detail "failed"); a grant whose revocation
 	# the service did not answer (detail "revoked", the grant ending with its ttl) was obtained
-	! otel_has_log 'r["scope"] == "tresor" and r["attrs"].get("tresor.kind") == "session_grant" and r["attrs"].get("tresor.outcome") == "error" and r["attrs"].get("tresor.detail") == "failed"' ||
+	# a native user (check_tds's alice) has the node's own ticket, not the IdP's token: there is nothing to exchange
+	! otel_has_log 'r["scope"] == "tresor" and r["attrs"].get("tresor.kind") == "session_grant" and r["attrs"].get("tresor.outcome") == "error" and r["attrs"].get("tresor.detail") == "failed" and not str(r["attrs"].get("tresor.user")).startswith("subject:local|")' ||
 		fail "tresor refused a session's delegation grant (a session_grant error reached the collector)"
 	ok "tresor's events arrive as tresor.events, and no session went without its delegation grant"
 }

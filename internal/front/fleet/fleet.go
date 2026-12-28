@@ -17,10 +17,11 @@ import (
 // Protocol is a door of the node.
 type Protocol int
 
-// The two doors.
+// The doors.
 const (
 	Flight Protocol = iota
 	Quack
+	TDS
 )
 
 // Node is one pod of a group.
@@ -32,6 +33,7 @@ type Node struct {
 	Address    string
 	FlightPort int32 // 0: the Service has no such port
 	QuackPort  int32
+	TDSPort    int32
 	Ready      bool
 	Serving    bool
 	// Lease is nil before the node's first heartbeat.
@@ -47,8 +49,11 @@ type Lease struct {
 
 // Port of a door, 0 when the node does not open it.
 func (n *Node) Port(p Protocol) int32 {
-	if p == Quack {
+	switch p {
+	case Quack:
 		return n.QuackPort
+	case TDS:
+		return n.TDSPort
 	}
 	return n.FlightPort
 }

@@ -85,6 +85,9 @@ when they are left unset.
 | `front.certificate.secretName` | string | The `kubernetes.io/tls` Secret of the public certificate the clients see. `hugr-front` or a name starting with `hugr-front-`. Default `hugr-front`. |
 | `front.caBundle.configMapRef` | object | What verifies the nodes' doors. Default the platform's `caBundle`. |
 | `front.flightPort`, `front.quackPort` | integer | The Service's ports. Default 32010 and 9494. |
+| `front.tdsPort` | integer | The Service's port of the TDS door ([SQL Server's clients](../connect/sql-server.md)). Absent: neither the front nor the nodes have it. Setting or removing it rolls every group. |
+| `front.tdsHoldSeconds` | integer, 1 to 300 | How long a TDS client is held while a node of its group starts. Default 8. |
+| `front.tdsDrainSeconds` | integer, 1 to 86400 | How long a stopping front keeps its open TDS connections. Default 30. |
 | `front.noNodeWaitSeconds` | integer, 0 to 300 | How long a new connection waits for a node of its group before it is refused. Default 5. |
 | `front.resources` | resource requirements | The front's container. |
 | `console` | object | The web console's sign-in ([The console](../console.md)). Without it the operator serves no console. |

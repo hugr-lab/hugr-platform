@@ -42,7 +42,7 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'Connecting',
       collapsed: false,
-      items: ['connect/front', 'connect/dbeaver', 'connect/jdbc', 'connect/duckdb-cli', 'connect/python'],
+      items: ['connect/front', 'connect/dbeaver', 'connect/jdbc', 'connect/duckdb-cli', 'connect/python', 'connect/sql-server'],
     },
     {
       type: 'category',

@@ -25,6 +25,7 @@ import (
 const (
 	Flight = "flight"
 	Quack  = "quack"
+	TDS    = "tds"
 
 	Connect   = "connect"
 	Statement = "statement"
@@ -46,6 +47,8 @@ const (
 	AnswerCut     = "answer_cut"
 	ClientGone    = "client_gone"
 	FrontStopped  = "front_stopped"
+	// NodeClosed: the node ended a client's TDS connection - it went, or it ended the session, which is its own to say
+	NodeClosed = "node_closed"
 )
 
 // wrong are the outcomes with a record: how it ended there, and the fixed sentence it says.

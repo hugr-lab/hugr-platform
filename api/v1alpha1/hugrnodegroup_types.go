@@ -345,6 +345,8 @@ const (
 	DefaultFrontFlightPort    = 32010
 	DefaultFrontQuackPort     = 9494
 	DefaultFrontNoNodeWait    = 5
+	DefaultFrontTDSHold       = 8
+	DefaultFrontTDSDrain      = 30
 )
 
 // EffectiveResourceGroup is the policy's resource group the group's nodes serve.
@@ -397,6 +399,22 @@ func (f *FrontSpec) EffectivePorts() (int32, int32) {
 		quack = DefaultFrontQuackPort
 	}
 	return flight, quack
+}
+
+// TDS says whether the platform has a TDS door, on its nodes and its front.
+func (p *HugrPlatform) TDS() bool { return p.Spec.Front != nil && p.Spec.Front.TDSPort != 0 }
+
+// EffectiveTDSSeconds of the front: how long a client is held for a starting node, and how long a stopping front keeps
+// the open connections.
+func (f *FrontSpec) EffectiveTDSSeconds() (hold, drain int32) {
+	hold, drain = f.TDSHoldSeconds, f.TDSDrainSeconds
+	if hold == 0 {
+		hold = DefaultFrontTDSHold
+	}
+	if drain == 0 {
+		drain = DefaultFrontTDSDrain
+	}
+	return hold, drain
 }
 
 // EffectiveNoNodeWaitSeconds of the front.

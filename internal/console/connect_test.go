@@ -101,6 +101,18 @@ func TestConnectFront(t *testing.T) {
 		t.Errorf("ca.pem's file name: %q", w.Header().Get("Content-Disposition"))
 	}
 
+	// SQL Server's clients: only where the door is, on the port they see
+	for _, c := range []struct {
+		port, outside int32
+		want          any
+	}{{0, 1433, nil}, {1433, 0, float64(1433)}, {1433, 14330, float64(14330)}} {
+		setFront(t, h, &v1alpha1.FrontSpec{TDSPort: c.port, Address: &v1alpha1.FrontAddress{Host: "h", TDSPort: c.outside}})
+		_, out, _ = h.do(t, "GET", APIPrefix+"config", "", "")
+		if front, _ = out["front"].(map[string]any); front["tdsPort"] != c.want {
+			t.Errorf("tdsPort %v for %+v", front["tdsPort"], c)
+		}
+	}
+
 	// an outside load balancer's ports, and the administrator's own certificate: no CA offered
 	setFront(t, h, &v1alpha1.FrontSpec{Address: &v1alpha1.FrontAddress{Host: "10.0.0.7", FlightPort: 443, QuackPort: 8443}})
 	_, out, _ = h.do(t, "GET", APIPrefix+"config", "", "")

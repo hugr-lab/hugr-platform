@@ -125,6 +125,14 @@ export function Connect() {
           </p>
         )}
       </section>
+
+      {front?.tdsPort && (
+        <section aria-labelledby="connect-tds" className="flex flex-col gap-3">
+          <h2 id="connect-tds" className="text-xl font-semibold">SQL Server's clients</h2>
+          <p className="text-ink-muted">A linked server, Power BI or an ODBC program connects to this server, always encrypted, as a user whose role may use the TDS door.</p>
+          <CopyField label="Server" value={`${front.host},${front.tdsPort}`} />
+        </section>
+      )}
     </div>
   )
 }

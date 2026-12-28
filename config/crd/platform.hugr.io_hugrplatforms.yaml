@@ -452,6 +452,13 @@ spec:
                         maximum: 65535
                         minimum: 1
                         type: integer
+                      tdsPort:
+                        description: 'TDSPort the clients reach the TDS door on. Default:
+                          the front''s tdsPort.'
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
                     required:
                     - host
                     type: object
@@ -584,6 +591,30 @@ spec:
                     - ClusterIP
                     - LoadBalancer
                     type: string
+                  tdsDrainSeconds:
+                    description: TDSDrainSeconds is how long a stopping front keeps
+                      its open TDS connections before it cuts them. Default 30.
+                    format: int32
+                    maximum: 86400
+                    minimum: 1
+                    type: integer
+                  tdsHoldSeconds:
+                    description: |-
+                      TDSHoldSeconds is how long a TDS client is held while a node of its group starts; then it hears that the
+                      database is not available now (40613), and drivers sign in again. Below the drivers' own login timeout. Default 8.
+                    format: int32
+                    maximum: 300
+                    minimum: 1
+                    type: integer
+                  tdsPort:
+                    description: |-
+                      TDSPort of the Service (spec 037): the door for SQL Server's clients, 1433 as they expect it. Absent: the nodes
+                      and the front have no such door. Setting or removing it rolls every group's nodes; the policy says which roles
+                      may use it.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
                 type: object
               heartbeat:
                 description: Heartbeat is how often a node reports.

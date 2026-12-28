@@ -95,9 +95,17 @@ func TestGroupObjects(t *testing.T) {
 	}
 	golden(t, "serviceaccount", ServiceAccount(group))
 	golden(t, "deployment", deployment)
-	golden(t, "service", Service(group))
+	golden(t, "service", Service(platform, group))
 	golden(t, "pdb", PodDisruptionBudget(group))
-	golden(t, "networkpolicy", NetworkPolicy(group))
+	golden(t, "networkpolicy", NetworkPolicy(platform, group))
+	// spec 037: with the front's TDS port the nodes have that door too
+	platform.Spec.Front = &v1alpha1.FrontSpec{TDSPort: 11433}
+	if deployment, err = Deployment(platform, group, Settings{OrchestratorURL: "https://hugr-platform.hugr.svc:8443"}, fixtureExt); err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "deployment-tds", deployment)
+	golden(t, "service-tds", Service(platform, group))
+	golden(t, "networkpolicy-tds", NetworkPolicy(platform, group))
 }
 
 // TestDoorsCertificateByCSI: a group whose doors' certificate the csi-driver issues mounts no Secret; the driver is

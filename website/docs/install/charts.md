@@ -192,7 +192,7 @@ hugr-platform:
     dnsNames: [hugr.example]
   platform:
     spec:
-      node: {image: ghcr.io/hugr-lab/hugr-node:v0.6.20}
+      node: {image: ghcr.io/hugr-lab/hugr-node:v0.6.21}
       front: {replicas: 2}
       console:
         clientID: hugr-console
@@ -238,10 +238,11 @@ hugr-platform:
     as the console's. It is written into the Secret `hugr-front`. Given neither `secretName` nor `issuerRef`, the chart
     issues it from the internal CA and marks it so: the console's Connect page then offers that CA to the clients.
   - `front.address`: the host the clients reach the front by (`{host: hugr.example.org}`), and its ports when an outside
-    load balancer's differ from the Service's (`flightPort`, `quackPort`). The platform cannot know it; the console's
+    load balancer's differ from the Service's (`flightPort`, `quackPort`, `tdsPort`). The platform cannot know it; the console's
     Connect page shows it. A loopback host is refused unless `hugrInit.door.allowLoopback`.
   - `platform.spec.front`: `replicas` (2), `serviceType` (`ClusterIP`, or `LoadBalancer` where the clients come from
-    outside the cluster), `flightPort` (32010), `quackPort` (9494). Without it, the operator runs no front. See
+    outside the cluster), `flightPort` (32010), `quackPort` (9494), `tdsPort` (none: no door for
+    [SQL Server's clients](../connect/sql-server.md)). Without it, the operator runs no front. See
     [The front](../connect/front.md).
 - **`platform.spec.firstPolicy`**: [The first policy](#the-first-policy-and-the-first-administrator).
 - **`platform.spec.sizes`, `platform.spec.plan`**: [Sizing](./requirements.md#sizing).
@@ -274,7 +275,7 @@ that the umbrella fills from `global`:
   platform:
     spec:
       node:
-        image: ghcr.io/hugr-lab/hugr-node:v0.6.20
+        image: ghcr.io/hugr-lab/hugr-node:v0.6.21
         extension: {source: kista}
       extensions:
         sources:
@@ -289,8 +290,8 @@ that the umbrella fills from `global`:
   platform:
     spec:
       node:
-        image: ghcr.io/hugr-lab/hugr-node:v0.6.20
-        extension: {source: hugr, version: v0.6.20}
+        image: ghcr.io/hugr-lab/hugr-node:v0.6.21
+        extension: {source: hugr, version: v0.6.21}
       extensions:
         sources:
           - {name: core}
