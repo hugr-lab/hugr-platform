@@ -8,7 +8,7 @@ computed from the parent's, so they are written twice there - checked here). */}
 {{- if and .Values.install.kista $g.repository.prefix }}
 {{- fail "install.kista runs the umbrella's own and global.repository.prefix names another: give one of them" }}
 {{- end }}
-{{- /* kista is optional (spec 024): neither is a platform without a kista, hugr_node coming from hugr-node's repository */}}
+{{- /* kista is optional (spec 024): neither is a platform without a kista, hugr_node coming from hugr-lab's */}}
 {{- range $part := list (list "tresor" .Values.install.tresor $g.tresor.host "global.tresor.host")
     (list "catalogDatabase" .Values.install.catalogDatabase $g.database.host "global.database.host") }}
 {{- $name := index $part 0 }}{{- $own := index $part 1 }}{{- $address := index $part 2 }}{{- $key := index $part 3 }}

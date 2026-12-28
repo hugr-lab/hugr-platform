@@ -37,6 +37,20 @@ The owner, 2026-12-13: kista should not affect the platform, "просто ес�
   with its checks, so an `up` does not depend on it.
 - **A new check:** the nodes' `hugr_node` came from the source `hugr` (`platform.extension_store`), not from kista.
 
+### Addendum, 2026-12-28: hugr-lab's extension repository
+
+The owner: the charts take `hugr_node` from hugr-lab's own repository, `https://extensions.hugr-lab.com/stable`, in place of
+GitHub Pages. The source keeps its name `hugr`, its layout and the pinned version.
+
+- That repository (hugr-lab/extensions) looks for new releases once an hour and publishes the build of hugr-node's
+  `distribution.yml` for the tag, signed with the repository's key. The build runs on older systems (glibc 2.28) than the
+  one on Pages; hugr-node's own end-to-end tests run on the latter, so the demo with a release node is the test of it.
+- It holds hugr_node from v0.6.21 on, and nothing is removed. A chart pins a version only once it is there.
+- A platform that is upgraded needs nothing: the operator reads a source's keys anew at every fetch, and a version the
+  store holds is not fetched again.
+- Egress of the operator changes from `hugr-lab.github.io` to `extensions.hugr-lab.com`.
+- The Pages site stays: released charts name it, with versions before v0.6.21.
+
 ## Security
 
 Unchanged from spec 021:

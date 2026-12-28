@@ -20,7 +20,7 @@ check_extension_store() {
 		fail "the boot extensions on $pod"
 	[ "$out" = 2 ] || fail "$pod did not load httpfs and hugr_node from the platform's set ($out)"
 	ok "$pod loads from the set $set alone: httpfs and hugr_node from repository platform, nothing from elsewhere"
-	# spec 024: the store took hugr_node from the source hugr (hugr-node's repository, or the run's from a dist), never
+	# spec 024: the store took hugr_node from the source hugr (hugr-lab's extension repository, or the run's from a dist), never
 	# from kista
 	out="$(as admin "$pod" "SELECT source || ' ' || version FROM platform.extension_store WHERE name = 'hugr_node'")" ||
 		fail "hugr_node in the platform's store"
