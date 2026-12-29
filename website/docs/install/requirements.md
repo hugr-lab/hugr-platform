@@ -176,6 +176,50 @@ Its numbers are a laptop's, not a benchmark. A run on AKS for a baseline is stil
 - A group scaled to zero (`etl`) had a ready node about 30 s after its first statement, and was back at zero about 3
   minutes after the load ended.
 
+### The network
+
+Every result a client reads crosses the network twice: from its node to the front, and from the front to the client. A
+group that serves large results is limited by the front's machine before its own.
+
+- **Choose the machine by its baseline bandwidth, not by its "up to".** Clouds let small machines go faster for a while,
+  then hold them to the baseline. On AWS an `m7i.xlarge` is "up to 12.5 Gbit/s" with a baseline of 1.562, an
+  `m7i.2xlarge` has 3.125 and an `m7i.4xlarge` 6.25 ([AWS's table](https://docs.aws.amazon.com/ec2/latest/instancetypes/gp.html)).
+- **Keep the policy catalog's PostgreSQL off the front's machine.** Every node reads the policy from it, a few round trips
+  for each decision it has not cached. In a load run on EKS both replicas of the front and the catalog's PostgreSQL
+  shared one `m7i.xlarge`. Large results went through at 2.5 Gbit/s until the machine was held to about 1.55, and with them the
+  policy's reads: from 25 ms to 110-190 ms each, for every node and every client, with CPU to spare everywhere.
+  - A managed PostgreSQL is off it already.
+  - For one in the cluster, give its pod a pool of machines of its own, with a taint only that pod tolerates. The front
+    then cannot land there.
+- **Give the front's replicas different machines.** Two on one machine share its bandwidth. `spec.front` has no placement
+  of its own; set it on the front's Deployment, with `kubectl` or in your cluster's console. The operator writes only its
+  own fields there, so the placement stays through its changes and upgrades. It goes with the Deployment: set it again
+  after `spec.front` was removed and put back.
+
+  ```sh
+  # each replica on a machine of its own where there is one, and all of them on the machines labelled pool=front
+  kubectl -n hugr patch deployment hugr-front --type strategic -p '
+  spec:
+    template:
+      spec:
+        nodeSelector: {pool: front}
+        affinity:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector: {matchLabels: {app.kubernetes.io/component: front}}'
+  kubectl -n hugr get pods -o wide | grep hugr-front
+  ```
+
+  The patch rolls the front: do it when a reconnect of its clients is no harm. Leave out `nodeSelector` if the front has
+  no machines of its own.
+
+- **How it shows.** Policy reads (`acl.policy.read_us`) and large fetches slow down on all nodes at once while the nodes'
+  CPU falls, and `hugr.front.bytes` stays flat at one level. On AWS the machine counts it: `bw_out_allowance_exceeded` and
+  `bw_in_allowance_exceeded` in `ethtool -S <interface>` grow.
+
 ### The disk for the spill
 
 A statement that needs more memory than the node has - a large sort, join or aggregation - writes the rest to disk and
