@@ -151,6 +151,14 @@ controller-runtime's Prometheus endpoint stays as it is.
   - metrics: a periodic reader.
 - **It never waits.** A reconcile, a console answer or a node API answer never waits on the export. A full queue
   drops the record and counts it. Nothing is retried after a restart.
+- **Records wait for the destination.** One not known yet, not set up yet (the CA bundle's ConfigMap not written, the
+  credential not granted) or not reachable keeps the records in the queue, and a batch it did not take is sent again:
+  after a second, then twice as long, to ten. Dropped is only what the destination answered it does not take (OTLP's
+  non-retryable answers), what finds the queue full, and what is left as the process ends. A batch sent again may
+  arrive twice, with the same `hugr.seq`.
+  - Why: at a first install the operator reads the CA bundle it writes itself. A first look before the write took the
+    system's roots, so a collector behind the platform's CA refused everything for 15 seconds - the extension store's
+    first fetches among it. OTLP/HTTP's own retry does not cover a refused connection or handshake.
 - **Status.** `status.telemetry`, the leader's, written when it changes, holds:
   - `healthy`;
   - `lastError`: a fixed sentence and a status code, never the exporter's own text (which names the URL and may quote
@@ -158,7 +166,7 @@ controller-runtime's Prometheus endpoint stays as it is.
   - `dropped`: every cause together.
 
   The console's fleet page shows it.
-- **Before a replica reads its destination** (its first seconds), a record has none: it is counted "no exporter".
+- **Before a replica reads its destination** (its first seconds) a record waits in the queue.
 
 ### The charts and the demo
 

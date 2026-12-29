@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -83,7 +84,11 @@ func (w *Watcher) once(ctx context.Context) {
 		var cm corev1.ConfigMap
 		err := w.Direct.Get(ctx, types.NamespacedName{Namespace: platform.Namespace, Name: ref.Name}, &cm)
 		switch {
-		case apierrors.IsNotFound(err):
+		case apierrors.IsNotFound(err) || err == nil && cm.Data[ref.Key] == "":
+			// the operator writes it as it starts, maybe after this first look: with the system's roots instead, a
+			// destination behind the platform's own CA would refuse every record until the next one
+			w.Auditor.NotReady(errors.New("the platform's CA bundle is not written yet"))
+			return
 		case err != nil:
 			w.Log.V(1).Info("the CA bundle not read: the destination stays as it is", "reason", err.Error())
 			return

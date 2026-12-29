@@ -243,11 +243,12 @@ func TestDiff(t *testing.T) {
 func TestNoDestinationCountsNoExporter(t *testing.T) {
 	a := New(funcr.New(func(string, string) {}, funcr.Options{}), nil)
 	run(t, a)
-	a.Emit(context.Background(), Event{Kind: "autoscale"})
-	a.Emit(context.Background(), Event{Kind: "drain"})
-	if got := a.Dropped(DropNoExporter); got != 2 {
-		t.Errorf("no exporter: %d dropped, want 2", got)
+	a.Emit(context.Background(), Event{Kind: "autoscale"}) // before it is known: it waits, and is dropped then
+	if err := a.Configure(context.Background(), nil); err != nil {
+		t.Fatal(err)
 	}
+	a.Emit(context.Background(), Event{Kind: "drain"})
+	eventually(t, "both are dropped, no exporter", func() bool { return a.Dropped(DropNoExporter) == 2 })
 	if st := a.State(); !st.Healthy || st.Dropped != 2 {
 		t.Errorf("state: %+v", st)
 	}
@@ -407,7 +408,7 @@ func TestNoSecretAnywhere(t *testing.T) {
 		return strings.Contains(a.State().LastError, "500")
 	})
 	st := a.State()
-	if st.Healthy || a.Dropped(DropExportFailed) < 2 {
+	if st.Healthy || a.Dropped(DropExportFailed) < 1 {
 		t.Errorf("state after failures: %+v, export failed %d", st, a.Dropped(DropExportFailed))
 	}
 	logMu.Lock()
@@ -449,6 +450,7 @@ func TestSanitize(t *testing.T) {
 		{"failed to send logs to https://otel:4318/v1/logs?k=v: 503 Service Unavailable (body: x)",
 			"the destination answered 503"},
 		{"dial tcp 10.0.0.1:4318: connect: connection refused", "the destination is unreachable"},
+		{"dial tcp: lookup otel: x509 is only a word here", "the destination is unreachable"},
 		{"context deadline exceeded", "the export timed out"},
 		{`the destination's credential: the secret "otel" is not granted to role:hugr-orchestrator in tresor`,
 			`the destination's credential: the secret "otel" is not granted to role:hugr-orchestrator in tresor`},
@@ -486,8 +488,8 @@ func valueOf(kv otellog.KeyValue) any {
 	}
 }
 
-// a batch that goes through a sink shut down by a new destination is counted lost, never passed for sent
-func TestABatchThroughAReplacedSinkIsCounted(t *testing.T) {
+// a batch that goes through a sink shut down by a new destination is kept for the next one, never passed for sent
+func TestABatchThroughAReplacedSinkIsKept(t *testing.T) {
 	c := newCollector(t)
 	a := newAuditor(funcr.New(func(string, string) {}, funcr.Options{}), nil, 8)
 	if err := a.Configure(context.Background(), c.config()); err != nil {
@@ -497,9 +499,8 @@ func TestABatchThroughAReplacedSinkIsCounted(t *testing.T) {
 	s := a.sink
 	a.mu.RUnlock()
 	s.shutdown(context.Background())
-	a.export(context.Background(), []queued{{event: Event{Kind: "drain"}, seq: 1, at: time.Now()}})
-	if a.Dropped(DropExportFailed) != 1 {
-		t.Errorf("the lost record is not counted: %d", a.Dropped(DropExportFailed))
+	if a.export(context.Background(), []queued{{event: Event{Kind: "drain"}, seq: 1, at: time.Now()}}) {
+		t.Error("the batch passes for done with")
 	}
 	if !a.State().Healthy {
 		t.Error("a replaced exporter is no unhealthy destination")
