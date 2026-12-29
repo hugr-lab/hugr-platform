@@ -83,8 +83,8 @@ func (c *Config) protocol() string {
 // errUnauthorized: the destination refused the credential (401, or gRPC's Unauthenticated) - read it again.
 var errUnauthorized = errors.New("the destination refused the credential")
 
-// errReplaced: the sink was shut down while a batch went through it (a new destination): what it did not take is
-// lost, and counted, but the destination is not unhealthy for it.
+// errReplaced: the sink was shut down while a batch went through it (a new destination): the batch goes to the next
+// one, and the destination is not unhealthy for it.
 var errReplaced = errors.New("the exporter was replaced during the export")
 
 // sink is one destination set up: a log exporter fed by the auditor's worker alone, and a meter provider.
@@ -359,6 +359,39 @@ func unauthorized(err error) bool {
 	return m != nil && m[1] == "401"
 }
 
+// refused says that the destination answered, and would answer the same batch so again: OTLP has the sender drop it.
+// Everything else passes - a destination that cannot be reached or trusted yet, a timeout, and the answers OTLP names
+// as worth another try. gRPC's ResourceExhausted is worth one only with a delay the exporter has kept to already: what
+// is left of it may be a batch too large, which would hold the records behind it for good.
+func refused(err error) bool {
+	for _, e := range []error{err, errors.Unwrap(err)} {
+		if s, ok := status.FromError(e); ok && s.Code() != codes.OK && s.Code() != codes.Unknown {
+			switch s.Code() {
+			case codes.Canceled, codes.DeadlineExceeded, codes.Aborted, codes.OutOfRange, codes.Unavailable,
+				codes.DataLoss, codes.Unauthenticated:
+				return false
+			}
+			return true
+		}
+	}
+	m := httpStatus.FindStringSubmatch(err.Error())
+	if m == nil {
+		return false
+	}
+	switch m[1] {
+	case "401", "429", "502", "503", "504":
+		return false
+	}
+	return true
+}
+
+// untrusted: the TLS handshake failed at the destination's certificate (gRPC keeps only the text of it).
+func untrusted(err error) bool {
+	var verification *tls.CertificateVerificationError
+	return errors.As(err, &verification) ||
+		status.Code(err) == codes.Unavailable && strings.Contains(err.Error(), "tls: failed to verify certificate")
+}
+
 // Sanitize is an export's error as it may be logged and kept in status: a fixed sentence and a status code, never the
 // exporter's text, which names the URL and may quote the destination's answer.
 func Sanitize(err error) string {
@@ -378,6 +411,9 @@ func Sanitize(err error) string {
 			}
 			return msg
 		}
+	}
+	if untrusted(err) {
+		return "the destination's certificate is not signed by a CA of the platform's bundle, or not for its name"
 	}
 	if s, ok := status.FromError(errors.Unwrap(err)); ok && s.Code() != codes.OK && s.Code() != codes.Unknown {
 		return "the destination answered gRPC " + s.Code().String()

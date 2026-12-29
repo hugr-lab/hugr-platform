@@ -29,6 +29,9 @@ const (
 	batchSize   = 256
 	batchPeriod = time.Second
 	renewEvery  = 10 * time.Second
+	// a batch the destination did not take is sent again after retryFirst, then twice as long each time, to retryMost
+	retryFirst = time.Second
+	retryMost  = 10 * time.Second
 )
 
 type queued struct {
@@ -54,6 +57,7 @@ type Auditor struct {
 	config  *Config // the destination asked for (nil: none)
 	applied string  // the key of the config the sink was built from ("" with none)
 	failed  bool    // the destination asked for could not be set up: tried again at the next Configure
+	none    bool    // it is known that there is no destination: records are dropped. Until then they wait in the queue
 
 	countMu sync.Mutex
 	records map[[2]string]int64 // kind, outcome
@@ -83,7 +87,8 @@ type Auditor struct {
 // Credentials reads the headers the destination's tresor secret gives (spec 022: an http secret).
 type Credentials func(ctx context.Context, secret string) (map[string]string, error)
 
-// New is an auditor with no destination: its records are counted as dropped, cause "no exporter".
+// New is an auditor not told its destination yet: its records wait in the queue until Configure names one, or says
+// there is none - then they are counted as dropped, cause "no exporter".
 func New(log logr.Logger, cred Credentials) *Auditor {
 	return newAuditor(log, cred, queueSize)
 }
@@ -126,8 +131,8 @@ func newAuditor(log logr.Logger, cred Credentials, size int) *Auditor {
 	return a
 }
 
-// Emit numbers the event and queues it. It never waits: a full queue drops it, and no destination drops it; each
-// counted by its cause.
+// Emit numbers the event and queues it. It never waits: a full queue drops it, and so does the lack of a destination
+// (one not known yet, or not set up yet, only makes it wait); each counted by its cause.
 func (a *Auditor) Emit(ctx context.Context, e Event) {
 	if a == nil {
 		return
@@ -145,7 +150,7 @@ func (a *Auditor) Emit(ctx context.Context, e Event) {
 	}
 	a.tapMu.Unlock()
 	a.mu.RLock()
-	inert := a.sink == nil
+	inert := a.none
 	a.mu.RUnlock()
 	if inert {
 		a.dropped[DropNoExporter].Add(1)
@@ -289,9 +294,24 @@ func (a *Auditor) metrics() []Gauge {
 	return append(own, a.gauges...)
 }
 
+// NotReady says that a destination is named and cannot be set up yet, and why (one of our own fixed sentences). The
+// records wait for it; a destination set up already stays.
+func (a *Auditor) NotReady(err error) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.none = false
+	without := a.sink == nil
+	a.mu.Unlock()
+	if without {
+		a.failing(setup, err)
+	}
+}
+
 // Configure sets the destination (nil: none). The same destination set up already changes nothing; another one, or
 // one whose setup failed before, replaces the exporter: its credential is read from tresor again. An error is the
-// setup's, already in the state's lastError; the records go on being counted as dropped until a setup succeeds.
+// setup's, already in the state's lastError; the records wait in the queue until a setup succeeds.
 func (a *Auditor) Configure(ctx context.Context, cfg *Config) error {
 	if a == nil {
 		return nil
@@ -303,7 +323,7 @@ func (a *Auditor) Configure(ctx context.Context, cfg *Config) error {
 	same := func() bool {
 		a.mu.RLock()
 		defer a.mu.RUnlock()
-		return key == a.applied && !a.failed
+		return key == a.applied && !a.failed && (cfg != nil || a.none)
 	}
 	if same() {
 		return nil
@@ -315,7 +335,7 @@ func (a *Auditor) Configure(ctx context.Context, cfg *Config) error {
 	}
 	a.mu.Lock()
 	old := a.sink
-	a.sink, a.config, a.applied, a.failed = nil, cfg, key, false
+	a.sink, a.config, a.applied, a.failed, a.none = nil, cfg, key, false, cfg == nil
 	a.mu.Unlock()
 	if old != nil {
 		a.shutdown(old)
@@ -430,73 +450,105 @@ func (a *Auditor) failing(what string, err error) {
 // NeedLeaderElection: every replica sends its own records.
 func (a *Auditor) NeedLeaderElection() bool { return false }
 
-// Start sends the queued records in batches until ctx ends, then the rest within a few seconds.
+// Start sends the queued records in batches until ctx ends, then the rest within a few seconds. A batch the destination
+// could not take is kept and sent again; meanwhile the records behind it wait in the queue.
 func (a *Auditor) Start(ctx context.Context) error {
 	ticker := time.NewTicker(batchPeriod)
 	defer ticker.Stop()
 	var batch []queued
-	flush := func(ctx context.Context) {
-		if len(batch) > 0 {
-			a.export(ctx, batch)
-			batch = batch[:0]
+	var wait time.Duration // since the last failure; 0: the last batch went
+	var next time.Time
+	flush := func() {
+		if len(batch) == 0 || time.Now().Before(next) {
+			return
 		}
+		if a.export(ctx, batch) {
+			batch, wait, next = batch[:0], 0, time.Time{}
+			return
+		}
+		wait = min(max(2*wait, retryFirst), retryMost)
+		next = time.Now().Add(wait)
 	}
 	for {
+		queue := a.queue
+		if len(batch) >= batchSize {
+			queue = nil // the batch waits for its next try
+		}
 		select {
 		case <-ctx.Done():
-			final, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			for drained := false; !drained; {
-				select {
-				case q := <-a.queue:
-					batch = append(batch, q)
-				default:
-					drained = true
-				}
-			}
-			flush(final)
-			a.mu.Lock()
-			s := a.sink
-			a.sink = nil
-			a.mu.Unlock()
-			if s != nil {
-				s.shutdown(final)
-			}
-			cancel()
+			a.finish(batch)
 			return nil
-		case q := <-a.queue:
+		case q := <-queue:
 			batch = append(batch, q)
 			if len(batch) >= batchSize {
-				flush(ctx)
+				flush()
 			}
 		case <-ticker.C:
-			flush(ctx)
+			flush()
 		case <-a.refusedAt:
-			flush(ctx)
+			flush()
 			a.reauthenticate(ctx)
 		}
 	}
 }
 
-func (a *Auditor) export(ctx context.Context, batch []queued) {
-	a.mu.RLock()
+// finish sends what is left, once, within a few seconds; what the destination does not take is lost, and counted.
+func (a *Auditor) finish(batch []queued) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for drained := false; !drained; {
+		select {
+		case q := <-a.queue:
+			batch = append(batch, q)
+		default:
+			drained = true
+		}
+	}
+	if len(batch) > 0 && !a.export(ctx, batch) {
+		a.lost(batch, "the process ends")
+	}
+	a.mu.Lock()
 	s := a.sink
+	a.sink = nil
+	a.mu.Unlock()
+	if s != nil {
+		s.shutdown(ctx)
+	}
+}
+
+// export sends the batch, and says whether it is done with: sent, or dropped. A batch the destination could not take
+// now is not - it is to be sent again. One tried twice may arrive twice, with the same numbers.
+func (a *Auditor) export(ctx context.Context, batch []queued) bool {
+	a.mu.RLock()
+	s, none := a.sink, a.none
 	a.mu.RUnlock()
 	if s == nil {
-		a.dropped[DropNoExporter].Add(int64(len(batch)))
-		return
+		if none {
+			a.dropped[DropNoExporter].Add(int64(len(batch)))
+		}
+		return none
 	}
 	err := s.export(ctx, batch)
 	if err == nil {
 		a.well(records)
-		return
+		return true
 	}
-	a.dropped[DropExportFailed].Add(int64(len(batch)))
 	if errors.Is(err, errReplaced) {
-		return
+		return false
 	}
 	a.failing(records, err)
-	a.log.Info("audit records not exported", "records", len(batch), "reason", Sanitize(err))
 	if errors.Is(err, errUnauthorized) {
 		a.reauthenticate(ctx)
+		return false
 	}
+	if refused(err) {
+		a.lost(batch, Sanitize(err))
+		return true
+	}
+	return false
+}
+
+func (a *Auditor) lost(batch []queued, reason string) {
+	a.dropped[DropExportFailed].Add(int64(len(batch)))
+	a.log.Info("audit records not exported", "records", len(batch), "reason", reason)
 }

@@ -79,7 +79,7 @@ renders "a service next to the platform is the first policy's" 'serviceAccount: 
 # spec 024: hugr_node from hugr-lab's extension repository, the image's release; kista optional
 renders "hugr_node's source is hugr-lab's extension repository" '^    - name: hugr$'
 renders "the source hugr is its stable channel" '^      url: https://extensions[.]hugr-lab[.]com/stable$'
-renders "hugr_node comes from the source hugr, the image's release" '^      version: v0[.]6[.]22$'
+renders "hugr_node comes from the source hugr, the image's release" '^      version: v0[.]6[.]23$'
 render --set global.repository.prefix= >"$OUT" || fail "no kista: the render failed"
 ! grep -Eq '^    - name: kista$|^  repository:$' "$OUT" || fail "no kista: the platform still lists one"
 grep -Eq '^      url: https://extensions[.]hugr-lab[.]com/stable$' "$OUT" || fail "no kista: no source hugr"
