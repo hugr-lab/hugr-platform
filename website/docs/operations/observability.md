@@ -168,7 +168,7 @@ The operator also serves controller-runtime's Prometheus metrics, over https, to
 The audit is best effort. It never makes a reconcile, a console answer or a node wait. It is not a tamper-proof log.
 
 - **Records wait for the destination.** While it cannot be reached, its certificate is not trusted or its credential is
-  not readable yet, a replica keeps up to 4096 records and sends them once it can, at latest 10 seconds later. A
+  not readable yet, a replica keeps up to 4096 records and sends them within half a minute once it can. A
   record may arrive twice, with the same number.
 - **What is dropped, and counted by cause:** a record that finds the queue full, a batch the destination answered it
   does not take (a 400 or a 500, say), what a replica could not send as it ends, and everything while
