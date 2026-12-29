@@ -8,7 +8,7 @@ admissionPolicies:
 platform:
   spec:
     node:
-      image: ghcr.io/hugr-lab/hugr-node:v0.6.22
+      image: ghcr.io/hugr-lab/hugr-node:v0.6.23
       extension: {source: kista}
     extensions:
       sources:
