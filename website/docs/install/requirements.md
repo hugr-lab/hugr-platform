@@ -192,11 +192,29 @@ group that serves large results is limited by the front's machine before its own
   - For one in the cluster, give its pod a pool of machines of its own, with a taint only that pod tolerates. The front
     then cannot land there.
 - **Give the front's replicas different machines.** Two on one machine share its bandwidth. `spec.front` has no placement
-  of its own: see where they run, and that the cluster has room for them apart.
+  of its own; set it on the front's Deployment, with `kubectl` or in your cluster's console. The operator writes only its
+  own fields there, so the placement stays through its changes and upgrades. It goes with the Deployment: set it again
+  after `spec.front` was removed and put back.
 
   ```sh
+  # each replica on a machine of its own where there is one, and all of them on the machines labelled pool=front
+  kubectl -n hugr patch deployment hugr-front --type strategic -p '
+  spec:
+    template:
+      spec:
+        nodeSelector: {pool: front}
+        affinity:
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 100
+                podAffinityTerm:
+                  topologyKey: kubernetes.io/hostname
+                  labelSelector: {matchLabels: {app.kubernetes.io/component: front}}'
   kubectl -n hugr get pods -o wide | grep hugr-front
   ```
+
+  The patch rolls the front: do it when a reconnect of its clients is no harm. Leave out `nodeSelector` if the front has
+  no machines of its own.
 
 - **How it shows.** Policy reads (`acl.policy.read_us`) and large fetches slow down on all nodes at once while the nodes'
   CPU falls, and `hugr.front.bytes` stays flat at one level. On AWS the machine counts it: `bw_out_allowance_exceeded` and

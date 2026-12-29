@@ -19,7 +19,9 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/hugr-lab/hugr-platform/api/v1alpha1"
@@ -101,6 +103,47 @@ func TestFrontObjects(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// TestFrontKeepsItsPlacement: spec.front has no placement, so an administrator patches the front's Deployment
+// (website/docs/install/requirements.md, "The network"). The operator applies only the fields it writes: the
+// placement stays when it next writes the Deployment.
+func TestFrontKeepsItsPlacement(t *testing.T) {
+	c := start(t)
+	ctx := context.Background()
+	var p v1alpha1.HugrPlatform
+	must(t, c.client.Get(ctx, key("hugr"), &p))
+	p.Spec.Front = &v1alpha1.FrontSpec{
+		CABundle: &v1alpha1.CABundleSpec{ConfigMapRef: v1alpha1.ConfigMapKeyRef{Name: "hugr-ca", Key: "bundle.pem"}}}
+	must(t, c.client.Update(ctx, &p))
+	var deployment appsv1.Deployment
+	eventually(t, 15*time.Second, "the front's Deployment", func() bool {
+		return c.client.Get(ctx, key(build.FrontName), &deployment) == nil
+	})
+	must(t, c.client.Patch(ctx, &deployment, client.RawPatch(types.StrategicMergePatchType, []byte(`{"spec":{"template":{"spec":{
+		"nodeSelector":{"pool":"front"},
+		"affinity":{"podAntiAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":100,"podAffinityTerm":{
+			"topologyKey":"kubernetes.io/hostname",
+			"labelSelector":{"matchLabels":{"app.kubernetes.io/component":"front"}}}}]}}}}}}`)),
+		client.FieldOwner("kubectl-patch")))
+
+	must(t, c.client.Get(ctx, key("hugr"), &p))
+	replicas := int32(3)
+	p.Spec.Front.Replicas = &replicas
+	p.Spec.Front.Resources = corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("300m")}}
+	must(t, c.client.Update(ctx, &p))
+	eventually(t, 15*time.Second, "the operator's next write of the Deployment", func() bool {
+		must(t, c.client.Get(ctx, key(build.FrontName), &deployment))
+		return *deployment.Spec.Replicas == 3 && deployment.Spec.Template.Spec.Containers[0].Resources.Requests.Cpu().String() == "300m"
+	})
+	pod := deployment.Spec.Template.Spec
+	if pod.NodeSelector["pool"] != "front" || pod.Affinity == nil || pod.Affinity.PodAntiAffinity == nil ||
+		len(pod.Affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution) != 1 {
+		t.Errorf("the operator took the administrator's placement: %+v %+v", pod.NodeSelector, pod.Affinity)
+	}
+	if deployment.Spec.Template.Labels["app.kubernetes.io/component"] != "front" {
+		t.Errorf("the documented patch selects no front: %v", deployment.Spec.Template.Labels)
+	}
 }
 
 // TestFrontTelemetry: the platform's telemetry destination reaches the front's Deployment, and its change rolls it.
