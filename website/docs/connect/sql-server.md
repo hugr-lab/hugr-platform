@@ -37,6 +37,7 @@ encrypted; a client that cannot encrypt is refused.
 - **A login and a password** of a native user of the policy, or an **access token** of its issuer (Entra). Every node
   knows a new user half a minute after it was created.
 - **Database**: a catalog the principal holds; without one it is the main catalog.
+- **Schema**: the one the catalog has. Objects without a schema of their own are in `main`; `dbo` is not another name of it.
 
 ```sql
 EXEC sp_addlinkedserver @server = 'hugr', @srvproduct = '', @provider = 'MSOLEDBSQL', @datasrc = '<front-host>,1433',
