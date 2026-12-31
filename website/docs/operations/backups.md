@@ -25,6 +25,14 @@ administrators wrote with SQL: the policy, the cluster profile with its sources 
 - **Before an upgrade.** An upgrade may migrate the catalog to a newer schema, through one node of the new build. An
   older node image is refused once the catalog is past its window: see [Upgrading](../install/upgrade.md).
 
+### When the catalog does not answer
+
+A node goes on with the rights it holds in memory; a statement that needs more of the policy than that fails. Once a node
+is told of a policy write it cannot read, it goes on for one more minute and then refuses every user's statement until
+the catalog answers, so a revoked right works for that minute at most. Plan the database's failover and
+maintenance to end within the minute, or change it with `acl_policy_max_staleness` (seconds) in the cluster profile. See
+duckdb-acl's [Policy catalog](https://hugr-lab.github.io/duckdb-acl/policy-catalog/#staleness-policy_version-and-acl_version_check_interval).
+
 ### After a restore
 
 The nodes learn of policy writes through the orchestrator's notices, which count from the versions the nodes report.

@@ -419,8 +419,9 @@ SQL
 		pod="$(k -n "$SOURCES_NS" get pod -l app=mssql -o jsonpath='{.items[0].metadata.name}')"
 		eventually 300 "SQL Server answers" k -n "$SOURCES_NS" exec "$pod" -- sh -c \
 			'/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$(cat /credentials/mssql-sa)" -Q "SELECT 1"'
-		k -n "$SOURCES_NS" exec "$pod" -- sh -c '/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa \
-			-P "$(cat /credentials/mssql-sa)" -Q "IF DB_ID('"'"'AdventureWorks'"'"') IS NULL CREATE DATABASE AdventureWorks"' \
+		# made anew: its scripts create what they fill, and a run before this one may have left it
+		k -n "$SOURCES_NS" exec "$pod" -- sh -c '/opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa \
+			-P "$(cat /credentials/mssql-sa)" -Q "IF DB_ID('"'"'AdventureWorks'"'"') IS NOT NULL BEGIN ALTER DATABASE AdventureWorks SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE AdventureWorks END; CREATE DATABASE AdventureWorks"' \
 			>/dev/null || fail "the database AdventureWorks"
 		for f in $(k -n "$SOURCES_NS" exec "$pod" -- ls /scripts | grep '\.sql$' | sort); do
 			k -n "$SOURCES_NS" exec "$pod" -- sh -c "/opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa \

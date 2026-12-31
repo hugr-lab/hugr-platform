@@ -99,8 +99,8 @@ What a record holds:
 
 A record never holds the rewritten SQL, a physical name, a policy's predicate or mask, a claim value or a parameter's
 value. A statement that carries a credential (`CREATE SECRET`, `ATTACH`, a `SET` of a setting named like a secret,
-password, token or key) is kept with its literals as `?`, even for its own writer. The full list is in
-[duckdb-acl's observability](https://hugr-lab.github.io/duckdb-acl/observability/#tracing-your-own-statements).
+password, token or key) is kept only up to its object's name, `CREATE SECRET sales_s3 (redacted)`, even for its own
+writer. The full list is in [duckdb-acl's observability](https://hugr-lab.github.io/duckdb-acl/observability/#tracing-your-own-statements).
 
 ### How long records are kept
 
