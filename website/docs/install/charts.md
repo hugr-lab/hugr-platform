@@ -192,7 +192,7 @@ hugr-platform:
     dnsNames: [hugr.example]
   platform:
     spec:
-      node: {image: ghcr.io/hugr-lab/hugr-node:v0.6.24}
+      node: {image: ghcr.io/hugr-lab/hugr-node:v0.6.25}
       front: {replicas: 2}
       console:
         clientID: hugr-console
@@ -275,7 +275,7 @@ that the umbrella fills from `global`:
   platform:
     spec:
       node:
-        image: ghcr.io/hugr-lab/hugr-node:v0.6.24
+        image: ghcr.io/hugr-lab/hugr-node:v0.6.25
         extension: {source: kista}
       extensions:
         sources:
@@ -290,8 +290,8 @@ that the umbrella fills from `global`:
   platform:
     spec:
       node:
-        image: ghcr.io/hugr-lab/hugr-node:v0.6.24
-        extension: {source: hugr, version: v0.6.24}
+        image: ghcr.io/hugr-lab/hugr-node:v0.6.25
+        extension: {source: hugr, version: v0.6.25}
       extensions:
         sources:
           - {name: core}
