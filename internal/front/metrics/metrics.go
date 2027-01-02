@@ -6,7 +6,7 @@ package metrics
 import "github.com/prometheus/client_golang/prometheus"
 
 var (
-	// Calls by protocol and outcome: routed, seated, re-seated, unknown_label, no_node, holder_gone, upstream_error,
+	// Calls by protocol and outcome: routed, seated, re-seated, moved, unknown_label, no_node, holder_gone, upstream_error,
 	// refused (the front's own), answer_cut (the node's answer broke off), client_gone (the client left before its end),
 	// node_closed (the node ended a TDS connection).
 	Calls = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "hugr_front_calls",

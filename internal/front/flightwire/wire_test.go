@@ -63,3 +63,38 @@ func TestLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestBeginsAStatement(t *testing.T) {
+	long := string(make([]byte, 2*Prefix)) // a statement's text past what a DoPut is read of
+	create := bytesField(1, []byte("CreatePreparedStatement"))
+	for _, c := range []struct {
+		method           string
+		first            []byte
+		begins, prepares bool
+	}{
+		{"GetFlightInfo", descriptor("CommandStatementQuery", long), true, false},
+		{"DoPut", bytesField(1, descriptor("CommandStatementUpdate", "x")), true, false},
+		{"DoAction", append(create, bytesField(2, []byte(long))...), true, true},
+		{"GetFlightInfo", descriptor("CommandPreparedStatementQuery", "node-b.AA"), false, false},
+		{"GetSchema", descriptor("CommandStatementQuery", "x"), false, false},
+		{"DoPut", bytesField(1, descriptor("CommandStatementIngest", "x")), false, false},
+		{"DoAction", bytesField(1, []byte("BeginTransaction")), false, false},
+		{"GetFlightInfo", create, false, false},
+		{"DoAction", nil, false, false},
+	} {
+		if got := Begins(c.method, c.first); got != c.begins {
+			t.Errorf("Begins(%s, %.40q) = %v", c.method, c.first, got)
+		}
+		if got := Prepares(c.method, c.first); got != c.prepares {
+			t.Errorf("Prepares(%s, %.40q) = %v", c.method, c.first, got)
+		}
+	}
+	// the handle comes with the statement's schema, however wide
+	result := append(bytesField(1, []byte("node-b.AA")), bytesField(2, []byte(long))...)
+	if got := Prepared(bytesField(1, anyMsg("ActionCreatePreparedStatementResult", result))); got != "node-b.AA" {
+		t.Errorf("the prepared statement's handle: %q", got)
+	}
+	if got := Prepared([]byte("garbage")); got != "" {
+		t.Errorf("no handle: %q", got)
+	}
+}

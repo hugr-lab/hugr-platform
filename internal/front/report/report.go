@@ -33,11 +33,13 @@ const (
 	Other     = "other"
 )
 
-// How a call ended. The first three are a call that went well: the node answered it, whatever it answered.
+// How a call ended. The first four are a call that went well: the node answered it, whatever it answered.
 const (
 	Routed   = "routed"
 	Seated   = "seated"
 	Reseated = "re-seated"
+	// Moved: the call took its session from a node that is leaving to another (spec 040)
+	Moved = "moved"
 
 	UnknownLabel  = "unknown_label"
 	NoNode        = "no_node"
@@ -158,6 +160,21 @@ func (c *Call) Reseated(n *fleet.Node, reason string) {
 		Group: n.Group(), Node: n.Label, Attrs: []audit.Attr{audit.String("hugr.protocol", c.protocol)}})
 	if c.reporter.Log != nil {
 		c.reporter.Log.Info("re-seat", "protocol", c.protocol, "node", n.Label, "reason", reason)
+	}
+}
+
+// Moved: the call took its session from a node to another one (spec 040).
+func (c *Call) Moved(from, to *fleet.Node) {
+	c.Node("session moved", to)
+	if c.reporter == nil {
+		return
+	}
+	c.reporter.Audit.Emit(c.ctx, audit.Event{Kind: "front.move", ReasonCode: "draining", Actor: audit.Front,
+		Group: to.Group(), Node: to.Label, Attrs: []audit.Attr{audit.String("hugr.protocol", c.protocol),
+			audit.String("hugr.from_node", from.Label)}})
+	if c.reporter.Log != nil {
+		c.reporter.Log.Info("session moved", "protocol", c.protocol, "from", from.Label, "to", to.Label,
+			"reason", "draining")
 	}
 }
 

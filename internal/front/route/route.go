@@ -3,12 +3,20 @@
 package route
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"net/url"
 	"strings"
+	"time"
 )
 
-// CookieName is the cookie both doors of a node set (duckdb-acl spec 134).
-const CookieName = "acl_node"
+// The cookies of a node's doors: its label, which both set (duckdb-acl spec 134), the Flight session's id, and what
+// that session holds (spec 135), which another node makes it from.
+const (
+	CookieName    = "acl_node"
+	SessionCookie = "acl_flight_session_id"
+	StateCookie   = "acl_session_state"
+)
 
 // GroupsHeader names, on a node's wrong_resource_group refusal, the groups that serve the principal (duckdb-acl spec
 // 096's addendum): a Flight trailer, a header of quack's CONNECT answer.
@@ -29,21 +37,64 @@ func ValidLabel(label string) bool {
 	return true
 }
 
-// CookieLabel is the label of the acl_node cookie in a call's Cookie headers (HTTP/2 may split them into several),
-// read by the cookie's name - never a substring of another cookie's value. empty when none or not a label.
-func CookieLabel(headers []string) string {
+// Cookie is the value of a cookie in a call's Cookie headers (HTTP/2 may split them into several), read by its name -
+// never a substring of another cookie's value. Empty when there is none.
+func Cookie(headers []string, cookie string) string {
 	for _, header := range headers {
 		for _, piece := range strings.Split(header, ";") {
-			name, value, ok := strings.Cut(piece, "=")
-			if ok && strings.TrimSpace(name) == CookieName {
-				if label := strings.TrimSpace(value); ValidLabel(label) {
-					return label
-				}
-				return ""
+			if name, value, ok := strings.Cut(piece, "="); ok && strings.TrimSpace(name) == cookie {
+				return strings.TrimSpace(value)
 			}
 		}
 	}
 	return ""
+}
+
+// CookieLabel is the label of the acl_node cookie; empty when none or not a label.
+func CookieLabel(headers []string) string {
+	if label := Cookie(headers, CookieName); ValidLabel(label) {
+		return label
+	}
+	return ""
+}
+
+// Pinned says whether a session stays on its node, by its state cookie (duckdb-acl spec 135): it holds a transaction,
+// a temporary table or the view-as mode - or its state is not one the front can read. An empty one has nothing to carry.
+func Pinned(state string) bool {
+	if state == "" {
+		return false
+	}
+	text, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(state, "="))
+	if err != nil {
+		return true
+	}
+	var s struct {
+		V      int      `json:"v"`
+		Pinned []string `json:"pinned"`
+	}
+	return json.Unmarshal(text, &s) != nil || s.V != 1 || len(s.Pinned) > 0
+}
+
+// Expired says whether a call's token is past the time it names itself. Nothing is verified here - the node does that -
+// and a token the front cannot read counts as one that is not.
+func Expired(authorization []string, now time.Time) bool {
+	for _, value := range authorization {
+		parts := strings.Split(value, ".")
+		if len(parts) != 3 {
+			continue
+		}
+		text, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+		if err != nil {
+			continue
+		}
+		var claims struct {
+			Exp float64 `json:"exp"`
+		}
+		if json.Unmarshal(text, &claims) == nil && claims.Exp > 0 && float64(now.Unix()) >= claims.Exp {
+			return true
+		}
+	}
+	return false
 }
 
 // ConnectionLabel is the label a quack connection id starts with (`<label>.<random>`), empty when it has none.

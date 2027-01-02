@@ -1,7 +1,7 @@
 // Package flightwire reads the one thing the front needs from a Flight call's first message (spec 002): the label of
 // the node that minted the handle the call names (duckdb-acl spec 134's addendum: a ticket's and a prepared
-// statement's handle are `<label>.<random>`). Only for a call that carries no acl_node cookie. It reads a few
-// protobuf fields and writes nothing:
+// statement's handle are `<label>.<random>`) - and, for a session's move (spec 040), whether the call begins a statement
+// and which prepared statements the session holds. It reads a few protobuf fields and writes nothing:
 //
 //	DoGet                          Ticket{ticket} -> Any -> TicketStatementQuery{statement_handle} |
 //	                               CommandPreparedStatementQuery{prepared_statement_handle}
@@ -97,6 +97,49 @@ func anyOf(msg []byte) (string, []byte) {
 	return strings.TrimPrefix(name, typePackage), value
 }
 
+// commandKind: the Flight SQL command a FlightDescriptor carries.
+func commandKind(descriptor []byte) string {
+	cmd, ok := field(descriptor, 2)
+	if !ok {
+		return ""
+	}
+	kind, _ := anyOf(cmd)
+	return kind
+}
+
+// Begins says whether a call's first message begins a statement by its text - a query's, an update's, one to prepare -
+// and so names nothing a node holds.
+func Begins(method string, first []byte) bool {
+	switch method {
+	case "GetFlightInfo":
+		return commandKind(first) == "CommandStatementQuery"
+	case "DoPut":
+		descriptor, ok := field(first, 1)
+		return ok && commandKind(descriptor) == "CommandStatementUpdate"
+	}
+	return Prepares(method, first)
+}
+
+// Prepares says whether the call is CreatePreparedStatement.
+func Prepares(method string, first []byte) bool {
+	kind, ok := field(first, 1)
+	return method == "DoAction" && ok && string(kind) == "CreatePreparedStatement"
+}
+
+// Prepared is the handle CreatePreparedStatement's answer hands out; empty when it has none. It reads the whole
+// message: the statement's schema comes with the handle.
+func Prepared(answer []byte) string {
+	body, ok := field(answer, 1)
+	if !ok {
+		return ""
+	}
+	if kind, value := anyOf(body); kind == "ActionCreatePreparedStatementResult" {
+		handle, _ := field(value, 1)
+		return string(handle)
+	}
+	return ""
+}
+
 // commandHandle: the prepared statement's handle a FlightDescriptor's command names.
 func commandHandle(descriptor []byte) []byte {
 	cmd, ok := field(descriptor, 2)
@@ -114,6 +157,11 @@ func commandHandle(descriptor []byte) []byte {
 // Label of the node that minted the handle a call's first message names; empty when it names none, or one without a
 // label (a valid node label only).
 func Label(method string, first []byte) string {
+	return route.ConnectionLabel(Handle(method, first))
+}
+
+// Handle a call's first message names - a ticket's, a prepared statement's; empty when it names none.
+func Handle(method string, first []byte) string {
 	var handle []byte
 	switch method {
 	case "DoGet":
@@ -140,5 +188,5 @@ func Label(method string, first []byte) string {
 			}
 		}
 	}
-	return route.ConnectionLabel(string(handle))
+	return string(handle)
 }
