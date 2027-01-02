@@ -11,10 +11,11 @@ LOAD_DBT="${LOAD_DBT:-2}"         # load-etl's dbt runners: duckdb + quack throu
 LOAD_BROWSERS="${LOAD_BROWSERS:-2}" # a metadata browser (load-eu's): listings as DBeaver makes them
 LOAD_JDBC="${LOAD_JDBC:-4}"         # acl-clients' JDBC driver (load-us), through the front
 LOAD_QUACK="${LOAD_QUACK:-4}"       # duckdb clients attaching quack through the front (load-eu): the nodes stay closed
+LOAD_TDS="${LOAD_TDS:-4}"           # SQL Server's clients (go-mssqldb, load-eu) through the front's TDS door
 LOAD_CATALOG="${LOAD_CATALOG:-1}"   # spec 028: the administrator changes the catalog while the load runs (0: off)
 LOAD_CATALOG_CYCLE="${LOAD_CATALOG_CYCLE:-30}" # seconds between its cycles
 
-# the JDBC and quack clients' classes: name|weight|rows_min|rows_max|sql (-1: no bound)
+# the JDBC, quack and TDS clients' classes: name|weight|rows_min|rows_max|sql (-1: no bound)
 jdbc_classes() {
 	cat <<'TXT'
 jdbc_point|4|0|1|SELECT * FROM orders WHERE order_id = {rand:10248:11077}
@@ -35,7 +36,16 @@ quack_payments|1|2|2|SELECT nature, sum(amount) FROM remote.files.main.payments 
 TXT
 }
 
-# client_job <name> <image> <users> <principal> <door>: a JDBC or quack worker as a Job of the namespace load
+tds_classes() {
+	cat <<'TXT'
+tds_point|4|0|1|SELECT * FROM orders WHERE order_id = {rand:10248:11077}
+tds_sales_agg|3|1|-1|SELECT ship_country, count(*) AS orders FROM orders GROUP BY ship_country
+tds_taxi_zones|2|1|-1|SELECT z.Borough, count(*) AS trips FROM taxi.main.trips t JOIN taxi.main.zones z ON t.PULocationID = z.LocationID GROUP BY z.Borough
+tds_taxi_top|2|1|1000|SELECT TOP 1000 * FROM taxi.main.trips WHERE trip_distance > {rand:1:20}
+TXT
+}
+
+# client_job <name> <image> <users> <principal> <door>: a JDBC, quack or TDS worker as a Job of the namespace load
 client_job() {
 	k -n "$LOAD_NS" delete job "$1" --ignore-not-found --wait >/dev/null
 	k apply -f - >/dev/null <<YAML
@@ -257,10 +267,11 @@ catalog_clean() {
 }
 
 run_load() {
-	step "the load for $LOAD_DURATION through the front: Flight $((LOAD_READERS * 2)) readers, $LOAD_OTHERS others, $LOAD_BROWSERS metadata browsers, $LOAD_ETLS ETL users; JDBC $LOAD_JDBC; quack $LOAD_QUACK; dbt $LOAD_DBT"
+	step "the load for $LOAD_DURATION through the front: Flight $((LOAD_READERS * 2)) readers, $LOAD_OTHERS others, $LOAD_BROWSERS metadata browsers, $LOAD_ETLS ETL users; JDBC $LOAD_JDBC; quack $LOAD_QUACK; TDS $LOAD_TDS; dbt $LOAD_DBT"
 	provider_build load-gen "$LOAD/gen"
 	[ "$LOAD_JDBC" = 0 ] || provider_build load-jdbc "$LOAD/jdbc"
 	[ "$LOAD_QUACK" = 0 ] || provider_build load-quack "$LOAD/quack"
+	[ "$LOAD_TDS" = 0 ] || provider_build load-tds "$LOAD/tds"
 	[ "$LOAD_DBT" = 0 ] || provider_build load-dbt "$LOAD/dbt"
 	LOAD_SECONDS="$(python3 -c "import re,sys; v=sys.argv[1]; print(int(re.match(r'\d+',v).group())*{'s':1,'m':60,'h':3600}[v[-1]])" "$LOAD_DURATION")"
 	namespace "$LOAD_NS"
@@ -272,10 +283,12 @@ run_load() {
 	workload_json >"$WORK/workload.json"
 	jdbc_classes >"$WORK/jdbc-classes.txt"
 	quack_classes >"$WORK/quack-classes.txt"
+	tds_classes >"$WORK/tds-classes.txt"
 	k -n "$LOAD_NS" create configmap load --from-file=workload.json="$WORK/workload.json" \
 		--from-file=ca.crt="$WORK/ca.crt" --from-file=jdbc-classes.txt="$WORK/jdbc-classes.txt" \
-		--from-file=quack-classes.txt="$WORK/quack-classes.txt" >/dev/null || fail "the workload's ConfigMap"
-	k -n "$LOAD_NS" delete job gen jdbc quack dbt --ignore-not-found --wait >/dev/null
+		--from-file=quack-classes.txt="$WORK/quack-classes.txt" \
+		--from-file=tds-classes.txt="$WORK/tds-classes.txt" >/dev/null || fail "the workload's ConfigMap"
+	k -n "$LOAD_NS" delete job gen jdbc quack tds dbt --ignore-not-found --wait >/dev/null
 	[ "$LOAD_CATALOG" = 0 ] || catalog_clean
 	# the groups at rest first: etl at zero (its idle after its last session), users at one
 	eventually 900 "the groups at rest before the load (etl 0, users 1)" at_rest
@@ -285,6 +298,7 @@ run_load() {
 	# (its NetworkPolicy opens its doors to the front and the operator only)
 	[ "$LOAD_JDBC" = 0 ] || client_job jdbc load-jdbc "$LOAD_JDBC" load-us "hugr-front.hugr.svc:32010"
 	[ "$LOAD_QUACK" = 0 ] || client_job quack load-quack "$LOAD_QUACK" load-eu "hugr-front.hugr.svc:9494"
+	[ "$LOAD_TDS" = 0 ] || client_job tds load-tds "$LOAD_TDS" load-eu "hugr-front.hugr.svc:1433"
 	# the ETL: dbt runners of load-etl, whose quack ATTACH through the front starts etl from zero
 	[ "$LOAD_DBT" = 0 ] || client_job dbt load-dbt "$LOAD_DBT" load-etl "hugr-front.hugr.svc:9494"
 	k apply -f - >/dev/null <<YAML
@@ -336,13 +350,13 @@ YAML
 		sleep 10
 	done
 	local c
-	for c in jdbc quack dbt; do
+	for c in jdbc quack tds dbt; do
 		[ -z "$(k -n "$LOAD_NS" get job "$c" -o name 2>/dev/null)" ] || eventually 900 "the $c clients end" job_done "$c"
 	done
 	kill "$watcher" 2>/dev/null || true
 	local ended=$SECONDS
 	k -n "$LOAD_NS" logs job/gen >"$WORK/load/gen-$stamp.log" 2>&1 || true
-	for c in jdbc quack dbt; do
+	for c in jdbc quack tds dbt; do
 		[ -z "$(k -n "$LOAD_NS" get job "$c" -o name 2>/dev/null)" ] || k -n "$LOAD_NS" logs "job/$c" >"$WORK/load/$c-$stamp.log" 2>&1 || true
 	done
 	# after it: users back to one node, etl back to zero - each through its drain
@@ -359,10 +373,10 @@ YAML
 	python3 - "$WORK/load/groups-$stamp.log" "$began" "$WORK/load/gen-$stamp.log" "$rested" "$LOAD_DURATION" \
 		"$WORK/load/jdbc-$stamp.log" "$WORK/load/quack-$stamp.log" "$WORK/load/dbt-$stamp.log" \
 		"$WORK/load/counters-before-$stamp.json" "$WORK/load/counters-after-$stamp.json" "${LOAD_CACHE_RESET:-default}" \
-		"$WORK/load/node-errors-$stamp.log" \
+		"$WORK/load/node-errors-$stamp.log" "$WORK/load/tds-$stamp.log" \
 		>"$WORK/load/report-$stamp.md" <<'PY'
 import json, os, re, sys
-groups, began, gen, rested, duration, jdbc, quack, dbt, before, after, reset_mode, node_errors = sys.argv[1:13]
+groups, began, gen, rested, duration, jdbc, quack, dbt, before, after, reset_mode, node_errors, tds = sys.argv[1:14]
 lines = [l.split() for l in open(groups) if l.strip()]
 def first(name, test):
     for i, l in enumerate(lines):
@@ -376,6 +390,7 @@ table = open(gen).read().split("\n---\n")[0]
 print(f"# Load run ({duration})\n")
 print("```\n" + table.strip() + "\n```\n")
 for name, log in (("JDBC (acl-clients' driver, through the front)", jdbc), ("quack (through the front)", quack),
+                  ("TDS (go-mssqldb, through the front)", tds),
                   ("ETL: dbt on duckdb, quack through the front", dbt)):
     if os.path.exists(log):
         print(f"{name}:\n\n```\n" + open(log).read().strip() + "\n```\n")
@@ -408,7 +423,7 @@ print("\nThe nodes' logs: " + ("an internal error or an abort while the load ran
 PY
 	redact <"$WORK/load/report-$stamp.md"
 	echo "  the report: $WORK/load/report-$stamp.md (and .json); the groups every 15 s: $WORK/load/groups-$stamp.log"
-	for c in gen jdbc quack dbt; do
+	for c in gen jdbc quack tds dbt; do
 		[ -z "$(k -n "$LOAD_NS" get job "$c" -o jsonpath='{.status.failed}' 2>/dev/null)" ] ||
 			fail "the load: $c's statements answered wrong or failed"
 	done

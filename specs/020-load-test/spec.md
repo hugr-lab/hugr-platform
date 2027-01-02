@@ -90,6 +90,9 @@ them. Each takes its principal's client credentials from a Secret.
 - **quack**: duckdb CLIs attaching through quack's door, K users - later: a node's doors take the front and the
   operator only (the group's NetworkPolicy), and the front serves Flight; a quack client reaches a node by a
   port-forward.
+- **TDS**: go-mssqldb clients in a small Go worker (`test/load/tds`) through the front's TDS door (spec 037), `LOAD_TDS`
+  users (4; 0 is none) of one reader, signing in with its token. Its pool resets the connection before each
+  statement.
 - **A metadata browser**: listings as DBeaver makes them (GetTables with schemas, `information_schema.columns`) every
   few seconds.
 - **ETL**: one service account; starts when `etl` is at zero, then loads into DuckLake through Flight bulk ingest
