@@ -3,6 +3,7 @@ package flightproxy
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -138,6 +139,18 @@ func TestSessionMovesOffALeavingNode(t *testing.T) {
 				t.Errorf("by the call's cookies and token: %v", md)
 			}
 		})
+	}
+}
+
+func TestSessionWithAnExpiredTokenStays(t *testing.T) {
+	a, b := startNode(t, "node-a", ok), startNode(t, "node-b", ok)
+	r := start(t, leaving(member(a, "general", true, true)), member(b, "general", true, true))
+	for want, exp := range map[string]time.Time{"node-a": time.Now(), "node-b": time.Now().Add(time.Hour)} {
+		md := cookies("")
+		md.Set("authorization", fmt.Sprintf("Bearer e30.%s.c2ln", state(fmt.Sprintf(`{"exp":%d}`, exp.Unix()))))
+		if got := r.call(t, "GetFlightInfo", md, aQuery); got.err != nil || !strings.HasPrefix(got.messages[0], want) {
+			t.Errorf("a token until %s: %+v, want %s", exp, got, want)
+		}
 	}
 }
 

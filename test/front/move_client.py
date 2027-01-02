@@ -4,13 +4,14 @@ The front is told that a node drains by a file of labels, as the node's Lease te
 by acl_drain(), on the operator's console the run holds open.
 """
 import os
+import subprocess
 import sys
 import time
 
 import adbc_driver_flightsql.dbapi as dbapi
 from adbc_driver_flightsql import DatabaseOptions
 
-uri, token, work = sys.argv[1:4]
+uri, token, work, mint = sys.argv[1:5]
 asked = 0
 
 
@@ -21,7 +22,7 @@ def check(what, ok, seen=None):
     print(f"ok - {what}")
 
 
-def connect():
+def connect(token=token):
     conn = dbapi.connect(uri, db_kwargs={DatabaseOptions.AUTHORIZATION_HEADER.value: f"Bearer {token}",
                                          DatabaseOptions.WITH_COOKIE_MIDDLEWARE.value: "true"}, autocommit=True)
     return conn
@@ -94,6 +95,15 @@ for what, hold, release in (("a temporary table", "CREATE TEMP TABLE mine(i INTE
         check(f"{what} holds the session", [one(conn, NODE) for _ in range(3)] == [home] * 3)
         one(conn, release)
         check(f"without {what} it goes", one(conn, NODE) == OTHER[home])
+
+drain()
+until = int(time.time()) + 5
+short = subprocess.run([mint, str(until)], check=True, capture_output=True, text=True).stdout.strip()
+with connect(short) as conn:
+    home = one(conn, NODE)
+    time.sleep(max(0.0, until + 1 - time.time()))  # the token's own time: nothing else to wait for
+    drain(home)
+    check("a session whose token expired stays, and works", [one(conn, NODE) for _ in range(3)] == [home] * 3)
 
 drain()
 with connect() as conn, conn.cursor() as kept:

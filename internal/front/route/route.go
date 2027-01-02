@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // The cookies of a node's doors: its label, which both set (duckdb-acl spec 134), the Flight session's id, and what
@@ -72,6 +73,28 @@ func Pinned(state string) bool {
 		Pinned []string `json:"pinned"`
 	}
 	return json.Unmarshal(text, &s) != nil || s.V != 1 || len(s.Pinned) > 0
+}
+
+// Expired says whether a call's token is past the time it names itself. Nothing is verified here - the node does that -
+// and a token the front cannot read counts as one that is not.
+func Expired(authorization []string, now time.Time) bool {
+	for _, value := range authorization {
+		parts := strings.Split(value, ".")
+		if len(parts) != 3 {
+			continue
+		}
+		text, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+		if err != nil {
+			continue
+		}
+		var claims struct {
+			Exp float64 `json:"exp"`
+		}
+		if json.Unmarshal(text, &claims) == nil && claims.Exp > 0 && float64(now.Unix()) >= claims.Exp {
+			return true
+		}
+	}
+	return false
 }
 
 // ConnectionLabel is the label a quack connection id starts with (`<label>.<random>`), empty when it has none.

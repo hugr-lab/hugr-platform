@@ -170,12 +170,13 @@ A session stays on its node while:
   cursor that runs the same text again runs the statement it prepared before, and a JDBC `Statement` that runs twice
   leaves the first one open until the connection ends;
 - it reads a result;
+- its token has expired: the node serves the session on, and no other node would take it;
 - the group has no other node that takes sessions.
 
 What to know:
 
-- **An expired token.** A node serves an open session after its token expired, but another node does not take it. The
-  client gets `acl: authentication failed` and has to connect again with a new token.
+- **An expired token.** Once the node is gone, the client gets `acl: authentication failed` and has to connect again
+  with a new token. Let a connection pool replace its connections before their tokens expire.
 - **A temporary table that a session script made** does not hold the session. The new node's script makes it again,
   without the rows the client wrote into it.
 
@@ -185,8 +186,8 @@ What moves with a session is in duckdb-acl's
 ### Draining one node by hand
 
 The console's node page drains or resumes one node (`DRAIN NODE`, `RESUME NODE` on that node). It needs the `operate`
-bundle. The node takes no new session until it is resumed, and its Flight sessions move away as on any drain. Its pod stays: this is not a
-scale-down.
+bundle. The node takes no new session until it is resumed, and its Flight sessions move away as on any drain. Its pod
+stays: this is not a scale-down.
 
 ### A node that drains by itself
 

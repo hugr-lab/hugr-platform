@@ -1,9 +1,11 @@
 package route
 
 import (
+	"encoding/base64"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLabels(t *testing.T) {
@@ -36,6 +38,33 @@ func TestLabels(t *testing.T) {
 	} {
 		if got := ConnectionLabel(id); got != want {
 			t.Errorf("ConnectionLabel(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+func TestExpired(t *testing.T) {
+	now := time.Unix(1000, 0)
+	token := func(claims string) string {
+		return "Bearer e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".c2ln"
+	}
+	for _, c := range []struct {
+		name  string
+		value []string
+		want  bool
+	}{
+		{"past its time", []string{token(`{"exp":999}`)}, true},
+		{"at its time", []string{token(`{"exp":1000}`)}, true},
+		{"a part of a second left", []string{token(`{"exp":1000.5}`)}, false},
+		{"before its time", []string{token(`{"exp":1001}`)}, false},
+		{"without a time", []string{token(`{"sub":"u"}`)}, false},
+		{"a time that is none", []string{token(`{"exp":"999"}`)}, false},
+		{"not a JWT", []string{"Bearer abc"}, false},
+		{"not base64", []string{"Bearer e30.!.c2ln"}, false},
+		{"not JSON", []string{token(`{`)}, false},
+		{"no header", nil, false},
+	} {
+		if got := Expired(c.value, now); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }

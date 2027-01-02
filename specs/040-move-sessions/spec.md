@@ -62,7 +62,10 @@ The front moves a session when its node is marked or drains, and all of these ho
    counts as pinned. No cookie means that there is nothing to carry.
 3. The session has no prepared statement open, and no other call running. The front counts both for each client
    connection and session, in memory, while the connection is open: all calls of one connection pass one replica.
-4. There is a node to take it: of the same group, placeable and not marked. For a marked node it must also have fewer
+4. The call's token has not expired, by its own `exp`. A node serves a live session on an expired token by default
+   (duckdb-acl spec 059), a new one takes none. The front verifies nothing: a token it cannot read is the new node's to
+   judge.
+5. There is a node to take it: of the same group, placeable and not marked. For a marked node it must also have fewer
    sessions than the one left, with the moves since the last Lease counted in. Without this rule the fronts would
    empty a node before the operator sees the change, as the wait for the CPU is an average over a minute. For a
    drain this rule does not hold: everything that can go goes.
@@ -71,8 +74,8 @@ Then:
 
 - **The call goes to the new node**, which makes the session from the cookie. Its answer, with the new cookies, goes to
   the client.
-- **Any error of the new node is the client's answer**, as on any call: a token that has expired, a script that failed,
-  a wrong statement. Nothing goes back to the old node. Only the re-seat of spec 002 stays as it is: a node that is
+- **Any error of the new node is the client's answer**, as on any call: a token it refuses, a script that failed, a
+  wrong statement. Nothing goes back to the old node. Only the re-seat of spec 002 stays as it is: a node that is
   full or drains passes the call to another one.
 - **The old session is ended** as soon as a new node has answered, with an error or not: the client's cookie has all
   that the session was, so nothing is left hanging on the old node. The front sends `CloseSession` with the cookies and
@@ -82,7 +85,8 @@ Then:
 ### What does not move
 
 - quack and TDS connections: they prove who they are only when they connect, and the front keeps no token.
-- A pinned session, and one that holds a prepared statement open. In a drain the node waits for them, as today.
+- A pinned session, one that holds a prepared statement open, and one whose token has expired. In a drain the node waits
+  for them, as today.
 
 ### Limits
 
@@ -90,8 +94,8 @@ Then:
   again, without the rows the client wrote into it. Accepted by the owner (2027-01-02); goes into the user docs.
 - **A client with several connections sharing one cookie jar** may have a call the front replica does not see. The move
   then cuts its open stream, and the client runs the statement again.
-- **An expired token**: a node serves a live session on it by default (duckdb-acl spec 059), a new node does not. The
-  client gets `authentication failed` and connects again with a new token.
+- **An expired token**: the session stays until the node goes. The client's next call then gets `authentication failed`,
+  and so does every later one until it connects again with a new token.
 - **After a front restart** the counts begin anew. A call by an old prepared statement goes to its node and takes the
   session back there, without an error while that node lives.
 - **Few heavy sessions**: with no more sessions than another node has, a marked node gives none away. Only new clients
@@ -142,7 +146,9 @@ A tap between each driver and a node, then two real nodes behind the front (`tes
   connection never moves. To fix in our driver, which wraps Arrow's (acl-clients).
 - **ADBC**: closes the old statement before it prepares the next, and the last one with the cursor. A cursor that runs
   the same text again runs what it prepared, and holds the session.
-- **An expired token**: the session worked on its node and failed on the new one, on every call after that.
+- **An expired token**: the session worked on its node and failed on the new one, on every call after that. The JDBC
+  driver keeps one token for the life of a connection, so a drain would have broken every connection older than its
+  token. Hence condition 4 (the owner, 2027-01-02).
 
 ## Alternatives considered
 

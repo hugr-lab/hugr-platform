@@ -37,8 +37,14 @@ for port in $BASE $((BASE + 1)) $((BASE + 2)) $((BASE + 10)) $((BASE + 11)) $((B
 done
 
 cd "$ACL" # the fixture issuer test/idp/s is read relative to its root; the token is minted, never printed
-TOKEN="$(python3 test/scripts/idp_fixtures.py mint \
-	'{"iss": "test/idp/s", "aud": "api://acl-test", "exp": 4102444800, "sub": "front-e2e", "roles": ["analyst"]}')"
+cat >"$WORK/mint" <<SH
+#!/usr/bin/env bash
+cd "$ACL" # <the time it expires>
+exec python3 test/scripts/idp_fixtures.py mint \\
+	'{"iss": "test/idp/s", "aud": "api://acl-test", "sub": "front-e2e", "roles": ["analyst"], "exp": '\$1'}'
+SH
+chmod +x "$WORK/mint"
+TOKEN="$("$WORK/mint" 4102444800)"
 
 serve() { # <label> <flight port> <quack port> <fd>
 	cat >"$WORK/$1.sql" <<SQL
@@ -97,7 +103,7 @@ echo "# Flight SQL through the front"
 python3 "$HERE/flight_client.py" "grpc://127.0.0.1:$BASE" "$TOKEN" || fail "the Flight client"
 
 echo "# a Flight session leaves a draining node (spec 040)"
-python3 "$HERE/move_client.py" "grpc://127.0.0.1:$BASE" "$TOKEN" "$WORK" || fail "the moves"
+python3 "$HERE/move_client.py" "grpc://127.0.0.1:$BASE" "$TOKEN" "$WORK" "$WORK/mint" || fail "the moves"
 
 echo "# quack through the front"
 quack_client() {

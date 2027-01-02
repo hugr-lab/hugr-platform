@@ -112,11 +112,13 @@ func (s *session) free(view *fleet.View) bool {
 	return true
 }
 
-// moveTo is the node a routed call takes its session to; nil: the call goes where its cookie says.
+// moveTo is the node a routed call takes its session to; nil: the call goes where its cookie says. A session whose
+// token has expired stays: its node serves it on, and no other node would take it.
 func (p *Proxy) moveTo(from *fleet.Node, s *session, name string, md metadata.MD, first []byte,
 	view *fleet.View) *fleet.Node {
 	if from == nil || s == nil || !from.Leaving() || !flightwire.Begins(name, first) ||
-		route.Pinned(route.Cookie(md.Get("cookie"), route.StateCookie)) || !s.free(view) {
+		route.Pinned(route.Cookie(md.Get("cookie"), route.StateCookie)) ||
+		route.Expired(md.Get("authorization"), time.Now()) || !s.free(view) {
 		return nil
 	}
 	return view.Choose(fleet.Flight, []string{from.Group()}, map[string]bool{from.Label: true}, time.Now(), p.random())
