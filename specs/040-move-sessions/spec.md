@@ -81,6 +81,11 @@ Then:
   that the session was, so nothing is left hanging on the old node. The front sends `CloseSession` with the cookies and
   the token of the same call. If that is lost, the session ends by its idle timeout. A call that no node took leaves
   the session where it was.
+- **So is a session its own node sent away.** A pool's session that begins to act for another user needs a seat, and a
+  node that drains or is full refuses it (duckdb-acl spec 223); the front seats the call elsewhere (spec 002), and the
+  session goes with it. That happens before the front sees the drain in the Lease. Found by three pools under a drain:
+  the session stayed on the draining node until its idle timeout. It is not ended while it still has a prepared
+  statement open or a result being read there.
 
 ### What does not move
 

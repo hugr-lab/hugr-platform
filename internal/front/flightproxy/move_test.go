@@ -267,6 +267,50 @@ func TestAnErrorOfTheNewNodeIsTheClients(t *testing.T) {
 	}
 }
 
+func TestASessionItsNodeSentAwayIsEnded(t *testing.T) {
+	for _, c := range []struct {
+		name, refusal string
+		cookies       metadata.MD
+		prepared      bool // the session has a statement open on its node
+		ended         bool
+	}{
+		{"a node that drains", "acl: node is draining - not accepting new sessions", cookies(""), false, true},
+		{"a full node", "acl: node at capacity - it seats no new session now; try another node", cookies(""), false, true},
+		{"what is open there is not cut", "acl: node is draining - not accepting new sessions", cookies(""), true, false},
+		{"a call without a session", "acl: node is draining - not accepting new sessions",
+			metadata.Pairs("cookie", "acl_node=node-a"), false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var onA, onB seen
+			a := startNode(t, "node-a", record(&onA, func(n *fakeNode, name string, _ []string, s grpc.ServerStream) error {
+				if name == "CreatePreparedStatement" {
+					return send(s, pb(1, command("ActionCreatePreparedStatementResult", pb(1, n.label+".AB"))))
+				}
+				return status.Error(codes.Unavailable, c.refusal)
+			}))
+			b := startNode(t, "node-b", record(&onB, nil))
+			// the front sees nothing of it yet: both nodes serve
+			r := start(t, member(a, "general", true, true), member(b, "general", true, true))
+			if c.prepared {
+				r.call(t, "DoAction", c.cookies, prepare())
+			}
+			if got := r.call(t, "GetFlightInfo", c.cookies, aQuery); got.err != nil || got.messages[0] != "node-b" {
+				t.Fatalf("the other node takes the call: %+v", got)
+			}
+			if c.ended {
+				if !onA.has(closeAction) {
+					t.Errorf("the session is ended where it was: %q", onA.all())
+				}
+				return
+			}
+			time.Sleep(50 * time.Millisecond) // for an end that must not come
+			if slices.Contains(onA.all(), closeAction) {
+				t.Errorf("nothing is ended: %q", onA.all())
+			}
+		})
+	}
+}
+
 func TestNoNodeTookTheSession(t *testing.T) {
 	var onA, onB, onC seen
 	a := startNode(t, "node-a", record(&onA, nil))
