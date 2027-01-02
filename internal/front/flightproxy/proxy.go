@@ -94,7 +94,7 @@ type upstream struct {
 func (p *Proxy) Server(creds credentials.TransportCredentials) *grpc.Server {
 	opts := []grpc.ServerOption{
 		grpc.UnknownServiceHandler(p.handle),
-		grpc.ForceServerCodecV2(codec{direction: "in"}),
+		grpc.ForceServerCodecV2(codec{direction: "in"}), grpc.StatsHandler(clients{}),
 		grpc.MaxRecvMsgSize(MaxMessage), grpc.MaxSendMsgSize(math.MaxInt32), grpc.MaxConcurrentStreams(MaxStreamsPerConn),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second, PermitWithoutStream: true}),
 	}
@@ -162,7 +162,9 @@ func (p *Proxy) handle(_ any, client grpc.ServerStream) error {
 	defer call.End(report.Refused, nil) // whatever ended the call without saying how: the front's own refusal
 	md = traced(md, call)
 	view, _ := p.Fleet.View()
-	err := p.seat(client, name, md, view.Routable(route.CookieLabel(md.Get("cookie")), fleet.Flight), call)
+	s := enter(client.Context(), md)
+	defer s.leave()
+	err := p.seat(client, name, md, s, view.Routable(route.CookieLabel(md.Get("cookie")), fleet.Flight), call)
 	if err != nil && client.Context().Err() != nil {
 		call.End(report.ClientGone, nil)
 	}
@@ -224,13 +226,15 @@ func traceOf(md metadata.MD) trace.SpanContext {
 // when the node refuses it before doing any work: another resource group, a drain, no answer at all. That holds for
 // a call the cookie routed too - a driver's first call (JDBC's Handshake, ADBC's GetSqlInfo) is answered with the
 // node's cookie before any session is seated, so the node's placement is first judged on a routed call.
-func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, routed *fleet.Node,
+//
+// The one call a node's cookie does not send to that node begins a statement of a session that moves (spec 040).
+func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, s *session, routed *fleet.Node,
 	call *report.Call) error {
 	replay := oneRequest[name] || name == "Handshake"
 	// a call without the cookie may name its node in its first message - a ticket, a prepared statement's handle
 	// (duckdb-acl spec 134's addendum) - which a DoPut sends before its batches: read it, send it first. (A
-	// DoExchange is not read ahead: its server may speak first.)
-	peek := replay || (routed == nil && name == "DoPut")
+	// DoExchange is not read ahead: its server may speak first.) So may one whose node is leaving, to move its session.
+	peek := replay || (name == "DoPut" && (routed == nil || routed.Leaving()))
 	open := &opening{}
 	defer open.free()
 	if peek {
@@ -248,12 +252,24 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 		}
 	}
 	view, _ := p.Fleet.View()
+	var first []byte
 	if open.sent {
+		limit := flightwire.Prefix // a DoPut's batch is never looked at
+		if replay {
+			limit = open.first.Len()
+		}
+		first = prefix(open.first, limit)
+		open.prepares = flightwire.Prepares(name, first)
 		// a call that names a handle - a ticket, a prepared statement (duckdb-acl spec 134's addendum) - belongs to
 		// the node holding it, cookie or not, and is never seated elsewhere: another node does not have it, and would
 		// take it for a stolen ticket (spec 047)
-		if held := flightwire.Label(name, prefix(open.first, flightwire.Prefix)); held != "" {
-			return p.toHolder(client, view.Node(held), name, md, replay, open, call)
+		if handle := flightwire.Handle(name, first); handle != "" {
+			if name == "DoAction" {
+				s.closed(handle) // ClosePreparedStatement is the one action that names one
+			}
+			if label := route.ConnectionLabel(handle); label != "" {
+				return p.toHolder(client, view.Node(label), name, md, replay, open, s, call)
+			}
 		}
 	}
 	if !replay && open.sent {
@@ -263,11 +279,16 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 	seat := route.NewSeat(view.DefaultGroups(time.Now()))
 	outcome := report.Seated
 	next := routed
+	to := p.moveTo(routed, s, name, md, first, view)
 	if routed != nil {
 		outcome = report.Routed
 		if g := routed.Group(); g != "" {
 			seat.Groups = []string{g} // another node of the group the connection was on
 		}
+	}
+	if to != nil {
+		next = to
+		seat.Tried[routed.Label] = true
 	}
 	var silent error                              // the last node tried did not answer
 	holdUntil := time.Now().Add(p.Demand.Limit()) // one hold for a starting node, whatever the re-seats
@@ -291,7 +312,7 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 			call.End(report.NoNode, nil)
 			return status.Error(codes.Unavailable, NoNodeText(seat.NamedGroups()))
 		}
-		err := p.forward(client, n, name, md, replay, open, call)
+		err := p.forward(client, n, name, md, replay, open, s, call)
 		var refused *refusal
 		silent = nil
 		if errors.As(err, &refused) {
@@ -304,6 +325,11 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 				continue
 			}
 			err = refused.answer(client)
+		} else if to != nil && !errors.As(err, new(upstreamError)) {
+			// the new node took the call, whatever it answered: the session is there, or its client connects again
+			outcome = report.Moved
+			call.Moved(routed, n)
+			p.closeSession(routed, md)
 		}
 		p.done(client, call, n, outcome, err)
 		return err
@@ -313,14 +339,14 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, rout
 // toHolder sends a call that names a handle to the node that holds it, once: its refusal, whatever it is, goes to the
 // client as the node said it. A holder the front no longer sees is gone with the handle.
 func (p *Proxy) toHolder(client grpc.ServerStream, n *fleet.Node, name string, md metadata.MD, replay bool,
-	open *opening, call *report.Call) error {
+	open *opening, s *session, call *report.Call) error {
 	if n == nil || n.Port(fleet.Flight) == 0 {
 		// the holder is not in the fleet the front sees (gone, or not yet seen): another node could only refuse it
 		call.End(report.HolderGone, nil)
 		return status.Error(codes.Unavailable, "hugr: the node that holds this call's ticket or prepared statement is "+
 			"not in the fleet")
 	}
-	err := p.forward(client, n, name, md, replay, open, call)
+	err := p.forward(client, n, name, md, replay, open, s, call)
 	var refused *refusal
 	if errors.As(err, &refused) {
 		err = refused.answer(client)
@@ -336,6 +362,8 @@ type opening struct {
 	closed  bool            // and half-closed right after it (a DoPut that is one message: ExecuteUpdate)
 	second  *frame          // a DoPut's second message, read to learn the first was not alone
 	pending <-chan received // a receive of it still running when the front stopped waiting
+	// prepares: the call is CreatePreparedStatement, whose answer hands out a handle the session holds
+	prepares bool
 }
 
 type received struct {
@@ -475,7 +503,7 @@ func (e upstreamError) GRPCStatus() *status.Status { return status.New(codes.Una
 // the rest of the client's messages only after the node's first answer; `seating` makes a refusal of the node's that came before anything
 // else a *refusal.
 func (p *Proxy) forward(client grpc.ServerStream, n *fleet.Node, name string, md metadata.MD, replay bool,
-	open *opening, call *report.Call) error {
+	open *opening, s *session, call *report.Call) error {
 	call.Node("node chosen", n)
 	conn, err := p.conn(n)
 	if err != nil {
@@ -542,6 +570,9 @@ func (p *Proxy) forward(client grpc.ServerStream, n *fleet.Node, name string, md
 		return err
 	}
 	call.Node("first answer", n)
+	if open.prepares {
+		s.opened(flightwire.Prepared(prefix(f.data, f.data.Len())))
+	}
 	if sendErr := client.SendHeader(forwarded(header)); sendErr != nil {
 		f.free()
 		call.End(report.ClientGone, n)

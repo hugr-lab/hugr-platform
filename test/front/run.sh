@@ -55,13 +55,14 @@ ACL ADMIN CREATE VIRTUAL CATALOG c;
 ACL ADMIN CREATE VIRTUAL TABLE c.t AS phys.main.t;
 ACL ADMIN CREATE VIRTUAL TABLE c.big AS phys.main.big;
 ACL ADMIN CREATE ROLE analyst;
-ACL ADMIN GRANT CATALOG c TO ROLE analyst WITH (select) MAIN;
+ACL ADMIN GRANT CATALOG c TO ROLE analyst WITH (select, temp) MAIN;
 ACL ADMIN MAP CLAIM 'analyst' FROM CLIENT 'test/idp/s' TO ROLE analyst;
 ACL ADMIN GRANT FUNCTION current_setting TO ROLE analyst;
 ACL ADMIN GRANT FUNCTION sum TO ROLE analyst;
 ACL ADMIN GRANT FUNCTION count_star TO ROLE analyst;
 SET GLOBAL acl_allow_anonymous_admin = false;
 SET GLOBAL acl_node_label = '$1';
+SET GLOBAL acl_default_doors = 'flight,quack';
 SELECT acl_flight_serve('grpc://localhost:$2');
 SELECT acl_quack_serve('quack:127.0.0.1:$3', 'front-e2e-server-token');
 SQL
@@ -76,14 +77,14 @@ serve node-2 $((BASE + 2)) $((BASE + 12)) 4
 (cd "$HERE/../.." && GOWORK=off go build -o "$WORK/front" ./test/front/local) || fail "the local front does not build"
 "$WORK/front" -flight "127.0.0.1:$BASE" -quack "127.0.0.1:$((BASE + 10))" \
 	-node "node-1=127.0.0.1:$((BASE + 1)):$((BASE + 11))" -node "node-2=127.0.0.1:$((BASE + 2)):$((BASE + 12))" \
-	>"$WORK/front.log" 2>&1 &
+	-drains "$WORK/drains" >"$WORK/front.log" 2>&1 &
 PIDS+=($!)
 
 for port in $((BASE + 11)) $((BASE + 12)); do
 	ready=""
 	for _ in $(seq 1 120); do
 		if echo "LOAD '$QUACK_EXT'; SELECT * FROM quack_query('quack:localhost:$port', 'SELECT 1', token := '$TOKEN');" |
-			"$DUCKDB" -unsigned >/dev/null 2>&1; then
+			"$DUCKDB" -unsigned 2>&1 | grep -v eyJ >"$WORK/probe.log"; then
 			ready=1 && break
 		fi
 		sleep 0.5
@@ -94,6 +95,9 @@ for _ in $(seq 1 60); do grep -q '"serving"' "$WORK/front.log" 2>/dev/null && br
 
 echo "# Flight SQL through the front"
 python3 "$HERE/flight_client.py" "grpc://127.0.0.1:$BASE" "$TOKEN" || fail "the Flight client"
+
+echo "# a Flight session leaves a draining node (spec 040)"
+python3 "$HERE/move_client.py" "grpc://127.0.0.1:$BASE" "$TOKEN" "$WORK" || fail "the moves"
 
 echo "# quack through the front"
 quack_client() {

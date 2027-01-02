@@ -109,7 +109,9 @@ The label is the node's pod name, so it names the group. Do not name a group aft
 
 ## When a node drains or goes away
 
-- **A draining node** takes no new connection and keeps the ones it has until they end.
+- **A draining node** takes no new connection. Its Flight sessions move to another node of the group with their next
+  statement, and the client sees nothing of it; what holds a session on its node is in
+  [Sessions that move](../operations/scaling.md#sessions-that-move). quack and TDS connections stay until they end.
 - **A node that is gone**, on Flight: the next call is seated on another node of the group, and the session moves
   there. If something cannot move (an open transaction, for one), the call is refused once with a message that says
   what.

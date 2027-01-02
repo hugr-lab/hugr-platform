@@ -68,6 +68,11 @@ func (n *Node) Placeable(p Protocol, now time.Time) bool {
 	return n.Ready && n.Port(p) != 0 && n.Current(now) && n.Lease.Summary.AdmitSession
 }
 
+// Leaving: the node drains, or its pod ends - the sessions it holds go elsewhere as they can (spec 040).
+func (n *Node) Leaving() bool {
+	return !n.Ready && n.Serving || n.Lease != nil && n.Lease.Summary.Draining
+}
+
 // Group is the policy's resource group the node serves, as its Lease says (empty before its first heartbeat, or when
 // it serves everyone).
 func (n *Node) Group() string {

@@ -5,7 +5,8 @@
 //	local -flight :41010 -quack :41494 -node node-1=127.0.0.1:41011:41495 -node node-2=127.0.0.1:41012:41496
 //	local -tds :41433 -cert c.pem -key k.pem -node node-1=127.0.0.1:0:0:41434@a -node node-2=127.0.0.1:0:0:41435@b
 //
-// A node may be of a resource group (@a): the first node's is the default one.
+// A node may be of a resource group (@a): the first node's is the default one. -drains names a file of labels: a node
+// in it drains, as its Lease would say.
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +54,26 @@ func (n *nodes) Set(v string) error {
 	return nil
 }
 
+// watch the file of draining nodes, the fleet told of each change
+func watch(file string, list nodes, f *fleet.Fleet) {
+	for last := ""; ; time.Sleep(100 * time.Millisecond) {
+		said, _ := os.ReadFile(file)
+		if string(said) == last {
+			continue
+		}
+		last = string(said)
+		now := make(nodes, 0, len(list))
+		for _, n := range list {
+			lease := *n.Lease
+			lease.Summary.Draining = slices.Contains(strings.Fields(last), n.Label)
+			lease.Summary.AdmitSession = !lease.Summary.Draining
+			n.Lease = &lease
+			now = append(now, n)
+		}
+		f.Set(fleet.NewView(now))
+	}
+}
+
 func main() {
 	var list nodes
 	flightAddr := flag.String("flight", "127.0.0.1:41010", "the Flight door")
@@ -59,10 +81,14 @@ func main() {
 	tdsAddr := flag.String("tds", "", "the TDS door (empty: none)")
 	cert, key := flag.String("cert", "", "its certificate"), flag.String("key", "", "and key")
 	flag.Var(&list, "node", "a node: <label>=<host>:<flight port>:<quack port>[:<tds port>][@<group>] (repeated)")
+	drains := flag.String("drains", "", "a file with the labels of the draining nodes (empty: none)")
 	flag.Parse()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	f := fleet.New()
 	f.Set(fleet.NewView(list))
+	if *drains != "" {
+		go watch(*drains, list, f)
+	}
 	said := &report.Reporter{Log: log}
 	flight := &flightproxy.Proxy{Fleet: f, NoNodeWait: time.Second, Report: said, Insecure: true}
 	quack := &quackproxy.Proxy{Fleet: f, NoNodeWait: time.Second, Report: said, Insecure: true}

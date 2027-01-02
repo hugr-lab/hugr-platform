@@ -210,6 +210,7 @@ The outcomes of a call:
 | outcome | what happened | record |
 | --- | --- | --- |
 | `routed`, `seated`, `re-seated` | a node answered, whatever it answered | |
+| `moved` | a node answered a call that took its session from a draining node to this one | `front.move` |
 | `client_gone` | the client left before its answer ended | |
 | `node_closed` | the node ended a TDS client's connection: its session ended, or the node went | |
 | `front_stopped` | the front was stopped and cut the call after its drain (30 s; `tdsDrainSeconds` for TDS) | ERROR |
@@ -220,10 +221,11 @@ The outcomes of a call:
 | `holder_gone` | the node holding the call's ticket or prepared statement has left | WARN |
 | `refused` | not a message the front takes | WARN |
 
-**Records:** `front.call` for each outcome above that has one, `front.reseat`, and `front.start`, `front.drain`,
-`front.stop`. A `front.call` has `hugr.protocol`, `hugr.call` (the kind), `hugr.method`, `hugr.group`, `hugr.node`,
-`hugr.bytes` (sent to the client) and `hugr.duration_ms`. No signal of the front's holds a token, a cookie, a
-connection id, statement text or a client's address.
+**Records:** `front.call` for each outcome above that has one, `front.reseat`, `front.move` (`hugr.node` the new node,
+`hugr.from_node` the one left), and `front.start`, `front.drain`, `front.stop`. A `front.call` has `hugr.protocol`,
+`hugr.call` (the kind), `hugr.method`, `hugr.group`, `hugr.node`, `hugr.bytes` (sent to the client) and
+`hugr.duration_ms`. No signal of the front's holds a token, a cookie, a connection id, statement text or a client's
+address.
 
 **Traces.** A Flight call whose client sends a sampled `traceparent` gets a span, `hugr.front flight <method>`, as the
 child of the client's. The node is sent the front's `traceparent`, so the client, the front and the node share one

@@ -99,8 +99,9 @@ A busy node is never stopped to shrink a group. Scaling ends no session.
 - **By load.** The group's load is the worst of its working memory, spill, sessions, quack seats, the memory its
   statements ask and the wait for a CPU (as a part of `cpuWaited`: half of the threshold is a load of 50%), taken as if one
   node fewer carried it. When it has stayed below `scaleDown.load` for `scaleDown.for`,
-  one node is drained: the one with the fewest sessions. It takes no new connection, and its sessions keep working
-  until they end by themselves. Once it has had no session for `scaleDown.idle`, it goes. If the load comes back first,
+  one node is drained: the one with the fewest sessions. It takes no new connection. Its Flight sessions
+  [move to the other nodes](#sessions-that-move) as their clients go on working, and the rest keep working there until
+  they end by themselves. Once it has had no session for `scaleDown.idle`, it goes. If the load comes back first,
   it is resumed.
 - **By idleness.** A node with no session for `idle` stops, while the group is above `min`.
 
@@ -141,26 +142,50 @@ and "Starts on the first client" for a group at 0. The orchestrator's audit reco
 Every way a node goes - a scale-down, a roll, a restart, a group deleted - ends its pod, and the node drains:
 
 1. It stops seating new sessions. The front no longer places new connections on it.
-2. It waits until its sessions end, or until the group's `spec.drainSeconds` (300 by default) has passed.
-3. It ends the sessions left, stops its doors and exits.
+2. Its Flight sessions [move to the group's other nodes](#sessions-that-move) as their clients go on working.
+3. It waits until the sessions left end, or until the group's `spec.drainSeconds` (300 by default) has passed.
+4. It ends the sessions left, stops its doors and exits.
 
 The pod's grace period is `drainSeconds` plus 30 seconds. The node's side is in
 [Running a platform node](../node/node.md#stopping).
 
 - **Which pod goes on a scale-down.** The operator ranks the pods for deletion: a lost node first, then an idle node
   of an auto group, then the node with the fewest sessions.
-- **Sticky connections** keep reaching their draining node until their sessions end. When a node goes, a session can
-  move to another node: see duckdb-acl's
-  [deployment](https://hugr-lab.github.io/duckdb-acl/deployment/#a-session-moves-to-another-node) page for what moves
-  and what does not.
+- **Connections that do not move** keep reaching their draining node until their sessions end: quack's, TDS's, and a
+  Flight session that something holds there.
 - **A roll** has at most one pod more than the group's count: a new pod is ready before an old one drains. The
   group's PodDisruptionBudget lets an eviction (a cluster node drained, for example) take one of its pods at a time.
 - **Changing `drainSeconds`** rolls the group, in the console as with `kubectl`.
 
+### Sessions that move
+
+When a node drains, the front sends the next statement of each of its Flight sessions to another node of the group. The
+session goes with it, with its current schema and its settings, and the client sees nothing of it. The front then closes
+the session on the node it left.
+
+A session stays on its node while:
+
+- it has an open transaction or a temporary table, or it views the catalog as a role;
+- it has an open prepared statement. JDBC and ADBC prepare every statement, so close each one when it is done. An ADBC
+  cursor that runs the same text again runs the statement it prepared before, and a JDBC `Statement` that runs twice
+  leaves the first one open until the connection ends;
+- it reads a result;
+- the group has no other node that takes sessions.
+
+What to know:
+
+- **An expired token.** A node serves an open session after its token expired, but another node does not take it. The
+  client gets `acl: authentication failed` and has to connect again with a new token.
+- **A temporary table that a session script made** does not hold the session. The new node's script makes it again,
+  without the rows the client wrote into it.
+
+What moves with a session is in duckdb-acl's
+[deployment](https://hugr-lab.github.io/duckdb-acl/deployment/#a-session-moves-to-another-node) page.
+
 ### Draining one node by hand
 
 The console's node page drains or resumes one node (`DRAIN NODE`, `RESUME NODE` on that node). It needs the `operate`
-bundle. The node keeps its sessions and takes no new one until it is resumed. Its pod stays: this is not a
+bundle. The node takes no new session until it is resumed, and its Flight sessions move away as on any drain. Its pod stays: this is not a
 scale-down.
 
 ### A node that drains by itself

@@ -1,6 +1,6 @@
 # Spec 040: Flight sessions move to a node with room
 
-- **Status**: draft
+- **Status**: accepted (2027-01-02); step 1 implemented
 - **Date**: 2027-01-02
 - **Follows**: spec 002 (the front), spec 011 (the autoscaler), duckdb-acl spec 135 (a session moves between nodes)
 
@@ -55,9 +55,9 @@ therefore leaves a marked node by itself.
 
 The front moves a session when its node is marked or drains, and all of these hold:
 
-1. The call begins a statement: `GetFlightInfo` with a statement's text, or `CreatePreparedStatement` (the JDBC
-   driver prepares every statement). It names no ticket and no prepared statement: such a call goes to the node
-   holding it, as today.
+1. The call begins a statement: `GetFlightInfo` or `DoPut` with a statement's text, or `CreatePreparedStatement` (the
+   JDBC and ADBC drivers prepare every statement). It names no ticket and no prepared statement: such a call goes to
+   the node holding it, as today.
 2. `acl_session_state` has no `pinned` (a transaction, a temporary table, view-as). A cookie the front cannot read
    counts as pinned. No cookie means that there is nothing to carry.
 3. The session has no prepared statement open, and no other call running. The front counts both for each client
@@ -74,8 +74,10 @@ Then:
 - **Any error of the new node is the client's answer**, as on any call: a token that has expired, a script that failed,
   a wrong statement. Nothing goes back to the old node. Only the re-seat of spec 002 stays as it is: a node that is
   full or drains passes the call to another one.
-- **No error**: the front ends the old session by `CloseSession`, with the cookies and the token of the same call.
-  Otherwise, or if that call is lost, the old session ends by its idle timeout.
+- **The old session is ended** as soon as a new node has answered, with an error or not: the client's cookie has all
+  that the session was, so nothing is left hanging on the old node. The front sends `CloseSession` with the cookies and
+  the token of the same call. If that is lost, the session ends by its idle timeout. A call that no node took leaves
+  the session where it was.
 
 ### What does not move
 
@@ -111,7 +113,7 @@ recipe: a resource group of its own for the roles of linked servers, with `min: 
 
 ## Observability
 
-- `hugr_front_moves{reason, outcome}`: `rebalance` or `drain`; `moved` or `failed`.
+- The outcome `moved` of `hugr_front_calls`, and the record `front.move` with both nodes.
 - The group's status and the operator's audit: the mode on and off, for which node and why.
 
 ## Testing
@@ -119,7 +121,7 @@ recipe: a resource group of its own for the roles of linked servers, with `min: 
 - **The decision of the operator** (unit): on, off by each of the three ways, no node with room, a cooldown after
   `limit`, no shrink beside a marked node.
 - **The front against fake nodes**: each condition by itself keeps the session; an error of the new node reaches the
-  client and the call is sent nowhere else; `CloseSession` after a move without an error, and only then; the sessions'
+  client and the call is sent nowhere else; `CloseSession` once a node took the call, and only then; the sessions'
   rule with a Lease that stands still; a marked node as the last choice.
 - **Two real nodes** (`test/front`): JDBC, ADBC with cookies and pyarrow. `USE` and the time zone survive a move; a
   transaction, a temporary table and an open prepared statement stay; a pool acting for its users moves.
@@ -131,9 +133,16 @@ recipe: a resource group of its own for the roles of linked servers, with `min: 
 1. Moves on a drain: no thresholds needed, and it proves the move itself.
 2. The mode.
 
-## To check before the code
+## The clients (checked 2027-01-02)
 
-- Whether the JDBC driver and common pools close each prepared statement in time. One that keeps them open never moves.
+A tap between each driver and a node, then two real nodes behind the front (`test/front/move_client.py`):
+
+- **JDBC**: a statement and its prepared statement are closed with the JDBC `Statement`, so the session moves. But a
+  `Statement` run twice leaves the first prepared statement open: Arrow's driver closes only the last one. Such a
+  connection never moves. To fix in our driver, which wraps Arrow's (acl-clients).
+- **ADBC**: closes the old statement before it prepares the next, and the last one with the cursor. A cursor that runs
+  the same text again runs what it prepared, and holds the session.
+- **An expired token**: the session worked on its node and failed on the new one, on every call after that.
 
 ## Alternatives considered
 
