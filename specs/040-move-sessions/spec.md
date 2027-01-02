@@ -81,6 +81,11 @@ Then:
   that the session was, so nothing is left hanging on the old node. The front sends `CloseSession` with the cookies and
   the token of the same call. If that is lost, the session ends by its idle timeout. A call that no node took leaves
   the session where it was.
+- **So is a session its own node sent away.** A pool's session that begins to act for another user needs a seat, and a
+  node that drains or is full refuses it (duckdb-acl spec 223); the front seats the call elsewhere (spec 002), and the
+  session goes with it. That happens before the front sees the drain in the Lease. Found by three pools under a drain:
+  the session stayed on the draining node until its idle timeout. It is not ended while it still has a prepared
+  statement open or a result being read there.
 
 ### What does not move
 
@@ -131,6 +136,19 @@ recipe: a resource group of its own for the roles of linked servers, with `min: 
   transaction, a temporary table and an open prepared statement stay; a pool acting for its users moves.
 - **The load test**: a group grows under load; the old node's wait for the CPU goes down, no statement fails. The same
   with a drain: the time until the node is empty, before and after.
+
+The drain under the load test (2027-01-02, minikube): 12 Flight clients and 4 JDBC connections that keep a session, 8
+Flight clients with a session per call, on two nodes of the group `users`. Its `drainSeconds` is 120, and it is
+restarted in the middle of a load of 110 s:
+
+| The front | The two nodes were empty after | Sessions moved | Statements failed |
+| --- | --- | --- | --- |
+| v0.2.3 | 64 s and 62 s: when the load ended | 0 | 0 of 10417 |
+| with step 1 | 2 s and 9 s | 16 | 0 of 10747 |
+| with step 1, quack and TDS clients beside | 63 s and 61 s: when their connections closed | 16 | 0 of 14524 |
+
+The sessions moved within 3 s of the drain, all but one, whose client's next statement came after 9 s. quack's and TDS's
+connections hold a node as before.
 
 ## Steps
 

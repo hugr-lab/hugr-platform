@@ -291,6 +291,7 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, s *s
 		seat.Tried[routed.Label] = true
 	}
 	var silent error                              // the last node tried did not answer
+	left := to != nil                             // the call's session goes from the node it was routed to
 	holdUntil := time.Now().Add(p.Demand.Limit()) // one hold for a starting node, whatever the re-seats
 	for {
 		n := next
@@ -322,13 +323,18 @@ func (p *Proxy) seat(client grpc.ServerStream, name string, md metadata.MD, s *s
 			if seat.Next(n.Label, refused.kind, refused.groups) {
 				call.Reseated(n, refused.reason())
 				outcome = report.Reseated
+				// its own node sent the session away - a pool's that acts for another user on a node that drains, before
+				// the front was told of it. One that did not answer has none to end, and what is still read there is not cut
+				left = left || s != nil && n == routed && refused.kind != route.Unreachable && s.free(view)
 				continue
 			}
 			err = refused.answer(client)
-		} else if to != nil && !errors.As(err, new(upstreamError)) {
+		} else if left && !errors.As(err, new(upstreamError)) {
 			// the new node took the call, whatever it answered: the session is there, or its client connects again
-			outcome = report.Moved
-			call.Moved(routed, n)
+			if to != nil {
+				outcome = report.Moved
+				call.Moved(routed, n)
+			}
 			p.closeSession(routed, md)
 		}
 		p.done(client, call, n, outcome, err)

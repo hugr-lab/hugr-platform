@@ -51,8 +51,9 @@ In a namespace `sources`, each made by the run and its credentials put into tres
 - The S3 store is seaweedfs and the Iceberg catalog the REST fixture, as duckdb-acl spec 209 tests them; Polaris and
   MinIO of hugr-lab/examples are left out. examples' 1.3 GB open-payments file is left out for a generated set of the
   same shape. MySQL (hr-crm) is left out: the node ships no MySQL scanner.
-- Every extension comes from duckdb's repositories (hugr-node spec 054): profile items `CLUSTER INSTALL EXTENSION …
-  FROM core` (`mssql` FROM community).
+- The extensions come from duckdb's repositories (hugr-node spec 054): profile items `CLUSTER INSTALL EXTENSION …
+  FROM core`. `mssql` comes from hugr-lab's own repository, by its version (`FROM hugr`, `LOAD_MSSQL_VERSION`); a stand
+  that has another one gets it by `CLUSTER UPDATE EXTENSION`.
 - Each source's credential is a secret in tresor (granted to the nodes); a source is a profile item that names it - a
   DuckLake by its `ducklake` secret (`ATTACH 'load_taxi' AS taxi (TYPE ducklake)`), Iceberg without credentials (the
   fixture asks none; its data through the S3 secret).
@@ -61,7 +62,9 @@ In a namespace `sources`, each made by the run and its credentials put into tres
   its region's observations and payments; a customer's phone is masked, an employee's national id hidden.
 - Once a user's own secret works through the platform (duckdb-acl spec 207's addendum released, hugr-platform spec 019),
   the HTTP service also serves a per-user credential, read through `acl_user_call`.
-- SQL Server's image is amd64 only: on an arm64 laptop it runs emulated, and `LOAD_MSSQL=0` leaves it out.
+- SQL Server's image is amd64 only: on an arm64 laptop it runs emulated, and `LOAD_MSSQL=0` leaves it out. It crashed
+  there once (SIGSEGV, 2027-01-02) and came back without Adventure Works, so every statement on `hr` was refused: its
+  databases are now on a volume of the pod's, and outlive the container.
 
 ### The resource groups
 

@@ -2,7 +2,7 @@
 # The load test's policy (spec 020), written as the demo's seed writes its own - one Job on the node's image, as the
 # seeder (tresor's administrator) and the database's operator (an anonymous administrator in the Job's own process):
 #   - the sources' secrets in tresor, granted to the nodes;
-#   - the profile: the scanners from duckdb's repositories (spec 054), the sources, etl's own source set;
+#   - the profile: the scanners from duckdb's repositories and hugr-lab's (mssql), the sources, etl's own source set;
 #   - the roles load_reader (the people: a slice by their token's region) and load_etl, the resource groups users and
 #     etl with their limits, bound to them;
 #   - the virtual catalogs over the sources: sales (northwind), hr (Adventure Works), taxi (the DuckLake), weather
@@ -11,6 +11,9 @@
 # load-etl (load_etl), load-other (load_other: the other area's catalog only - its refusals), load-admin (load_admin:
 # the administrator who changes the catalog while the load runs, spec 028).
 LOAD_PRINCIPALS="load-eu:load_reader:region=eu load-us:load_reader:region=us load-etl:load_etl load-other:load_other load-admin:load_admin"
+
+# mssql's version in hugr-lab's repository (the source hugr): a release candidate is taken only by its version
+LOAD_MSSQL_VERSION="${LOAD_MSSQL_VERSION:-v0.4.0-rc1}"
 
 # the regions as northwind's ship countries: what a reader of a region sees of the orders
 EU_COUNTRIES="'Austria','Belgium','Denmark','Finland','France','Germany','Ireland','Italy','Norway','Poland','Portugal','Spain','Sweden','Switzerland','UK'"
@@ -34,19 +37,23 @@ once_source() {
 install_extensions() {
 	step "the load's extensions: CLUSTER INSTALL EXTENSION through a node, each in the platform's store when it answers"
 	[ -n "$CHECKER" ] || checker_up
-	local pod have item name repo
+	local pod have item name repo version
 	pod="$(pods "${GROUPS_[0]}" | head -1)"
 	[ -n "$pod" ] || fail "no node of group ${GROUPS_[0]} serves"
-	have="$(as admin "$pod" "SELECT coalesce(string_agg(name, ','), '') FROM platform.cluster_items WHERE kind = 'extension'")" ||
-		fail "the profile's items could not be read"
-	# avro before iceberg: iceberg's own load needs it
-	for item in postgres_scanner:core ducklake:core avro:core iceberg:core mssql:community; do
-		name="${item%%:*}" repo="${item##*:}"
-		case ",$have," in *",$name,"*) continue ;; esac
-		as admin "$pod" "ACL CLUSTER INSTALL EXTENSION $name FROM $repo" >/dev/null ||
-			fail "CLUSTER INSTALL EXTENSION $name FROM $repo was refused"
+	have="$(as admin "$pod" "SELECT coalesce(string_agg(name || ':' || spec['repository'] || ':' || spec['version'], ','), '')
+		FROM platform.cluster_items WHERE kind = 'extension'")" || fail "the profile's items could not be read"
+	# name:source:version (none: the source's latest). avro before iceberg: iceberg's own load needs it
+	for item in postgres_scanner:core: ducklake:core: avro:core: iceberg:core: "mssql:hugr:$LOAD_MSSQL_VERSION"; do
+		IFS=: read -r name repo version <<<"$item"
+		case ",$have," in
+		*",$item,"*) continue ;;
+		*",$name:"*) set -- UPDATE ;; # an earlier run's, of another source or version
+		*) set -- INSTALL ;;
+		esac
+		as admin "$pod" "ACL CLUSTER $1 EXTENSION $name ${version:+VERSION '$version' }FROM $repo" >/dev/null ||
+			fail "CLUSTER $1 EXTENSION $name $version FROM $repo was refused"
 	done
-	ok "the load's extensions: postgres_scanner, ducklake, avro, iceberg (core) and mssql (community) in the profile and the store"
+	ok "the load's extensions: postgres_scanner, ducklake, avro, iceberg (core) and mssql $LOAD_MSSQL_VERSION (hugr) in the profile and the store"
 }
 
 # cache_reset_items: etl_pg's reset scripts as LOAD_CACHE_RESET says (spec 028) - default drops the load's own (the
