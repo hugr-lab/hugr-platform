@@ -151,6 +151,8 @@ SET GLOBAL acl_allow_anonymous_admin = true;
 -- a reader's slice is its token's region: the demo's client reads it as an attribute (acl_claim('region'))
 ACL ADMIN ALTER CLIENT demo SET ATTRIBUTES (region = 'region');
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_reader;
+-- the readers come through every door, SQL Server's clients too (LOAD_TDS): a role enters tds only by its DOORS
+ACL ADMIN ALTER ROLE load_reader SET DOORS (flight, quack, tds);
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_etl;
 ACL ADMIN CREATE ROLE IF NOT EXISTS load_other;
 -- spec 028: the administrator of the catalog under load - the policy and cluster bundles (a source attached, a catalog
