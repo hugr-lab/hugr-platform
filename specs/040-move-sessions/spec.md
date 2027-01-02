@@ -1,0 +1,146 @@
+# Spec 040: Flight sessions move to a node with room
+
+- **Status**: draft
+- **Date**: 2027-01-02
+- **Follows**: spec 002 (the front), spec 011 (the autoscaler), duckdb-acl spec 135 (a session moves between nodes)
+
+## Summary
+
+When a node is overloaded and its group has a node with room, or when a node drains, the front sends the next statement
+of a Flight session to another node, and the session goes with it. The client sees nothing. The orchestrator says when:
+it marks the node in its Lease, and takes the mark off when the load is even. quack and TDS connections stay where they
+are; only their new connections go elsewhere.
+
+## Problem
+
+- **A new node helps new clients only.** The autoscaler adds a node, and the sessions of the old one stay there: pools
+  and consoles live for hours. The old node stays overloaded beside an empty one.
+- **A drain waits for its sessions.** A node drained to shrink the group goes once its last session ends.
+
+What a session holds is in the client's cookie already (duckdb-acl spec 135), and a node that does not know a session
+makes it again from there. Today that happens only when the session's node is gone.
+
+## Design
+
+### The mode
+
+The operator judges each group where it judges growth, on the same Leases.
+
+- **On**: a node is past one of the group's `scaleUp` thresholds for `for`, and another node has room: placeable, not
+  marked, and below every threshold by `margin`. The usual case is a node the autoscaler has just added. With no such
+  node nothing is marked, and the group grows as today.
+- **Off**: the node is below the thresholds by `margin`; or no other node has room any more; or `limit` has passed. The
+  last one ends a mode that can move nothing more (quack, TDS, pinned sessions). That node is not marked again for
+  `limit`.
+- The mark is an annotation of the node's Lease, `platform.hugr.io/rebalance`, and is shown in the group's status. The
+  node does not know of it and refuses nothing.
+- No node is drained to shrink a group while one of the group is marked.
+
+```yaml
+spec:                  # HugrNodeGroup
+  rebalance:
+    enabled: true
+    for: 60s
+    margin: 20         # points of percent
+    limit: 5m
+```
+
+### New clients
+
+The front seats a new client on a marked node only when no other node of the group takes it. New is any call that
+names no node: a Flight call without the cookie, quack's CONNECT, a TDS login. A Flight client that keeps no cookies
+therefore leaves a marked node by itself.
+
+### Moving a session
+
+The front moves a session when its node is marked or drains, and all of these hold:
+
+1. The call begins a statement: `GetFlightInfo` with a statement's text, or `CreatePreparedStatement` (the JDBC
+   driver prepares every statement). It names no ticket and no prepared statement: such a call goes to the node
+   holding it, as today.
+2. `acl_session_state` has no `pinned` (a transaction, a temporary table, view-as). A cookie the front cannot read
+   counts as pinned. No cookie means that there is nothing to carry.
+3. The session has no prepared statement open, and no other call running. The front counts both for each client
+   connection and session, in memory, while the connection is open: all calls of one connection pass one replica.
+4. There is a node to take it: of the same group, placeable and not marked. For a marked node it must also have fewer
+   sessions than the one left, with the moves since the last Lease counted in. Without this rule the fronts would
+   empty a node before the operator sees the change, as the wait for the CPU is an average over a minute. For a
+   drain this rule does not hold: everything that can go goes.
+
+Then:
+
+- **The call goes to the new node**, which makes the session from the cookie. Its answer, with the new cookies, goes to
+  the client.
+- **Any error of the new node is the client's answer**, as on any call: a token that has expired, a script that failed,
+  a wrong statement. Nothing goes back to the old node. Only the re-seat of spec 002 stays as it is: a node that is
+  full or drains passes the call to another one.
+- **No error**: the front ends the old session by `CloseSession`, with the cookies and the token of the same call.
+  Otherwise, or if that call is lost, the old session ends by its idle timeout.
+
+### What does not move
+
+- quack and TDS connections: they prove who they are only when they connect, and the front keeps no token.
+- A pinned session, and one that holds a prepared statement open. In a drain the node waits for them, as today.
+
+### Limits
+
+- **A temporary table made by a session script** (duckdb-acl spec 181) does not pin: the new node's script makes it
+  again, without the rows the client wrote into it. Accepted by the owner (2027-01-02); goes into the user docs.
+- **A client with several connections sharing one cookie jar** may have a call the front replica does not see. The move
+  then cuts its open stream, and the client runs the statement again.
+- **An expired token**: a node serves a live session on it by default (duckdb-acl spec 059), a new node does not. The
+  client gets `authentication failed` and connects again with a new token.
+- **After a front restart** the counts begin anew. A call by an old prepared statement goes to its node and takes the
+  session back there, without an error while that node lives.
+- **Few heavy sessions**: with no more sessions than another node has, a marked node gives none away. Only new clients
+  go elsewhere.
+- A moved session has a new id in the audit and in the list of sessions; duckdb-acl writes an event `moved`.
+
+### TDS: linked servers
+
+A linked server does not try a refused login again, so a full node is an error for its query. The user docs get a
+recipe: a resource group of its own for the roles of linked servers, with `min: 1` and autoscaling. No code.
+
+## Security
+
+- The new node verifies the token of the call and that the state is this principal's (duckdb-acl spec 135). The front
+  decides nothing about a principal.
+- The front reads `pinned` and nothing else of the state. A forged cookie can only lose its sender's own session state.
+- The session's cookie is the key of the counts in memory, and is never logged. The front keeps no token past its call.
+- The front's rights in Kubernetes stay as they are: it reads Leases. Only the operator writes the mark.
+
+## Observability
+
+- `hugr_front_moves{reason, outcome}`: `rebalance` or `drain`; `moved` or `failed`.
+- The group's status and the operator's audit: the mode on and off, for which node and why.
+
+## Testing
+
+- **The decision of the operator** (unit): on, off by each of the three ways, no node with room, a cooldown after
+  `limit`, no shrink beside a marked node.
+- **The front against fake nodes**: each condition by itself keeps the session; an error of the new node reaches the
+  client and the call is sent nowhere else; `CloseSession` after a move without an error, and only then; the sessions'
+  rule with a Lease that stands still; a marked node as the last choice.
+- **Two real nodes** (`test/front`): JDBC, ADBC with cookies and pyarrow. `USE` and the time zone survive a move; a
+  transaction, a temporary table and an open prepared statement stay; a pool acting for its users moves.
+- **The load test**: a group grows under load; the old node's wait for the CPU goes down, no statement fails. The same
+  with a drain: the time until the node is empty, before and after.
+
+## Steps
+
+1. Moves on a drain: no thresholds needed, and it proves the move itself.
+2. The mode.
+
+## To check before the code
+
+- Whether the JDBC driver and common pools close each prepared statement in time. One that keeps them open never moves.
+
+## Alternatives considered
+
+- **Giving the call back to the old node when the new one refuses**: the nodes of a group are alike, so the old one
+  would mostly say the same, and the front would need a sign that the statement did not run. Not worth it (the owner,
+  2027-01-02).
+- **The node decides which sessions go**: the front has all it needs to decide.
+- **Each front judges the load by itself**: replicas would disagree. The operator sees the whole group already.
+- **Draining an overloaded node**: it would refuse quack and TDS too, give away all sessions and count as no capacity.
+- **Moving quack by a hint to the client**: only our own client would follow it.
