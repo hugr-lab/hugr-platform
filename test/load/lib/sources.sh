@@ -233,6 +233,9 @@ spec:
   template:
     metadata: {labels: {app: mssql}}
     spec:
+      # the image's user is mssql (10001); its databases outlive the container: SQL Server, emulated on an arm64
+      # machine, may crash, and came back without Adventure Works
+      securityContext: {fsGroup: 10001}
       containers:
         - name: mssql
           image: $MSSQL_IMAGE
@@ -245,9 +248,11 @@ spec:
           readinessProbe: {tcpSocket: {port: 1433}, periodSeconds: 5, failureThreshold: 60}
           resources: {requests: {cpu: 250m, memory: 2Gi}, limits: {memory: 3Gi}}
           volumeMounts:
+            - {name: data, mountPath: /var/opt/mssql}
             - {name: scripts, mountPath: /scripts, readOnly: true}
             - {name: credentials, mountPath: /credentials, readOnly: true}
       volumes:
+        - {name: data, emptyDir: {}}
         - {name: scripts, configMap: {name: adventureworks}}
         - {name: credentials, secret: {secretName: load-credentials}}
 ---

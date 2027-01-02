@@ -137,6 +137,19 @@ recipe: a resource group of its own for the roles of linked servers, with `min: 
 - **The load test**: a group grows under load; the old node's wait for the CPU goes down, no statement fails. The same
   with a drain: the time until the node is empty, before and after.
 
+The drain under the load test (2027-01-02, minikube): 12 Flight clients and 4 JDBC connections that keep a session, 8
+Flight clients with a session per call, on two nodes of the group `users`. Its `drainSeconds` is 120, and it is
+restarted in the middle of a load of 110 s:
+
+| The front | The two nodes were empty after | Sessions moved | Statements failed |
+| --- | --- | --- | --- |
+| v0.2.3 | 64 s and 62 s: when the load ended | 0 | 0 of 10417 |
+| with step 1 | 2 s and 9 s | 16 | 0 of 10747 |
+| with step 1, quack and TDS clients beside | 63 s and 61 s: when their connections closed | 16 | 0 of 14524 |
+
+The sessions moved within 3 s of the drain, all but one, whose client's next statement came after 9 s. quack's and TDS's
+connections hold a node as before.
+
 ## Steps
 
 1. Moves on a drain: no thresholds needed, and it proves the move itself.
